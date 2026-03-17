@@ -1,0 +1,97 @@
+# =============================================================================
+# UGV02 GEOSPATIAL ROVER - DOCKER COMPOSE
+# =============================================================================
+# This docker-compose file configures the ROS 2 container for the UGV02 rover.
+#
+# USAGE:
+#   Build:   docker-compose build --no-cache
+#   Start:   docker-compose up -d
+#   Enter:   docker exec -it ugv_brain bash
+#   Stop:    docker-compose down
+#   Logs:    docker-compose logs -f
+#
+# PREREQUISITES (on Raspberry Pi host):
+#   1. Install udev rule for RPLidar:
+#      sudo cp 99-rplidar.rules /etc/udev/rules.d/
+#      sudo udevadm control --reload-rules && sudo udevadm trigger
+#
+#   2. Verify devices exist:
+#      ls -la /dev/ttyAMA0      # ESP32 serial
+#      ls -la /dev/rplidar      # RPLidar C1 (after udev rule)
+#
+# Last updated: January 2026
+# =============================================================================
+
+services:
+  ugv_brain:
+    # -------------------------------------------------------------------------
+    # BUILD CONFIGURATION
+    # -------------------------------------------------------------------------
+    build: .
+    container_name: ugv_brain
+    image: ugv_bot:latest
+
+    # -------------------------------------------------------------------------
+    # NETWORK CONFIGURATION
+    # -------------------------------------------------------------------------
+    # "host" networking allows:
+    #   - ROS 2 nodes to communicate with other machines on WiFi (no port mapping)
+    #   - MediaMTX video streaming to be accessible from your laptop
+    #   - RViz on your laptop to see topics from the robot
+    network_mode: host
+
+    # -------------------------------------------------------------------------
+    # STARTUP COMMAND
+    # -------------------------------------------------------------------------
+    # Keep container running indefinitely so you can exec into it
+    # The actual ROS nodes are started manually or via launch files
+    command: bash -c "source /opt/ros/jazzy/setup.bash && tail -f /dev/null"
+
+    # -------------------------------------------------------------------------
+    # HARDWARE DEVICE ACCESS
+    # -------------------------------------------------------------------------
+    # Map physical devices from the Pi host into the container
+    devices:
+      # ESP32 Serial (UART) - for motor control and telemetry
+      # Physical: GPIO 14/15 (pins 8/10) on Pi 5
+      - "/dev/ttyAMA0:/dev/serial0"
+      
+      # RPLidar C1 - for obstacle detection and SLAM
+      # Uses udev symlink for consistent naming (see 99-rplidar.rules)
+      - "/dev/rplidar:/dev/rplidar"
+
+    # -------------------------------------------------------------------------
+    # PRIVILEGES
+    # -------------------------------------------------------------------------
+    # Required for:
+    #   - GPIO access (ultrasonic sensors)
+    #   - I2C access (INA219 battery monitor)
+    #   - Serial port access
+    privileged: true
+
+    # -------------------------------------------------------------------------
+    # VOLUME MOUNTS
+    # -------------------------------------------------------------------------
+    volumes:
+      # Full /dev access (needed for GPIO and I2C)
+      - /dev:/dev
+      
+      # YOUR CODE - mounted so edits persist and don't require rebuild
+      # This is your ROS 2 package with serial_bridge, teleop, dashboard, etc.
+      - ./src:/root/ros2_ws/src
+      
+      # MEDIAMTX - Video streaming server
+      # Binary and config mounted from host
+      - /home/dnugroho/videolink/mediamtx:/root/mediamtx
+      - /home/dnugroho/videolink/mediamtx.yml:/root/mediamtx.yml
+      
+      # TIMEZONE - Keep container time in sync with host
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+
+    # -------------------------------------------------------------------------
+    # INTERACTIVE MODE
+    # -------------------------------------------------------------------------
+    # Required for docker exec -it to work properly
+    stdin_open: true   # docker run -i
+    tty: true          # docker run -t

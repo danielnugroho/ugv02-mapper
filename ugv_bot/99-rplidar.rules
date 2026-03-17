@@ -1,0 +1,29 @@
+# =============================================================================
+# RPLIDAR C1 UDEV RULE
+# =============================================================================
+# This rule creates a consistent /dev/rplidar symlink when the LiDAR is 
+# plugged in, regardless of which USB port it's connected to.
+#
+# Without this rule, the LiDAR might appear as /dev/ttyUSB0, /dev/ttyUSB1, etc.
+# depending on plug order. This breaks hardcoded device paths in launch files.
+#
+# INSTALLATION:
+#   sudo cp 99-rplidar.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger
+#
+# VERIFICATION:
+#   1. Plug in the RPLidar C1
+#   2. Run: ls -la /dev/rplidar
+#   3. Should show: /dev/rplidar -> ttyUSB0 (or similar)
+#
+# HARDWARE INFO:
+#   The RPLidar C1 uses a Silicon Labs CP210x USB-to-Serial chip
+#   Vendor ID:  10c4 (Silicon Labs)
+#   Product ID: ea60 (CP210x UART Bridge)
+#
+# MODE="0666" allows read/write for all users, which is needed for Docker
+# containers to access the device without running as root on the host.
+# =============================================================================
+
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="rplidar", MODE="0666"

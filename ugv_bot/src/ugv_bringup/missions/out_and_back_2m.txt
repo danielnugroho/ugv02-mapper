@@ -1,0 +1,29 @@
+# =============================================================================
+# CALIBRATION: Out and Back - 2 meters
+# =============================================================================
+# Purpose: Simplest possible closure test. Drive out, U-turn, drive back.
+#          Tests both distance accuracy and 180-degree turn accuracy.
+#
+# If closure is good:   Both drive and turn are calibrated.
+# If closure is bad:    Run cal_straight_3m.txt to isolate whether
+#                       it's the drive or the turn that's off.
+#
+# Expected closure for a well-calibrated rover: < 10 cm
+#
+# Total distance: 4 meters
+# Total rotation: 360 degrees (two 180-degree turns)
+# =============================================================================
+
+# Drive out
+D:2.0
+P:1.0
+
+# U-turn left
+T:-180
+P:1.0
+
+# Drive back
+D:2.0
+
+# Face original direction
+T:-180

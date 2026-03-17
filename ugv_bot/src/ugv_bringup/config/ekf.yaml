@@ -1,0 +1,226 @@
+# =============================================================================
+# EKF CONFIGURATION — UGV02 Geospatial Rover
+# =============================================================================
+#
+# ROLE: Fuse wheel odometry velocities with IMU gyro to produce a smooth,
+#       continuous odom→base_link transform for SLAM's initial guess.
+#
+# SENSOR HIERARCHY (as tuned February 2026):
+#   PRIMARY:   SLAM scan matching (determines true position in map)
+#   SECONDARY: This EKF (provides velocity-based odom→base_link for SLAM)
+#   SUPPORT:   IMU gyro only (magnetometer DISABLED — see below)
+#
+# WHAT THIS EKF FUSES:
+#   From wheel odometry (/odom):  vx (forward speed), vyaw (turn rate)
+#   From IMU (/imu/data):         vyaw (gyro angular velocity)
+#
+# WHAT THIS EKF DOES NOT FUSE:
+#   - Wheel odometry X/Y positions (DISABLED — let SLAM handle position)
+#   - IMU absolute yaw/orientation (DISABLED — magnetometer corrupted by motors)
+#   - IMU linear acceleration (double-integration drift is catastrophic)
+#
+# WHY VELOCITY-ONLY ODOMETRY?
+# ===========================
+# If you fuse X/Y positions from wheel odometry, the EKF "anchors" to those
+# positions and resists SLAM's corrections. Since your wheel odometry is
+# imperfect (slip, calibration error), this fights SLAM and causes drift.
+#
+# By fusing only velocities (vx, vyaw), the EKF becomes a pure velocity
+# integrator. It still provides smooth odom→base_link transforms, but it
+# doesn't resist when SLAM corrects via map→odom. Think of it as:
+#   - EKF says "I'm moving at 0.3 m/s forward" (velocity — trustworthy)
+#   - NOT "I am at position (2.3, 1.1)" (accumulated position — drifty)
+#   - SLAM says "you're actually at (2.35, 1.08) in the map" (authoritative)
+#
+# Surveyor analogy: the EKF provides raw traverse legs (distance + bearing),
+# while SLAM performs the network adjustment. You don't hold intermediate
+# coordinates fixed during adjustment — you let the adjustment compute them.
+#
+# WHY NO MAGNETOMETER?
+# ====================
+# The BNO085's magnetometer is mounted 7cm from the chassis center, directly
+# above 6 DC motors and two battery packs. The magnetic interference corrupts
+# the heading estimate, causing SLAM to fight the EKF and produce lateral
+# drift (crabbing). Disabling magnetometer yaw and keeping only gyro yaw
+# rate eliminated the problem completely.
+#
+# The gyroscope is unaffected by magnetic fields — it measures rotational
+# velocity mechanically. Combined with SLAM's scan-matched heading, this
+# gives better heading accuracy than the corrupted magnetometer ever could.
+#
+# TF CHAIN:
+#   map → odom → base_link → [sensor frames]
+#    ^      ^
+#   SLAM   THIS EKF
+#
+# Author: Daniel Nugroho
+# Date: 14 February 2026
+# =============================================================================
+
+ekf_filter_node:
+  ros__parameters:
+
+    # =========================================================================
+    # 1. TIMING AND FRAMES
+    # =========================================================================
+
+    # Filter output rate (Hz). 20 Hz provides smooth transforms for SLAM
+    # without excessive CPU load on the Pi 5.
+    frequency: 20.0
+
+    # If no sensor data arrives within this time, the filter predicts
+    # without corrections. 0.1s = tolerate ~3 missed messages at 30 Hz.
+    sensor_timeout: 0.1
+
+    # Coordinate frames (must match URDF and SLAM config exactly)
+    map_frame: map              # Published by SLAM (not this EKF)
+    odom_frame: odom            # Published by this EKF
+    base_link_frame: base_link  # Must match URDF root frame
+    world_frame: odom           # This EKF operates in odom frame
+
+    # Publish odom→base_link transform.
+    # CRITICAL: serial_bridge must have publish_tf: false to avoid conflict.
+    publish_tf: true
+
+    # Publish acceleration estimates (useful for debugging, minimal CPU cost).
+    publish_acceleration: true
+
+    # =========================================================================
+    # 2. 2D MODE
+    # =========================================================================
+    # Your rover operates on flat floors. 2D mode forces Z, roll, and pitch
+    # to zero, preventing IMU tilt noise from contaminating X/Y estimates.
+    # Effectively reduces the state from 15 variables to 6: x, y, yaw, vx, vy, vyaw.
+    two_d_mode: true
+
+    # =========================================================================
+    # 3. SENSOR 0: WHEEL ODOMETRY
+    # =========================================================================
+    # Source: serial_bridge → /odom (nav_msgs/Odometry)
+    # Publishes: position (x, y, yaw) and velocity (vx, vyaw) from encoders
+    #
+    # We fuse ONLY velocities, not positions. See header for why.
+
+    odom0: /odom
+
+    # Config array order:
+    #   [x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az]
+    #
+    # true = fuse this measurement, false = ignore it
+    odom0_config: [false, false, false,
+                   false, false, false,
+                   true,  false, false,
+                   false, false, true,
+                   false, false, false]
+    # Fusing:  vx (index 6)  — forward velocity from wheel encoders
+    #          vyaw (index 11) — turn rate from differential wheel speed
+    # NOT fusing: x, y positions — SLAM handles absolute position
+    # NOT fusing: yaw — magnetometer disabled, SLAM handles heading
+
+    odom0_queue_size: 10
+    odom0_differential: false   # We're using velocities directly, not differencing poses
+    odom0_relative: false       # Odometry is in odom frame, not relative
+
+    # =========================================================================
+    # 4. SENSOR 1: BNO085 IMU
+    # =========================================================================
+    # Source: bno085_imu → /imu/data (sensor_msgs/Imu)
+    # Provides: orientation quaternion, angular velocity, linear acceleration
+    #
+    # We fuse ONLY gyro yaw rate (vyaw). Everything else is disabled.
+    #
+    # MAGNETOMETER DISABLED (February 2026):
+    # The BNO085 sits on top of 6 DC motors. Magnetic interference corrupted
+    # the heading estimate, causing systematic lateral drift (crabbing) when
+    # SLAM was active. Disabling absolute yaw and keeping only gyro angular
+    # velocity eliminated the problem. SLAM provides better heading via scan
+    # matching than the corrupted magnetometer ever could.
+
+    imu0: /imu/data
+
+    # Config array order:
+    #   [x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az]
+    imu0_config: [false, false, false,
+                  false, false, false,
+                  false, false, false,
+                  false, false, true,
+                  false, false, false]
+    # Fusing:  vyaw (index 11) — gyro angular velocity (unaffected by magnets)
+    # NOT fusing: yaw (index 5) — magnetometer corrupted by motor interference
+    # NOT fusing: ax, ay, az — double-integration drift is catastrophic
+    # NOT fusing: roll, pitch — 2D mode zeros these anyway
+
+    imu0_queue_size: 10
+    imu0_differential: false    # We want raw angular velocity, not differenced orientation
+    imu0_relative: false
+
+    # Does your IMU message include gravity in linear acceleration?
+    # BNO085 ACCELEROMETER report includes gravity. Since we're not fusing
+    # acceleration anyway, this setting has no practical effect here.
+    imu0_remove_gravitational_acceleration: false
+
+    # =========================================================================
+    # 5. PROCESS NOISE COVARIANCE (Q matrix — 15x15 diagonal)
+    # =========================================================================
+    # Controls how much the filter trusts its own prediction vs new measurements.
+    #
+    #   Smaller values → trust prediction more → smoother but slower to adapt
+    #   Larger values  → trust prediction less → noisier but faster to respond
+    #
+    # Since we're fusing velocity-only (no position anchoring), the position
+    # states (x, y) have higher process noise to let the filter drift freely.
+    # SLAM corrects this drift via map→odom, so we WANT the EKF to be "loose".
+    #
+    # Order: x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az
+    #
+    # Key values and their meaning:
+    #   x, y = 0.05  — Position can change quickly (velocity-integrated, no anchor)
+    #   yaw  = 0.06  — Heading can change during turns
+    #   vx   = 0.025 — Velocity fairly stable between measurements
+    #   vyaw = 0.02  — Angular velocity fairly stable
+    #   z, roll, pitch = small — 2D mode zeros these, noise is minimal
+
+    process_noise_covariance: [
+    # x      y      z      roll   pitch  yaw    vx     vy     vz     vroll  vpitch vyaw   ax     ay     az
+      0.05,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.05,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.06,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.03,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.03,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.06,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.025, 0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.025, 0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.04,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.01,  0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.01,  0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.02,  0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.01,  0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.01,  0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.015
+    ]
+
+    # =========================================================================
+    # 6. INITIAL ESTIMATE COVARIANCE (P0 matrix — 15x15 diagonal)
+    # =========================================================================
+    # How uncertain are we about the initial state at startup?
+    # 1e-9 = "very confident we start at the origin with zero velocity."
+    # The filter converges quickly, so these values matter only for the
+    # first few hundred milliseconds.
+
+    initial_estimate_covariance: [
+      1e-9,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   1e-9,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   1e-9,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   1e-9,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   1e-9,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   1e-9,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   1e-9,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   1e-9,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   1e-9,  0.0,   0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   1e-9,  0.0,   0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   1e-9,  0.0,   0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   1e-9,  0.0,   0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   1e-9,  0.0,   0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   1e-9,  0.0,
+      0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   1e-9
+    ]

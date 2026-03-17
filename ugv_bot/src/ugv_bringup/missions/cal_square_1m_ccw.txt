@@ -1,0 +1,22 @@
+# =============================================================================
+# CALIBRATION: 1-Meter Square - Counter-Clockwise (LEFT turns)
+# =============================================================================
+# Purpose: Compare with cal_square_1m_cw.txt to detect motor asymmetry.
+#
+# If CW closure = 5cm and CCW closure = 15cm (or vice versa),
+# your left and right motor sets have different torque/speed.
+# This is a hardware characteristic — you can't fix it in software,
+# but you can document it and account for it.
+#
+# Geometry: 4 sides × 1.0m = 4.0m perimeter
+#           4 turns × 90° LEFT = 360° total rotation (CCW)
+# =============================================================================
+
+D:1.0
+T:-90
+D:1.0
+T:-90
+D:1.0
+T:-90
+D:1.0
+T:-90

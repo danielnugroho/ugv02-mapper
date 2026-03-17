@@ -1,0 +1,200 @@
+<!--
+  =============================================================================
+  UGV02 CUSTOM BEHAVIOR TREE — Navigate To Pose
+  =============================================================================
+
+  PURPOSE:
+  ========
+  Custom behavior tree for the UGV02 rover that replaces the default
+  navigate_to_pose_w_replanning_and_recovery.xml from Nav2.
+
+  COMPATIBILITY:
+  ==============
+  Written for Nav2 Jazzy (ros-jazzy-navigation2 binary release).
+  Does NOT use ports or nodes from post-Jazzy development branches:
+    - No error_msg ports (added after Jazzy release)
+    - No WouldAPlannerRecoveryHelp / WouldAControllerRecoveryHelp
+      (added after Jazzy release)
+  Uses only BT nodes confirmed available in the Jazzy binary packages.
+
+  WHY A CUSTOM BT:
+  =================
+  The default Nav2 BT has three problems for this rover:
+
+    1. COSTMAP CLEARING DESTROYS OBSTACLE MEMORY
+       The default BT calls ClearEntireCostmap as its first recovery.
+       This wipes ALL obstacle data from the costmap, then replans —
+       producing the exact same path that just failed. Death loop.
+
+    2. SPIN RECOVERY CAUSES BROWNOUT
+       Pivot turns draw excessive motor current on the UGV02. Even with
+       serial_bridge safety gating, spinning wastes battery and time.
+       The planner can route around obstacles without reorienting —
+       SmacPlanner2D plans omnidirectionally on the grid.
+
+    3. NO "WAIT THEN REPLAN" LOGIC
+       The default BT never pauses to let the costmap stabilize with
+       fresh sensor data before replanning.
+
+  HOW THIS BT WORKS:
+  ===================
+
+    NORMAL OPERATION (PipelineSequence):
+      1. Compute a global path at 1 Hz (RateController)
+      2. Follow the path using Regulated Pure Pursuit controller
+      3. If path becomes invalid or goal updated → recompute path
+
+    CONTEXTUAL RECOVERY (when controller/planner fails):
+      - If planner fails → Clear global costmap, then retry planner
+      - If controller fails → Clear local costmap, then retry controller
+
+    SYSTEM-LEVEL RECOVERY (when contextual recovery is not enough):
+      Recovery actions cycle via RoundRobin:
+        1. Try backup 0.5m → replan → retry
+        2. Try backup 0.5m + clear costmaps → wait 2s → retry
+
+      BACKUP FAILURE RESILIENCE:
+        BackUp is wrapped in ForceSuccess. If the rover can't back up
+        (wall behind it), the recovery still succeeds and the navigation
+        pipeline retries with a fresh replan. This way the planner gets
+        a chance to find an alternative path even without physical
+        clearance — which is often possible since SmacPlanner2D plans
+        omnidirectionally on the grid.
+
+      Total retries: 4 (two full passes through both recoveries).
+      Fail fast, conserve battery. No spinning.
+
+  BTCPP_format="4" is required for Nav2 Jazzy (BehaviorTree.CPP v4).
+
+  Author: Daniel Nugroho
+  Date: February 2026
+  =============================================================================
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+
+    <!-- =================================================================
+         TOP-LEVEL RECOVERY WRAPPER
+         =================================================================
+         number_of_retries="4" allows two full cycles through both
+         RoundRobin recoveries. After 4 failed recovery attempts,
+         the navigation goal is aborted.
+    ================================================================= -->
+    <RecoveryNode number_of_retries="4" name="NavigateRecovery">
+
+      <!-- =============================================================
+           NAVIGATION PIPELINE (Normal Operation)
+      ============================================================= -->
+      <PipelineSequence name="NavigateWithReplanning">
+
+        <ControllerSelector
+          selected_controller="{selected_controller}"
+          default_controller="FollowPath"
+          topic_name="controller_selector"/>
+        <PlannerSelector
+          selected_planner="{selected_planner}"
+          default_planner="GridBased"
+          topic_name="planner_selector"/>
+
+        <!-- PATH COMPUTATION (with contextual recovery) -->
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+            <ComputePathToPose
+              goal="{goal}"
+              path="{path}"
+              planner_id="{selected_planner}"
+              error_code_id="{compute_path_error_code}"/>
+            <ReactiveFallback name="ComputePathToPoseRecoveryFallback">
+              <GoalUpdated/>
+              <ClearEntireCostmap
+                name="ClearGlobalCostmap-Context"
+                service_name="global_costmap/clear_entirely_global_costmap"/>
+            </ReactiveFallback>
+          </RecoveryNode>
+        </RateController>
+
+        <!-- PATH FOLLOWING (with contextual recovery) -->
+        <RecoveryNode number_of_retries="1" name="FollowPath">
+          <FollowPath
+            path="{path}"
+            controller_id="{selected_controller}"
+            error_code_id="{follow_path_error_code}"/>
+          <ReactiveFallback name="FollowPathRecoveryFallback">
+            <GoalUpdated/>
+            <ClearEntireCostmap
+              name="ClearLocalCostmap-Context"
+              service_name="local_costmap/clear_entirely_local_costmap"/>
+          </ReactiveFallback>
+        </RecoveryNode>
+
+      </PipelineSequence>
+      <!-- END NavigateWithReplanning -->
+
+      <!-- =============================================================
+           SYSTEM-LEVEL RECOVERY SUBTREE
+           =============================================================
+           Simple recovery strategy: try to backup for clearance, then
+           let the planner find a new path. No spinning.
+
+           KEY DESIGN: BackUp is wrapped in ForceSuccess. If the rover
+           can't back up (wall behind), the recovery still completes
+           and the navigation pipeline retries with a fresh replan.
+           The planner often finds an alternative path even without
+           physical clearance.
+
+           The sequence for a fully stuck rover looks like:
+
+             Attempt 1: Try backup 0.5m (ok or fail) → replan → FAIL
+             Attempt 2: Try backup 0.5m + clear costmaps → replan → FAIL
+             Attempt 3: Try backup 0.5m (ok or fail) → replan → FAIL
+             Attempt 4: Try backup 0.5m + clear costmaps → replan → FAIL
+             → ABORT goal
+
+           Total 4 retries. Fail fast, conserve battery.
+      ============================================================= -->
+      <ReactiveFallback name="RecoveryFallback">
+        <!-- If a new goal arrives, abort recovery immediately -->
+        <GoalUpdated/>
+
+        <RoundRobin name="RecoveryActions">
+
+          <!-- RECOVERY 1: Try backup, then replan.
+               ForceSuccess ensures that if backup fails (wall behind),
+               we still proceed to replan. The planner may find a path
+               that doesn't require backing up first. -->
+          <ForceSuccess>
+            <BackUp backup_dist="0.50" backup_speed="0.15"
+                    name="BackupAndReplan"
+                    server_name="backup"/>
+          </ForceSuccess>
+
+          <!-- RECOVERY 2: Try backup + clear costmaps + wait.
+               If the first replan didn't work, stale costmap data may
+               be blocking valid plans. Clear it, wait for LiDAR to
+               re-populate real obstacles, then retry.
+               BackUp failure doesn't prevent the costmap clear. -->
+          <Sequence name="BackupAndClearCostmaps">
+            <ForceSuccess>
+              <BackUp backup_dist="0.50" backup_speed="0.15"
+                      name="BackupBeforeClear"
+                      server_name="backup"/>
+            </ForceSuccess>
+            <ClearEntireCostmap
+              name="ClearGlobalCostmap-Recovery"
+              service_name="global_costmap/clear_entirely_global_costmap"/>
+            <ClearEntireCostmap
+              name="ClearLocalCostmap-Recovery"
+              service_name="local_costmap/clear_entirely_local_costmap"/>
+            <Wait wait_duration="2" name="WaitAfterClear"
+                  server_name="wait"/>
+          </Sequence>
+
+        </RoundRobin>
+      </ReactiveFallback>
+      <!-- END RecoveryFallback -->
+
+    </RecoveryNode>
+    <!-- END NavigateRecovery -->
+
+  </BehaviorTree>
+</root>

@@ -1,0 +1,279 @@
+# =============================================================================
+# SLAM TOOLBOX - SYNC MODE CONFIGURATION
+# UGV02 Geospatial Rover
+# =============================================================================
+#
+# MODE: Online Synchronous (sync_slam_toolbox_node)
+#   Processes EVERY scan in order. Guarantees no scans are skipped.
+#   CPU usage: ~20% on Raspberry Pi 5 (plenty of headroom).
+#   Use async mode only if CPU exceeds 60%.
+#
+# WHAT THIS DOES:
+#   1. Subscribes to /scan (RPLidar C1) and odom→base_link TF (from EKF)
+#   2. Scan-matches each laser scan against the evolving map
+#   3. Publishes map→odom TF to correct EKF drift
+#   4. Publishes /map occupancy grid for visualization and Nav2
+#   5. Detects loop closures (revisiting previously mapped areas)
+#
+# TF CHAIN (REP-105):
+#   map → odom → base_link → laser
+#    ^      ^        ^          ^
+#    |      |        |          |
+#   SLAM   EKF    URDF/RSP    URDF/RSP
+#
+# SENSOR HIERARCHY (as tuned February 2026):
+#   PRIMARY:   SLAM (scan matching determines position in map)
+#   SECONDARY: EKF  (velocity-only odometry provides initial guess)
+#   SUPPORT:   IMU  (gyro yaw rate only — magnetometer DISABLED due to
+#                     motor interference on this small chassis)
+#
+# Author: Daniel Nugroho
+# Date: 14 February 2026
+# =============================================================================
+
+slam_toolbox:
+  ros__parameters:
+
+    # =========================================================================
+    # 1. SOLVER — The graph optimizer that adjusts all poses
+    # =========================================================================
+    # Ceres is the default and best-performing nonlinear solver.
+    # HuberLoss downweights outlier measurements (e.g., wheel slip on your
+    # 6-wheel differential drive) instead of letting them distort the map.
+    # If odometry were perfect, you'd use None. Yours isn't. Keep HuberLoss.
+
+    solver_plugin: solver_plugins::CeresSolver
+    ceres_linear_solver: SPARSE_NORMAL_CHOLESKY   # Best for sparse pose graphs
+    ceres_preconditioner: SCHUR_JACOBI             # Speeds up iterative solving
+    ceres_trust_strategy: LEVENBERG_MARQUARDT      # Robust convergence method
+    ceres_dogleg_type: TRADITIONAL_DOGLEG          # Fallback strategy (rarely used)
+    ceres_loss_function: HuberLoss                 # Outlier-resistant loss function
+
+    # =========================================================================
+    # 2. FRAME AND TOPIC NAMES — Must match your TF tree exactly
+    # =========================================================================
+    # CRITICAL: base_frame must be 'base_link', NOT 'base_footprint'.
+    # The slam_toolbox default is base_footprint. Your URDF and EKF use
+    # base_link. A mismatch = SLAM can't find the TF and fails silently.
+
+    odom_frame: odom              # Published by EKF (ekf.yaml)
+    map_frame: map                # Published by this node
+    base_frame: base_link         # Your URDF root frame
+    scan_topic: /scan             # Published by sllidar_node (RPLidar C1)
+
+    # =========================================================================
+    # 3. OPERATING MODE
+    # =========================================================================
+    # mapping      — Build a new map while localizing (full SLAM)
+    # localization — Localize in an existing map (no new mapping, less CPU)
+
+    mode: mapping
+
+    # =========================================================================
+    # 4. MAP CONTINUITY — Load a previously saved map to continue
+    # =========================================================================
+    # Uncomment to resume mapping from a serialized posegraph.
+    # The filename should NOT include the .posegraph extension.
+    #
+    # map_file_name: /root/ros2_ws/maps/my_building_graph
+    # map_start_pose: [0.0, 0.0, 0.0]
+    # map_start_at_dock: true
+
+    # =========================================================================
+    # 5. SCAN INTAKE — How scans enter the SLAM pipeline
+    # =========================================================================
+
+    # Process every scan (1 = no skipping). At 10 Hz RPLidar C1 scan rate,
+    # this means 10 scans/second into the matcher. Increase to 2 to halve
+    # the load if CPU becomes a problem.
+    throttle_scans: 2
+
+    # Enable scan matching to refine odometry pose.
+    # Without this, SLAM just trusts raw odometry. Always keep true.
+    use_scan_matching: true
+
+    # Use the geometric center (barycenter) of scan points as the matching
+    # reference, rather than the sensor pose. More stable when the LiDAR is
+    # mounted off-center (yours is 9cm behind chassis center).
+    use_scan_barycenter: true
+
+    # =========================================================================
+    # 6. POSE GRAPH NODE CREATION — When to add a new node
+    # =========================================================================
+    # SLAM only adds a new pose graph node when the robot has moved or
+    # rotated enough since the last node. Too high = starved of data during
+    # turns. Too low = bloated graph, more CPU.
+    #
+    # For your small, slow rover (max ~0.3 m/s):
+    #   0.05m = a new node every 5cm of travel (~6 nodes/second while driving)
+    #   0.08 rad ≈ 4.6° = captures even gentle turns
+
+    minimum_travel_distance: 0.05   # meters before adding a node
+    minimum_travel_heading: 0.08    # radians before adding a node (~4.6°)
+
+    # =========================================================================
+    # 7. LASER PARAMETERS — Must match RPLidar C1 hardware specs
+    # =========================================================================
+    # RPLidar C1: 0.05m–12m range, 10 Hz scan rate, 0.72° resolution
+    #
+    # min_laser_range filters out noise from the housing, cables, and the
+    # WiFi antenna that partially obstructs the scan. Anything closer than
+    # 15cm is almost certainly robot body, not environment.
+
+    min_laser_range: 0.15           # meters (filters body reflections)
+    max_laser_range: 8.0            # meters (indoor, accuracy degrades beyond this)
+    minimum_time_interval: 0.0      # seconds (0 = process ASAP, limited by throttle_scans)
+
+    # =========================================================================
+    # 8. SCAN MATCHING — The correlation-based matcher
+    # =========================================================================
+    # When a new scan arrives, SLAM searches a grid around the odometry's
+    # initial guess to find the best alignment with the existing map.
+    #
+    # Think of it like a surveyor's prism search pattern: you sweep a grid
+    # and find the strongest correlation. These parameters control the grid.
+
+    # Search grid size (meters). The matcher searches ±dimension/2 from
+    # the initial guess. 0.5m = searches 25cm in each direction. Larger
+    # tolerates worse odometry but risks false matches and more CPU.
+    correlation_search_space_dimension: 0.5
+
+    # Grid cell size (meters). Finer = more precise matching but slower.
+    # 0.005m = 5mm resolution. Your RPLidar C1 has ~5mm range precision,
+    # so finer than this gains nothing.
+    correlation_search_space_resolution: 0.01
+
+    # Gaussian smearing of the grid (meters). Smooths the correlation
+    # surface so the optimizer doesn't get stuck in local minima.
+    # 0.05m = reasonable smoothing for your odometry quality.
+    correlation_search_space_smear_deviation: 0.05
+
+    # =========================================================================
+    # 9. ANGULAR SEARCH — How the matcher searches heading space
+    # =========================================================================
+    # Two-phase angular search: coarse sweep, then fine refinement.
+
+    # Coarse pass: sweep ±20° in 2° steps → 20 angle candidates
+    coarse_search_angle_offset: 0.349      # ±20° search range (radians)
+    coarse_angle_resolution: 0.0349        # 2° step size (radians)
+
+    # Fine pass: refine within ±0.2° of best coarse match
+    fine_search_angle_offset: 0.00349      # ±0.2° (radians)
+
+    # =========================================================================
+    # 10. MATCH QUALITY THRESHOLDS — Reject bad matches
+    # =========================================================================
+
+    # Penalty applied to large position jumps between consecutive scans.
+    # 0.5 = moderate penalty. Higher rejects jumps more aggressively.
+    distance_variance_penalty: 0.5
+
+    # Penalty for large angular jumps. 1.0 = strong penalty on rotation
+    # outliers. Important for your rover which has noisy yaw from slip.
+    angle_variance_penalty: 1.0
+
+    # Minimum acceptable match score. Below this, the match is rejected.
+    minimum_angle_penalty: 0.9      # Angular match quality floor
+    minimum_distance_penalty: 0.5   # Position match quality floor
+
+    # If no good match found, automatically widen the search grid.
+    # Costs CPU but prevents losing tracking in unfamiliar areas.
+    use_response_expansion: true
+
+    # =========================================================================
+    # 11. SCAN BUFFER — Local context for matching
+    # =========================================================================
+    # The scan buffer chains recent scans together to provide context.
+    # Longer chain = more context for matching, but more memory.
+    #
+    # Rule of thumb: scan_buffer_size ≈ max_scan_distance / min_travel_distance
+    # 10m / 0.05m = 200, but that's excessive. 20 is a practical limit.
+
+    scan_buffer_size: 20                        # Number of scans in chain
+    scan_buffer_maximum_scan_distance: 10.0     # Max chain length (meters)
+
+    # Minimum correlation response to accept a link between scans.
+    # Lower = more links accepted (more constraints, but noisier).
+    link_match_minimum_response_fine: 0.1
+
+    # Maximum distance between linked scans (meters).
+    # Scans further apart than this won't be linked as sequential neighbors.
+    link_scan_maximum_distance: 1.5
+
+    # =========================================================================
+    # 12. LOOP CLOSURE — Recognizing previously visited areas
+    # =========================================================================
+    # Loop closure is the "traverse closure" of SLAM. When the rover returns
+    # to a mapped area, SLAM recognizes it, computes the misclosure, and
+    # distributes the error across the entire pose graph.
+    #
+    # This is what makes SLAM fundamentally better than dead-reckoning.
+
+    do_loop_closing: true
+
+    # Search grid for loop closure candidates (much larger than scan matching
+    # because accumulated drift could be several meters by the time you
+    # return to a previously mapped area).
+    loop_search_space_dimension: 8.0            # meters to search
+    loop_search_space_resolution: 0.05          # grid cell size (meters)
+    loop_search_space_smear_deviation: 0.03     # Gaussian smearing (meters)
+    loop_search_maximum_distance: 3.0           # Max distance to search for loops
+
+    # Match quality thresholds for loop closure.
+    # These are deliberately stricter than scan matching thresholds because
+    # a false loop closure is catastrophic — it warps the entire map.
+    loop_match_minimum_chain_size: 5            # Min scans in chain to attempt closure
+    loop_match_maximum_variance_coarse: 3.0     # Max variance in coarse match
+    loop_match_minimum_response_coarse: 0.35    # Min coarse match score
+    loop_match_minimum_response_fine: 0.45      # Min fine match score
+
+    # If map "jumps" suddenly → increase loop_match_minimum_response_fine
+    # If loop closures never trigger → decrease it
+
+    # =========================================================================
+    # 13. MAP OUTPUT — The occupancy grid published on /map
+    # =========================================================================
+
+    # Map resolution: meters per pixel. 0.05 = 5cm/pixel.
+    # Standard for indoor robotics. Finer (0.02) = more detail but more memory.
+    resolution: 0.05
+
+    # How often to regenerate and publish the occupancy grid (seconds).
+    # This is expensive — it rasterizes the entire pose graph into an image.
+    # 1.0s is responsive enough for teleoperation. Increase for large maps.
+    map_update_interval: 1.0
+
+    # Enable map saving service.
+    use_map_saver: true
+
+    # =========================================================================
+    # 14. TF PUBLISHING
+    # =========================================================================
+
+    # How often to publish map→odom transform (seconds).
+    # 0.02 = 50 Hz. This is the "correction signal" that SLAM applies to
+    # the EKF's odom→base_link. Higher rate = smoother corrections.
+    transform_publish_period: 0.02
+
+    # Timeout for TF lookups (seconds). If the odom→base_link TF isn't
+    # available within this time, the scan is dropped.
+    # Increased from default 0.2 to handle occasional EKF delays.
+    transform_timeout: 0.5
+
+    # How much TF history to keep (seconds).
+    tf_buffer_duration: 60.0
+
+    # Whether to re-stamp the map→odom TF with current time.
+    # Keep false unless you have specific timing issues.
+    restamp_tf: false
+
+    # =========================================================================
+    # 15. SYSTEM — Stack size for Ceres solver on ARM
+    # =========================================================================
+    # Ceres needs extra stack space for large graph optimizations.
+    # 40 MB is generous. Prevents stack overflow crashes on Raspberry Pi 5.
+
+    stack_size_to_use: 40000000
+
+    # Verbose SLAM debug output. Enable for troubleshooting only.
+    debug_logging: false

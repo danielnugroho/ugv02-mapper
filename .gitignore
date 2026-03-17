@@ -1,0 +1,44 @@
+# =============================================================================
+# UGV02 Geospatial Rover — .gitignore
+# =============================================================================
+
+# --- Python bytecode ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+
+# --- ROS 2 build artifacts ---
+build/
+install/
+log/
+*.egg-info/
+
+# --- SLAM maps (generated at runtime, can be large) ---
+maps/*.pgm
+maps/*.yaml
+maps/*.posegraph
+maps/*.data
+
+# --- OS junk ---
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+nohup.out
+
+# --- IDE ---
+.vscode/
+.idea/
+
+# --- Binaries (must be downloaded per-platform) ---
+videolink/mediamtx
+
+# --- Private notes (not for public) ---
+todo.txt
+info.txt
+jazzy-container-ros2.txt
+
+# --- Duplicate / generated files ---
+UGV02_SOP.html

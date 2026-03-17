@@ -1,0 +1,37 @@
+# =============================================================================
+# nav2_test.txt — Phase 5 Validation Mission (Nav2 Goal Commands)
+# =============================================================================
+#
+# PURPOSE:
+# ========
+# Test the G: command integration with Nav2. This mission navigates to
+# three waypoints in a small triangle, then returns to origin.
+#
+# PREREQUISITE:
+# =============
+# The rover must have already built a map (SLAM running in mapping mode)
+# OR be localizing in a previously saved map. The G: coordinates are in
+# the SLAM map frame, so the map→odom TF must be active.
+#
+# SAFETY:
+# =======
+# Start with the rover in a clear area with at least 2m of open space
+# in all directions. Keep your thumb on SPACEBAR.
+#
+# The waypoints below form a ~1m triangle. Adjust coordinates to match
+# your testing space.
+#
+# HOW TO RUN:
+# ===========
+#   ros2 run ugv_bringup mission_executor \
+#     --ros-args -p mission_file:=/root/ros2_ws/missions/nav2_test.txt
+#
+# =============================================================================
+
+# Step 1: Navigate 1 meter forward (in map frame)
+G:+1.0, +0.0
+G:+1.5, +1.0
+G:+0.5, +2.0
+G:+0.0, +4.0
+G:-0.5, +1.5
+G:+0.0, +0.0

@@ -1,0 +1,208 @@
+# =============================================================================
+# rover_params.yaml — UGV02 Hardware Calibration Parameters
+# =============================================================================
+#
+# PURPOSE:
+# ========
+# All hardware-specific, calibrated values for YOUR specific rover live here.
+# These values are determined through physical measurement and calibration
+# tests (straight_test.py, square_test.py).
+#
+# Previously, these were hardcoded in ugv_slam_launch.py. Extracting them
+# to a YAML file means:
+#   1. You can track calibration history in version control (git diff)
+#   2. You can swap configs between surfaces (carpet, tile, concrete)
+#   3. The launch file focuses on WHAT starts, not HOW things are tuned
+#   4. Calibration values are documented in one place
+#
+# IMPORTANT — NODE NAME MATCHING:
+# ================================
+# ROS 2 YAML parameter loading uses the TOP-LEVEL KEY to match the node name.
+# If the key doesn't match the node name in the launch file, the parameters
+# are silently ignored and defaults are used instead. No error, no warning.
+#
+# Node names (must match launch file):
+#   ugv_serial_bridge  — serial_bridge.py
+#   bno085_imu         — bno085_imu.py
+#   virtual_bumper     — virtual_bumper.py
+#   laser_safety       — laser_safety.py
+#
+# CALIBRATION HISTORY:
+# ====================
+#   2026-02-14:  dist_scale 0.01003, wheel_base 0.175m
+#                Method: straight_test.py (tape measure) + square_test.py (closure)
+#                Surface: indoor tile floor
+#                Closure error: < 5cm on 1m square
+#
+# HOW TO RECALIBRATE:
+# ===================
+#   1. Run straight_test.py → compare odometry distance vs tape measure
+#      new_dist_scale = old_dist_scale × (actual / reported)
+#
+#   2. Run square_test.py → check closure error
+#      If heading drifts: adjust wheel_base (wider = less turn per wheel diff)
+#      If distance drifts: re-run step 1
+#
+#   3. Update the values below and rebuild:
+#      colcon build && source install/setup.bash
+#
+# Author: Daniel Nugroho
+# Date: February 2026
+# =============================================================================
+
+
+# =============================================================================
+# SERIAL BRIDGE (ESP32 Communication + Odometry)
+# =============================================================================
+# Node name in launch file: ugv_serial_bridge
+ugv_serial_bridge:
+  ros__parameters:
+
+    # --- Serial Connection ---
+    # Pi 5 UART0 (GPIO14 TX / GPIO15 RX) connected to ESP32
+    serial_port: '/dev/ttyAMA0'
+    baud_rate: 115200
+
+    # --- Odometry Calibration ---
+
+    # Distance scale factor: converts ESP32 encoder values to meters.
+    # The ESP32 reports accumulated wheel distance as an integer.
+    # This factor converts that integer to meters.
+    #
+    # Calibrated by driving a known distance (1m tape measure) and
+    # comparing the odometry report:
+    #   new_dist_scale = current × (actual_distance / reported_distance)
+    #
+    # Example: If dist_scale=0.01 and odom says 1.0m but tape says 0.97m:
+    #   new = 0.01 × (0.97 / 1.0) = 0.0097
+    dist_scale: 0.01003
+
+    # Wheel base: distance between the left and right wheel centers (meters).
+    # Measured physically with a ruler, then refined using square_test.py.
+    #
+    # If square_test shows consistent heading drift:
+    #   - Too much turn per command → wheel_base is too small → increase it
+    #   - Too little turn per command → wheel_base is too large → decrease it
+    #
+    # The UGV02 6-wheel chassis has the drive wheels at the center.
+    # Measure center-to-center of the two middle wheels.
+    wheel_base: 0.175
+
+    # --- TF Publishing ---
+    # When using EKF (robot_localization), the EKF node publishes the
+    # odom → base_link transform. This node must NOT also publish it,
+    # or the two will fight over the same TF.
+    #   true  = standalone mode (no EKF)
+    #   false = EKF mode (normal SLAM operation)
+    publish_tf: false
+
+    # Whether to include pose (x, y, yaw) in the /odom message.
+    # The EKF reads velocities from /odom, but it CAN also use pose.
+    # Currently true — the EKF config (ekf.yaml) decides which fields to fuse.
+    publish_pose: true
+
+    # --- Heading Hold Controller ---
+    # Proportional controller that compares commanded vs actual yaw rate
+    # (from EKF) and applies a small correction to counteract drift.
+
+    # Master switch: enable/disable heading correction.
+    # Requires EKF to be running and publishing /odometry/filtered.
+    heading_correction: false
+
+    # Proportional gain (Kp). Higher = more aggressive correction.
+    # Start at 0.5. If rover oscillates (wiggles): reduce. If drifts: increase.
+    heading_kp: 0.5
+
+    # Max correction in rad/s. Prevents overcorrection.
+    # 0.1 rad/s is a gentle nudge — enough to fix drift without visible jerk.
+    heading_max_correction: 0.1
+
+    # Don't correct below this speed (m/s). Avoids twitching when stationary.
+    heading_min_speed: 0.05
+
+
+# =============================================================================
+# BNO085 IMU
+# =============================================================================
+# Node name in launch file: bno085_imu
+bno085_imu:
+  ros__parameters:
+
+    # I2C address of the BNO085 (0x4A is the Adafruit breakout default)
+    # The alternative address is 0x4B (if ADR pin is pulled high)
+    i2c_address: 0x4A
+
+    # Publish rate in Hz. 50 Hz provides good EKF fusion without
+    # overwhelming the Pi 5's I2C bus or CPU.
+    publish_rate: 50.0
+
+    # TF frame name for the IMU (must match URDF imu_link joint)
+    frame_id: 'imu_link'
+
+    # Whether to publish magnetometer data on /imu/mag.
+    # Currently true for data logging, but the EKF does NOT fuse it
+    # (motor interference corrupts the heading — see ekf.yaml notes).
+    publish_mag: true
+
+    # --- Covariance Values ---
+    # These tell the EKF how much to trust each IMU measurement.
+    # Smaller = more trust. These were tuned empirically.
+
+    # Orientation (quaternion) variance in rad²
+    # 0.003 = the BNO085's sensor fusion is reasonably accurate for
+    # roll/pitch, but we don't trust its yaw (magnetometer disabled in EKF)
+    orientation_variance: 0.003
+
+    # Angular velocity (gyroscope) variance in (rad/s)²
+    # 0.0004 = the BNO085 gyro is quite good. This is the primary IMU
+    # data source fused by the EKF (vyaw angular velocity).
+    angular_velocity_variance: 0.0004
+
+    # Linear acceleration variance in (m/s²)²
+    # 0.01 = not used by EKF (double-integration drift is catastrophic),
+    # but published for data logging and debugging.
+    linear_acceleration_variance: 0.01
+
+
+# =============================================================================
+# VIRTUAL BUMPER (Ultrasonic Sensors)
+# =============================================================================
+# Node name in launch file: virtual_bumper
+virtual_bumper:
+  ros__parameters:
+
+    # Obstacle detection threshold in meters.
+    # If either front sensor reads below this distance → block forward motion.
+    stop_distance: 0.30
+
+    # Maximum reliable range of the RCWL-1601 sensor in meters.
+    # Readings beyond this are unreliable and capped to this value.
+    max_range: 4.0
+
+    # Sensor read rate in Hz. 10 Hz is fast enough for obstacle avoidance
+    # at the rover's max speed (0.3 m/s = 3cm per 100ms reading).
+    publish_rate: 10.0
+
+
+# =============================================================================
+# LASER SAFETY (LiDAR Obstacle Detection)
+# =============================================================================
+# Node name in launch file: laser_safety
+laser_safety:
+  ros__parameters:
+
+    # Obstacle detection threshold in meters.
+    # If enough LiDAR points in the front/rear zone are closer than this
+    # distance → block motion in that direction.
+    stop_distance: 0.35
+
+    # Half-width of each detection zone in degrees.
+    # Each zone covers ± this many degrees from its center direction.
+    # 30° = each zone is a 60° arc.
+    zone_half_width: 30.0
+
+    # Debug output to console (prints ASCII distance diagram at ~1 Hz)
+    debug: false
+
+    # Debug exclusion zone filtering (prints when readings are masked)
+    debug_exclusions: false

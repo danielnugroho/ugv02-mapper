@@ -1,0 +1,24 @@
+# =============================================================================
+# CALIBRATION: Equilateral Triangle - 1.5m sides, Counter-Clockwise
+# =============================================================================
+# Purpose: Tests non-90° turn accuracy. Interior angles of an equilateral
+#          triangle are 60°, so the EXTERIOR angle (how much the rover
+#          actually turns) is 120°.
+#
+# Surveying principle: Sum of exterior angles of a closed polygon = 360°
+#          Triangle: 3 × 120° = 360° ✓
+#
+# Why this matters: If your square tests look great but the triangle
+# is off, your turn controller has a systematic bias that happens to
+# cancel at 90° but shows up at other angles.
+#
+# Total perimeter: 4.5 meters
+# Total rotation: 360° (3 × 120° left turns)
+# =============================================================================
+
+D:1.5
+T:-120
+D:1.5
+T:-120
+D:1.5
+T:-120

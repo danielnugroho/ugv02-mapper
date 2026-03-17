@@ -1,0 +1,246 @@
+<?xml version="1.0"?>
+<!--
+UGV02 Geospatial Rover - URDF Model
+
+This file describes the robot's physical structure for ROS 2.
+It defines the coordinate frames (links) and their relationships (joints).
+
+COORDINATE SYSTEM (REP 103):
+- X = Forward (red axis in RViz)
+- Y = Left (green axis in RViz)
+- Z = Up (blue axis in RViz)
+
+REFERENCE POINT (base_link origin):
+- Horizontally: center of the chassis (midpoint front-to-back, left-to-right)
+- Vertically: ground level (floor surface)
+- All sensor positions are measured FROM THIS POINT.
+
+FRAME HIERARCHY:
+base_link (chassis center, ground level)
+├── brain_link (Raspberry Pi 5)
+├── camera_link (Global Shutter Camera)
+├── sonar_left_link (RCWL-1601 ultrasonic)
+├── sonar_right_link (RCWL-1601 ultrasonic)
+├── laser (RPLidar C1)
+├── imu_link (BNO085)
+└── gps_link (RTK GNSS) — PLACEHOLDER for future
+
+CRITICAL LESSON LEARNED (February 2026):
+=========================================
+Sensor positions MUST go in the JOINT <origin>, NOT the visual <origin>.
+
+- JOINT origin = real physical position in the TF tree. SLAM, EKF, Nav2,
+  and every other ROS node reads this to know where the sensor actually is.
+- VISUAL origin = where the 3D shape is drawn in RViz. Purely cosmetic.
+  No ROS node other than RViz reads this.
+
+If you put positions only in the visual origin, RViz looks correct but
+SLAM thinks all sensors are at (0,0,0) and produces garbage output
+(diagonal drift, crabbing, map distortion).
+
+MEASUREMENTS (all in meters, measured February 2026):
+- Chassis visual: 260mm x 230mm x 60mm (L x W x H)
+- LiDAR:  9cm behind center, centered L/R, 20.5cm above ground
+- Camera: 1cm behind center, centered L/R, 17.5cm above ground
+- IMU:    2cm behind center, 7cm left, 9cm above ground
+- Sonar:  8cm forward, 7.5cm to each side, 9cm above ground
+- Sonar yaw: ±15° outward (~0.26 rad)
+-->
+<robot name="ugv02">
+
+  <!-- ===================================================================
+  MATERIALS (Colors for visualization in RViz)
+  =================================================================== -->
+  <material name="black"><color rgba="0.1 0.1 0.1 1.0"/></material>
+  <material name="silver"><color rgba="0.7 0.7 0.7 1.0"/></material>
+  <material name="green"><color rgba="0.2 0.8 0.2 1.0"/></material>
+  <material name="blue"><color rgba="0.2 0.2 0.8 1.0"/></material>
+  <material name="red"><color rgba="0.8 0.2 0.2 1.0"/></material>
+  <material name="orange"><color rgba="1.0 0.5 0.0 1.0"/></material>
+
+  <!-- ===================================================================
+  BASE_LINK - The main chassis reference frame
+
+  This is the "root" of the robot. All other frames are relative to this.
+  Position: Center of the chassis, at ground level.
+  =================================================================== -->
+  <link name="base_link">
+    <visual>
+      <geometry>
+        <box size="0.26 0.23 0.06"/>
+      </geometry>
+      <!-- Shift visual up so base_link origin stays at ground level -->
+      <origin xyz="0 0 0.055" rpy="0 0 0"/>
+      <material name="black"/>
+    </visual>
+  </link>
+
+  <!-- ===================================================================
+  BRAIN_LINK - Raspberry Pi 5 computer
+
+  Position: Centered on chassis, 9cm above ground
+  =================================================================== -->
+  <joint name="brain_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="brain_link"/>
+    <origin xyz="0.0 0.0 0.09" rpy="0 0 0"/>
+  </joint>
+
+  <link name="brain_link">
+    <visual>
+      <geometry>
+        <box size="0.085 0.056 0.02"/>
+      </geometry>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <material name="green"/>
+    </visual>
+  </link>
+
+  <!-- ===================================================================
+  CAMERA_LINK - Raspberry Pi Global Shutter Camera (IMX296)
+
+  Position: 1cm behind center, centered L/R, 17.5cm above ground
+  The camera looks forward (along +X axis)
+  =================================================================== -->
+  <joint name="cam_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_link"/>
+    <!-- x=-0.01 (1cm behind), y=0 (centered), z=0.175 (17.5cm up) -->
+    <origin xyz="-0.01 0.0 0.175" rpy="0 0 0"/>
+  </joint>
+
+  <link name="camera_link">
+    <visual>
+      <geometry>
+        <box size="0.038 0.038 0.02"/>
+      </geometry>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <material name="red"/>
+    </visual>
+  </link>
+
+  <!-- ===================================================================
+  SONAR_LEFT_LINK - Front-left ultrasonic sensor (RCWL-1601)
+
+  Position: 8cm forward, 7.5cm left, 9cm above ground
+  Angled 15° outward (~0.26 rad)
+  =================================================================== -->
+  <joint name="sonar_left_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="sonar_left_link"/>
+    <!-- x=0.08 (8cm forward), y=0.075 (7.5cm left), z=0.09 (9cm up) -->
+    <origin xyz="0.08 0.075 0.09" rpy="0 0 0.26"/>
+  </joint>
+
+  <link name="sonar_left_link">
+    <visual>
+      <geometry>
+        <cylinder radius="0.008" length="0.015"/>
+      </geometry>
+      <origin xyz="0 0 0" rpy="0 1.5708 0"/>
+      <material name="silver"/>
+    </visual>
+  </link>
+
+  <!-- ===================================================================
+  SONAR_RIGHT_LINK - Front-right ultrasonic sensor (RCWL-1601)
+
+  Position: 8cm forward, 7.5cm right, 9cm above ground
+  Angled 15° outward (~-0.26 rad)
+  =================================================================== -->
+  <joint name="sonar_right_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="sonar_right_link"/>
+    <!-- x=0.08 (8cm forward), y=-0.075 (7.5cm right), z=0.09 (9cm up) -->
+    <origin xyz="0.08 -0.075 0.09" rpy="0 0 -0.26"/>
+  </joint>
+
+  <link name="sonar_right_link">
+    <visual>
+      <geometry>
+        <cylinder radius="0.008" length="0.015"/>
+      </geometry>
+      <origin xyz="0 0 0" rpy="0 1.5708 0"/>
+      <material name="silver"/>
+    </visual>
+  </link>
+
+  <!-- ===================================================================
+  LASER - RPLidar C1 LiDAR sensor
+
+  Position: 9cm behind center, centered L/R, 20.5cm above ground
+  Rotation: yaw = π (180°) because cable faces REAR and the ROS driver
+            makes 0° point toward the cable.
+
+  This is the frame that /scan data is published in.
+  The frame_id in sllidar_node MUST match this link name ("laser").
+  =================================================================== -->
+  <joint name="laser_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="laser"/>
+    <!-- x=-0.09 (9cm behind), y=0 (centered), z=0.205 (20.5cm up) -->
+    <origin xyz="-0.09 0.0 0.205" rpy="0 0 3.14159"/>
+  </joint>
+
+  <link name="laser">
+    <visual>
+      <geometry>
+        <cylinder radius="0.025" length="0.04"/>
+      </geometry>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <material name="orange"/>
+    </visual>
+  </link>
+
+  <!-- ===================================================================
+  IMU_LINK - BNO085 9-DOF IMU (Adafruit breakout)
+
+  Position: 2cm behind center, 7cm left, 9cm above ground
+
+  COORDINATE TRANSFORM:
+  The bno085_imu node handles the coordinate transformation internally,
+  rotating the sensor data from BNO085's Y-forward to ROS's X-forward.
+  Therefore, this URDF joint has NO rotation - only position offset.
+  =================================================================== -->
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <!-- x=-0.02 (2cm behind), y=0.07 (7cm left), z=0.09 (9cm up) -->
+    <origin xyz="-0.02 0.07 0.09" rpy="0 0 0"/>
+  </joint>
+
+  <link name="imu_link">
+    <visual>
+      <geometry>
+        <box size="0.021 0.020 0.003"/>
+      </geometry>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <material name="blue"/>
+    </visual>
+  </link>
+
+  <!-- ===================================================================
+  GPS_LINK - RTK GNSS Antenna (PLACEHOLDER - uncomment when installed)
+
+  Position: Usually mounted high and clear of obstructions.
+  The antenna phase center is the reference point.
+  =================================================================== -->
+  <!--
+  <joint name="gps_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="gps_link"/>
+    <origin xyz="0.0 0.0 0.25" rpy="0 0 0"/>
+  </joint>
+
+  <link name="gps_link">
+    <visual>
+      <geometry>
+        <cylinder radius="0.025" length="0.015"/>
+      </geometry>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <material name="silver"/>
+    </visual>
+  </link>
+  -->
+
+</robot>

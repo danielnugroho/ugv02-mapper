@@ -1,0 +1,608 @@
+# =============================================================================
+# NAV2 PARAMETERS — UGV02 Geospatial Rover
+# =============================================================================
+#
+# PURPOSE:
+# ========
+# Configures the full Nav2 autonomous navigation stack for the UGV02 rover.
+# This file is loaded by the Nav2 lifecycle manager and configures all Nav2
+# nodes: controller, planner, costmaps, behavior tree navigator, behaviors,
+# waypoint follower, and velocity smoother.
+#
+# ROVER-SPECIFIC CONSTRAINTS:
+# ===========================
+# This configuration is tuned for the UGV02's specific hardware limitations:
+#
+#   1. SPEED: Max 0.3 m/s forward, 0.3 m/s reverse
+#   2. TURNING: Arc turns preferred (linear.x + angular.z simultaneously).
+#      Pivot turns (pure rotation in place) draw excessive current and can
+#      brownout the chassis battery. Nav2's rotation commands use low angular
+#      velocity (0.4 rad/s) to keep current draw manageable.
+#   3. SIZE: Chassis is 260mm x 230mm. Robot radius ~0.16m (diagonal/2 + margin).
+#   4. LIDAR: RPLidar C1, 0.15m-8.0m range, 360°, ~10 Hz.
+#   5. COMPUTE: Raspberry Pi 5 8GB — adequate but not wasteful with CPU.
+#
+# ARCHITECTURE:
+# =============
+#   SLAM Toolbox provides:
+#     - map→odom TF (drift correction)
+#     - /map occupancy grid (for global costmap)
+#   EKF provides:
+#     - odom→base_link TF (smooth local odometry)
+#   Nav2 uses:
+#     - map frame for global planning
+#     - odom frame for local control
+#     - /scan for real-time obstacle detection (local costmap)
+#     - /map from SLAM for global obstacle awareness
+#
+# CONTROLLER CHOICE: Regulated Pure Pursuit (RPP)
+# ================================================
+# RPP is ideal for differential drive robots. It:
+#   - Tracks paths smoothly with a lookahead point
+#   - Handles rotate-to-heading internally (no RotationShim needed)
+#   - Regulates speed near obstacles and at the goal
+#   - Supports use_rotate_to_heading for initial alignment
+#
+# PLANNER CHOICE: SmacPlanner2D
+# ==============================
+# SmacPlanner2D creates 2D grid-based paths that respect the occupancy grid.
+# It's efficient on the Pi 5 and produces clean paths for indoor navigation.
+# Note: SmacPlanner2D does NOT enforce kinematic constraints (turning radius).
+# RPP handles kinematic feasibility at the controller level instead.
+#
+# SAFETY INTEGRATION:
+# ====================
+# Nav2's costmap obstacle avoidance works alongside the existing laser_safety
+# and virtual_bumper nodes. Your safety nodes enforce a hard cmd_vel gate in
+# serial_bridge — they are the last line of defense. Nav2's costmaps are the
+# primary planning-level obstacle avoidance.
+#
+# CHANGELOG:
+# ==========
+# 24 Feb 2026 — Custom behavior tree + costmap tuning:
+#   1. Custom BT (ugv02_nav_to_pose.xml) replaces default Nav2 BT
+#      - Eliminates spin recovery (brownout risk)
+#      - Recovery order: Wait 3s → Backup 0.3m → Clear costmaps + Wait 2s
+#      - Fixes backup-ram-backup-ram death loop caused by ClearEntireCostmap
+#        erasing obstacle data before replanning
+#      - Reduced retries from 6 to 4 (fail faster, conserve battery)
+#   2. cost_travel_multiplier: 2.0 → 3.0 (planner avoids wall proximity)
+#   3. Updated behavior_server comments (spin retained but unused by BT)
+#
+# 22 Feb 2026 — Phase 5 tuning after triangle test revealed:
+#   1. RPP oscillation near goal (rapid angular.z sign flipping)
+#   2. Brownout on large heading changes at approach speed
+#   Fixes applied:
+#     - xy_goal_tolerance: 0.30 → 0.35 (stop hunting near goal)
+#     - lookahead_dist: 0.7 → 0.9 (commit to heading earlier)
+#     - max_angular_accel/decel: 1.0 → 0.5 (dampen angular reversals)
+#     - min_approach_linear_velocity: 0.2 → 0.25 (keep inner wheel forward)
+#     - approach_velocity_scaling_dist: 0.8 → 0.4 (less time in slow zone)
+#
+# Author: Daniel Nugroho
+# Date: February 2026
+# =============================================================================
+
+
+# =============================================================================
+# BEHAVIOR TREE NAVIGATOR
+# =============================================================================
+# The BT Navigator runs behavior trees that orchestrate planning, controlling,
+# and recovery. It receives goal poses and manages the entire navigation task.
+#
+# CUSTOM BEHAVIOR TREE:
+#   We use a custom BT (ugv02_nav_to_pose.xml) instead of the default
+#   navigate_to_pose_w_replanning_and_recovery.xml because the default BT
+#   has three problems for the UGV02:
+#
+#   1. ClearEntireCostmap fires FIRST in recovery, erasing the obstacle
+#      that just blocked us. The planner then generates the same path
+#      through the now-empty space → backup-ram-backup-ram death loop.
+#
+#   2. Spin recovery causes brownout on the UGV02 chassis. The default
+#      BT requires the spin action server to even load — our custom BT
+#      eliminates spin entirely.
+#
+#   3. No "wait then replan" logic — the default BT never pauses to let
+#      the costmap stabilize before replanning.
+#
+#   Our custom BT recovery order (least disruptive first):
+#     1. Wait 3s → let obstacles settle in costmap → replan
+#     2. Backup 0.3m → create physical clearance → replan
+#     3. Clear all costmaps + wait 2s → nuclear reset → replan
+#     Total retries: 4 (not 6 — fail faster, conserve battery)
+#     NO SPIN — eliminated for brownout safety.
+# =============================================================================
+
+bt_navigator:
+  ros__parameters:
+    use_sim_time: false
+    global_frame: map
+    robot_base_frame: base_link
+    odom_topic: /odometry/filtered
+
+    # Custom behavior tree — tailored for UGV02 brownout constraints.
+    # Place ugv02_nav_to_pose.xml in your config directory alongside
+    # nav2_params.yaml. The path below matches the Docker volume mount:
+    #   host: ./src/ugv_bringup/config/ugv02_nav_to_pose.xml
+    #   container: /root/ros2_ws/src/ugv_bringup/config/ugv02_nav_to_pose.xml
+    default_nav_to_pose_bt_xml: "/root/ros2_ws/src/ugv_bringup/config/ugv02_nav_to_pose.xml"
+
+    # BT PLUGINS: DO NOT list plugin_lib_names here.
+    # In Jazzy, Nav2 auto-loads the standard BT node plugins.
+    # Explicitly listing them causes double-registration and a FATAL error:
+    #   "ID [ComputePathToPose] already registered"
+    # Only add plugin_lib_names if you create CUSTOM BT nodes.
+
+
+# =============================================================================
+# CONTROLLER SERVER
+# =============================================================================
+# Runs at 20 Hz to match the serial_bridge control loop (which expects
+# cmd_vel at ~20 Hz). Higher frequency wastes Pi 5 CPU with no benefit
+# since the ESP32 processes commands at this rate.
+#
+# PLUGIN: Regulated Pure Pursuit Controller (RPP)
+#   - Smooth path tracking with lookahead point
+#   - Built-in rotate-to-heading (no RotationShim needed)
+#   - Speed regulation near obstacles and goal approach
+#   - Suitable for differential drive robots
+# =============================================================================
+
+controller_server:
+  ros__parameters:
+    use_sim_time: false
+
+    # Control loop frequency — must match serial_bridge/ESP32 expectation.
+    controller_frequency: 10.0
+
+    # Velocity dead zones. Below these thresholds, velocity is zeroed out
+    # to prevent motor whine at near-zero speeds.
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.5       # High because we can't strafe (diff drive)
+    min_theta_velocity_threshold: 0.001
+
+    # Plugin configuration
+    progress_checker_plugins: ["progress_checker"]
+    goal_checker_plugins: ["goal_checker"]
+    controller_plugins: ["FollowPath"]
+
+    # --- PROGRESS CHECKER ---
+    # Detects if the rover is stuck (not making progress toward the goal).
+    # If the rover hasn't moved 0.3m in 10 seconds, it triggers recovery.
+    # Reduced from default 0.5m because your rover is slow (0.3 m/s max).
+    progress_checker:
+      plugin: "nav2_controller::SimpleProgressChecker"
+      required_movement_radius: 0.3
+      movement_time_allowance: 10.0
+
+    # --- GOAL CHECKER ---
+    # Determines when the rover has "arrived" at the goal.
+    # xy_goal_tolerance: 35cm — widened from 30cm to prevent the controller
+    #   from oscillating near the goal while trying to satisfy both position
+    #   and heading constraints simultaneously.
+    # yaw_goal_tolerance: ~57° — generous because heading alignment at the
+    #   goal is less important than reaching it without brownout.
+    # stateful: once goal is reached, it stays reached (prevents oscillation).
+    goal_checker:
+      plugin: "nav2_controller::SimpleGoalChecker"
+      xy_goal_tolerance: 0.25
+      yaw_goal_tolerance: 6.28 # radians
+      stateful: true
+
+    # --- REGULATED PURE PURSUIT CONTROLLER ---
+    FollowPath:
+      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+
+      # Max forward speed — matches your SPEED_FORWARD constant.
+      desired_linear_vel: 0.3
+
+      # Lookahead distance: how far ahead on the path the controller targets.
+      # Longer = smoother but cuts corners. Shorter = more precise but jerky.
+      #
+      # PHASE 5 FIX: Increased from 0.7 to 0.9. A longer lookahead makes RPP
+      # commit to its heading earlier in the approach, rather than trying to
+      # correct at the last moment. This smooths the approach arc and reduces
+      # the oscillation that was observed near the second waypoint of the
+      # triangle test.
+      lookahead_dist: 0.75
+      min_lookahead_dist: 0.25
+      max_lookahead_dist: 1.5
+
+      # Lookahead time: alternative to fixed distance. At 0.3 m/s, 1.5s = 0.45m.
+      # Only used if use_velocity_scaled_lookahead_dist is true.
+      lookahead_time: 3.0
+      use_velocity_scaled_lookahead_dist: true
+
+      # --- VELOCITY LIMITS & ROTATE TO HEADING ---
+      # CRITICAL BROWNOUT CONSTRAINT (from constants.py):
+      #   angular.z must NEVER exceed linear.x
+      #   If angular > linear, the inner wheel reverses direction,
+      #   creating a pivot turn that brownouts the ESP32 chassis.
+      #
+      #   Working ratio from arc turns: ARC_ANGULAR/ARC_LINEAR = 0.1/0.2
+      #   Inner wheel speed = linear.x - angular.z (must stay > 0)
+      #
+      # max_angular_vel: 0.1 rad/s
+      #   -> At min approach speed 0.25: inner wheel = 0.25 - 0.1 = 0.15 (safe)
+      #   -> At cruise speed 0.3: inner wheel = 0.3 - 0.1 = 0.2 (safe)
+      #
+      # rotate_to_heading: DISABLED (sends linear.x=0, always brownouts)
+      # RPP will arc-turn toward the path heading instead.
+      max_angular_vel: 0.25
+      min_angular_vel: -0.25
+      max_linear_accel: 0.25
+      max_linear_decel: -0.25
+
+      # PHASE 5 FIX: Angular acceleration capped from 1.0 to 0.5 rad/s².
+      # During the triangle test, RPP was rapidly flipping angular.z between
+      # +0.1 and -0.1 every cycle (oscillation). At 1.0 rad/s² the controller
+      # could fully reverse angular direction in a single 100ms cycle.
+      # Capping at 0.5 means it takes ~2 cycles to reverse, which dampens
+      # the oscillation and gives the rover momentum to settle on a heading
+      # instead of ping-ponging.
+      max_angular_accel: 0.1
+      max_angular_decel: -0.1
+
+      use_rotate_to_heading: false
+      rotate_to_heading_min_angle: 0.5
+      rotate_to_heading_angular_vel: 0.15                     # rad/s² — gentle angular acceleration
+
+      # --- SPEED REGULATION ---
+      # Slow down near obstacles (costmap-based) and on tight curves.
+      use_regulated_linear_velocity_scaling: false
+      use_cost_regulated_linear_velocity_scaling: true
+      regulated_linear_scaling_min_radius: 0.5   # Slow on curves tighter than 0.5m radius
+      regulated_linear_scaling_min_speed: 0.10   # Don't go below 0.10 m/s (matches DRIVE_SLOW_SPEED)
+      cost_scaling_distance: 0.5                 # Start slowing 0.5m from obstacles
+      cost_scaling_gain: 1.0                     # How aggressively to slow near obstacles
+
+      # --- APPROACH BEHAVIOR ---
+      # PHASE 5 FIX: min_approach_linear_velocity raised from 0.2 to 0.25.
+      # At 0.2 m/s with max_angular 0.1, inner wheel = 0.1 (barely forward,
+      # any noise tips it into reverse = brownout). At 0.25 m/s, inner wheel
+      # = 0.15 (solid forward margin even under load).
+      #
+      # PHASE 5 FIX: approach_velocity_scaling_dist shortened from 0.8 to 0.4.
+      # At 80cm the rover entered the slow zone too early, spending excessive
+      # time at crawl speed where oscillation dominated. At 40cm, the rover
+      # maintains cruise speed until very close to the goal, then brakes
+      # briefly. Less time in the oscillation-prone zone.
+      min_approach_linear_velocity: 0.15
+      approach_velocity_scaling_dist: 0.8
+
+      # --- COLLISION DETECTION ---
+      max_allowed_time_to_collision_up_to_carrot: 1.0  # seconds — abort if collision predicted
+
+      # --- MISC ---
+      transform_tolerance: 0.2                   # TF lookup tolerance (seconds)
+      allow_reversing: false                     # Disable for now — adds complexity
+      max_robot_pose_search_dist: 10.0           # Max distance to search for robot on path
+      use_interpolation: true                    # Interpolate between path poses
+
+
+# =============================================================================
+# PLANNER SERVER
+# =============================================================================
+# Computes global paths from current position to goal.
+#
+# PLUGIN: SmacPlanner2D
+#   - 2D grid-based A* planner
+#   - Efficient on Pi 5
+#   - Produces clean indoor paths
+#   - Does NOT enforce turning radius (controller handles that)
+# =============================================================================
+
+planner_server:
+  ros__parameters:
+    use_sim_time: false
+
+    # How often to allow replanning requests (seconds).
+    # 1 Hz is responsive enough for your rover's speed.
+    expected_planner_frequency: 1.0
+
+    planner_plugins: ["GridBased"]
+
+    GridBased:
+      plugin: "nav2_smac_planner::SmacPlanner2D"
+      tolerance: 0.10                 # Goal tolerance for planner (meters)
+      downsample_costmap: false       # Don't downsample — your map is only 5cm resolution
+      downsampling_factor: 1
+      allow_unknown: false            # Don't plan through unexplored areas
+      max_iterations: 1000000         # Max search iterations (plenty for indoor)
+      max_on_approach_iterations: 1000
+      max_planning_time: 5.0          # Max seconds to spend planning
+      cost_travel_multiplier: 3.0     # Prefer paths away from obstacles
+                                      # Increased from 2.0 to strengthen wall avoidance.
+                                      # Higher values make the planner more "allergic" to
+                                      # inflated costmap cells near walls, pushing paths
+                                      # toward corridor centers.
+      use_final_approach_orientation: false
+      smoother:
+        max_iterations: 1000
+        w_smooth: 0.3
+        w_data: 0.2
+        tolerance: 1.0e-10
+
+
+# =============================================================================
+# COSTMAP CONFIGURATION
+# =============================================================================
+# Two costmaps:
+#   1. GLOBAL: Uses the /map from SLAM for long-range planning.
+#              Updated infrequently (1 Hz) to save CPU.
+#   2. LOCAL:  Uses live /scan data for real-time obstacle avoidance.
+#              A rolling 3m x 3m window around the rover.
+#              Updated frequently (5 Hz) for responsive control.
+#
+# ROBOT RADIUS CALCULATION:
+#   Chassis: 260mm x 230mm → diagonal = 347mm → radius = 174mm
+#   Add safety margin: 174mm + ~10mm = ~0.18m
+#   Using 0.18m as robot_radius for both costmaps.
+#
+# INFLATION RADIUS:
+#   The inflation layer adds a "soft" cost gradient around obstacles.
+#   This keeps the planner from routing too close to walls.
+#   0.50m inflation_radius extends the "danger zone" 32cm beyond the
+#   robot's inscribed radius (0.50 - 0.18 = 0.32m usable buffer).
+#   cost_scaling_factor 1.5 makes cost decay slowly — the planner
+#   treats space near walls as expensive over a wide zone, pushing
+#   planned paths toward corridor centers.
+#   The rover CAN get closer if no better path exists (e.g. doorways).
+#   The hard stop is robot_radius (0.18m).
+# =============================================================================
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_sim_time: false
+
+      # Operate in the map frame (SLAM-corrected)
+      global_frame: map
+      robot_base_frame: base_link
+
+      # Update rate — 1 Hz is sufficient for global planning.
+      # The global costmap updates from /map which only changes at 1 Hz anyway.
+      update_frequency: 1.0
+      publish_frequency: 0.5
+
+      # Use the full /map from SLAM (not a rolling window)
+      rolling_window: false
+
+      # Resolution must match SLAM map resolution (0.05m = 5cm/pixel)
+      resolution: 0.05
+
+      # Robot footprint — circular approximation
+      robot_radius: 0.18
+
+      # Track the rover's position for correct obstacle placement
+      track_unknown_space: true
+
+      # Costmap layers: static map + inflation buffer
+      plugins: ["static_layer", "inflation_layer"]
+
+      # STATIC LAYER — loads the occupancy grid from /map (SLAM output)
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: true       # Reliable map delivery
+
+      # INFLATION LAYER — expands obstacles by a soft cost gradient
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        inflation_radius: 0.50                    # Soft buffer around obstacles
+        cost_scaling_factor: 1.0                  # How quickly cost drops with distance
+        # Higher cost_scaling_factor = cost drops faster = rover navigates
+        # closer to walls. Lower = more conservative. 3.0 is moderate.
+      always_send_full_costmap: true
+
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_sim_time: false
+
+      # Operate in the odom frame for smooth local control
+      global_frame: odom
+      robot_base_frame: base_link
+
+      # Update rate — 5 Hz for responsive obstacle avoidance.
+      # At 0.3 m/s, the rover moves 6cm between updates. Fast enough
+      # to react but not excessive for the Pi 5's CPU.
+      update_frequency: 5.0
+      publish_frequency: 2.0
+
+      # Rolling window — a 3m x 3m box centered on the rover.
+      # Large enough to see obstacles ahead at indoor distances,
+      # small enough to keep CPU usage reasonable.
+      rolling_window: true
+      width: 3
+      height: 3
+
+      # Resolution matches SLAM and global costmap
+      resolution: 0.05
+
+      # Robot footprint — same as global
+      robot_radius: 0.18
+
+      # Costmap layers: live lidar + inflation
+      plugins: ["obstacle_layer", "inflation_layer"]
+
+      # OBSTACLE LAYER — reads live /scan data for dynamic obstacles
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: "LaserScan"
+          # Process obstacles up to 0.5m high (2D lidar sees a single plane,
+          # but this parameter is needed for the 3D obstacle model)
+          max_obstacle_height: 0.5
+          clearing: true                          # Clear cells when scan passes through
+          marking: true                           # Mark cells when scan hits obstacle
+          raytrace_max_range: 8.0                 # Must match RPLidar C1 max useful range
+          raytrace_min_range: 0.15                # Must match min_laser_range in SLAM
+          obstacle_max_range: 8.0
+          obstacle_min_range: 0.15
+
+      # INFLATION LAYER — same parameters as global for consistency
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        inflation_radius: 0.50
+        cost_scaling_factor: 1.0
+      always_send_full_costmap: true
+
+
+# =============================================================================
+# BEHAVIOR SERVER
+# =============================================================================
+# Recovery behaviors when the rover gets stuck.
+# These are triggered by the custom behavior tree (ugv02_nav_to_pose.xml)
+# when normal navigation fails.
+#
+# SPIN BEHAVIOR — RETAINED BUT UNUSED:
+#   The spin action server is kept registered here for compatibility.
+#   If any future BT XML references <Spin> (e.g. navigate_through_poses),
+#   the action server must exist or the BT fails to load entirely.
+#   Our custom navigate_to_pose BT does NOT use spin — but keeping the
+#   server registered costs negligible resources and prevents breakage.
+#   Configured with VERY low angular velocity just in case.
+#
+# BACKUP BEHAVIOR:
+#   Primary physical recovery. Reverses the rover 0.3m at 0.15 m/s
+#   to create clearance from obstacles. Conservative speed maintains
+#   odometry accuracy and avoids brownout.
+#
+# WAIT BEHAVIOR:
+#   Primary passive recovery. Pauses to let dynamic obstacles clear
+#   and costmap stabilize with fresh LiDAR data before replanning.
+# =============================================================================
+
+behavior_server:
+  ros__parameters:
+    use_sim_time: false
+
+    # TF frames
+    local_frame: odom
+    global_frame: map
+    robot_base_frame: base_link
+    transform_tolerance: 0.2
+
+    # Costmap for behaviors (local costmap provides real-time obstacles)
+    costmap_topic: local_costmap/costmap_raw
+    footprint_topic: local_costmap/published_footprint
+
+    # Available recovery behaviors.
+    # All three are registered so the action servers exist for any BT
+    # that might reference them. Our custom BT only uses backup and wait.
+    behavior_plugins: ["spin", "backup", "wait"]
+
+    spin:
+      plugin: "nav2_behaviors::Spin"
+      # VERY conservative — kept as safety net for other BTs.
+      # Our custom navigate_to_pose BT does NOT trigger spin.
+      max_rotational_vel: 0.2
+      min_rotational_vel: 0.05
+      rotational_acc_lim: 0.5
+      time_allowance: 20.0
+
+    backup:
+      plugin: "nav2_behaviors::BackUp"
+      # Slow reverse to maintain odometry accuracy and avoid brownout.
+      # Custom BT uses backup_dist=0.3m, backup_speed=0.15 m/s.
+      time_allowance: 10.0
+
+    wait:
+      plugin: "nav2_behaviors::Wait"
+      # Custom BT uses wait_duration=3s (first recovery) and 2s (after
+      # costmap clearing). This time_allowance is the server-side max.
+      time_allowance: 10.0
+
+
+# =============================================================================
+# WAYPOINT FOLLOWER
+# =============================================================================
+# Drives to a sequence of waypoints in order. Used when mission_executor
+# sends multiple G: commands or a waypoint list.
+# =============================================================================
+
+waypoint_follower:
+  ros__parameters:
+    use_sim_time: false
+    loop_rate: 20                     # Match control loop rate
+    stop_on_failure: true             # Stop mission if any waypoint fails
+    waypoint_task_executor_plugin: "wait_at_waypoint"
+    wait_at_waypoint:
+      plugin: "nav2_waypoint_follower::WaitAtWaypoint"
+      enabled: true
+      waypoint_pause_duration: 0       # No pause — mission_executor handles pauses
+
+
+# =============================================================================
+# VELOCITY SMOOTHER
+# =============================================================================
+# Smooths cmd_vel output from Nav2 before it reaches serial_bridge.
+#
+# NOTE: Your serial_bridge already has rate limiting (ACCEL_LIMIT_LINEAR=1.0,
+# ACCEL_LIMIT_ANGULAR=3.0). The velocity smoother provides an additional
+# smoothing layer. If the rover feels sluggish or oscillates, one of these
+# two layers should be relaxed.
+#
+# FEEDBACK: Uses OPEN_LOOP because the rover doesn't publish real-time
+# odom at the smoother's frequency. CLOSED_LOOP would require higher-rate
+# odometry feedback.
+# =============================================================================
+
+velocity_smoother:
+  ros__parameters:
+    use_sim_time: false
+    smoothing_frequency: 20.0           # Match control loop
+    scale_velocities: false
+    feedback: "OPEN_LOOP"
+
+    # Max velocities — match your rover's physical limits
+    max_velocity: [0.3, 0.0, 0.4]      # [vx, vy, vyaw] — vy=0 (diff drive)
+    min_velocity: [-0.3, 0.0, -0.4]    # Reverse allowed
+
+    # Acceleration limits — match your serial_bridge constants
+    max_accel: [1.0, 0.0, 1.0]         # [ax, ay, ayaw]
+    max_decel: [-1.0, 0.0, -1.0]       # Deceleration (negative)
+
+    # Deadband — minimum velocity to actually send (prevents motor whine)
+    deadband_velocity: [0.01, 0.0, 0.01]
+
+    # Odom topic for closed-loop feedback (not used in OPEN_LOOP mode,
+    # but must be set)
+    odom_topic: /odometry/filtered
+    odom_duration: 0.1
+
+
+# =============================================================================
+# LIFECYCLE MANAGER
+# =============================================================================
+# Manages the startup and shutdown of all Nav2 nodes.
+# autostart: true means all nodes are automatically configured and activated
+# when the lifecycle manager starts — no manual lifecycle transitions needed.
+#
+# The node_names list defines which nodes the lifecycle manager controls.
+# Order matters — nodes are brought up in this order.
+# =============================================================================
+
+lifecycle_manager_navigation:
+  ros__parameters:
+    use_sim_time: false
+    autostart: true
+
+    # Timeout for each node's lifecycle transition (seconds).
+    # SLAM needs time to configure, so 20s gives headroom.
+    node_startup_timeout: 20.0
+
+    # Nav2 nodes to manage (order = startup order).
+    # velocity_smoother is DISABLED — serial_bridge handles rate limiting.
+    # Add it back here if you enable it in the launch file later.
+    node_names:
+      - controller_server
+      - planner_server
+      - behavior_server
+      - bt_navigator
+      - waypoint_follower

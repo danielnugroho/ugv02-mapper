@@ -1,0 +1,293 @@
+# =============================================================================
+# SLAM TOOLBOX CONFIGURATION FOR UGV02 GEOSPATIAL ROVER
+# =============================================================================
+#
+# This configuration is for slam_toolbox's ONLINE ASYNCHRONOUS mode.
+#
+# WHY ASYNC MODE?
+# ===============
+# The Raspberry Pi 5 has limited CPU compared to a desktop. Asynchronous
+# mode processes scans on a "best-effort" basis — if the CPU falls behind,
+# it skips scans rather than lagging. This prevents the entire system from
+# bogging down during intensive loop closures.
+#
+# Synchronous mode processes EVERY scan, which guarantees nothing is missed
+# but can cause lag on resource-constrained hardware. Use sync mode only
+# when recording bag files for offline processing.
+#
+# WHAT SLAM TOOLBOX DOES FOR YOUR ROVER:
+# =======================================
+# 1. Takes /scan (RPLidar C1) + odom→base_link TF (from your EKF)
+# 2. Performs scan matching to refine the pose estimate
+# 3. Builds an occupancy grid map (/map topic)
+# 4. Publishes the map→odom transform (correcting EKF drift!)
+# 5. Detects loop closures (recognizes previously visited areas)
+#
+# THE CRITICAL TF CHAIN (REP-105):
+# =================================
+#
+#   map → odom → base_link → laser
+#    ^      ^        ^          ^
+#    |      |        |          |
+#   SLAM   EKF    URDF/RSP    URDF/RSP
+#   (this) (ekf.yaml)
+#
+# Before SLAM: your EKF published odom→base_link. That drifts over time.
+# After SLAM:  slam_toolbox publishes map→odom to CORRECT that drift.
+#              The robot's true position in the map frame is now accurate.
+#
+# HARDWARE CONTEXT:
+# =================
+# - RPLidar C1: 12m range, 10 Hz scan rate, 0.72° angular resolution
+# - RPLidar C1 is mounted with cable facing REAR, and the URDF has a
+#   180° yaw rotation on the laser_joint to align with base_link
+# - Your /scan topic publishes in the 'laser' frame
+# - EKF already provides odom→base_link at 30 Hz
+#
+# Author: Daniel Nugroho
+# Date: February 2026
+# =============================================================================
+
+slam_toolbox:
+  ros__parameters:
+
+    # =========================================================================
+    # SOLVER CONFIGURATION
+    # =========================================================================
+    # Ceres Solver is the recommended optimizer. It's fast and robust.
+    # HuberLoss is recommended when you expect wheel slippage (which you do
+    # on the 6-wheel differential drive). It downweights outlier measurements
+    # rather than letting them corrupt the entire graph.
+    # =========================================================================
+
+    solver_plugin: solver_plugins::CeresSolver
+    ceres_linear_solver: SPARSE_NORMAL_CHOLESKY
+    ceres_preconditioner: SCHUR_JACOBI
+    ceres_trust_strategy: LEVENBERG_MARQUARDT
+    ceres_dogleg_type: TRADITIONAL_DOGLEG
+    ceres_loss_function: HuberLoss     # <-- Changed from None!
+    # HuberLoss downweights outliers from wheel slip, bumps, etc.
+    # If your odometry is very clean, you can change back to None.
+
+    # =========================================================================
+    # ROS FRAME AND TOPIC CONFIGURATION
+    # =========================================================================
+    # These MUST match your existing TF tree and topic names exactly.
+    #
+    # CRITICAL: base_frame must be 'base_link' (NOT 'base_footprint')
+    # The default slam_toolbox config uses base_footprint, but your URDF
+    # and EKF use base_link. Getting this wrong = SLAM won't find the
+    # odom→base_link transform and will fail silently or spam warnings.
+    # =========================================================================
+
+    odom_frame: odom           # Must match ekf.yaml odom_frame
+    map_frame: map             # Must match ekf.yaml map_frame
+    base_frame: base_link      # CHANGED from default 'base_footprint'!
+    scan_topic: /scan          # Published by sllidar_node (RPLidar C1)
+    use_map_saver: true        # Enable map saving service
+
+    # =========================================================================
+    # OPERATING MODE
+    # =========================================================================
+    # 'mapping'       - Build a new map while localizing (SLAM)
+    # 'localization'  - Localize in an existing map (no new mapping)
+    #
+    # Start with 'mapping' to create your first map.
+    # After you save the map, switch to 'localization' for production use.
+    # =========================================================================
+
+    mode: mapping
+
+    # =========================================================================
+    # MAP CONTINUITY (for multi-session mapping)
+    # =========================================================================
+    # Uncomment these to continue mapping from a previously saved session.
+    # map_file_name should point to the serialized posegraph file (without
+    # the .posegraph extension).
+    #
+    # This is one of slam_toolbox's killer features: you can map half a
+    # building today, save it, and continue mapping the rest tomorrow.
+    # =========================================================================
+
+    # map_file_name: /root/ros2_ws/maps/my_building
+    # map_start_pose: [0.0, 0.0, 0.0]
+    # map_start_at_dock: true
+
+    # =========================================================================
+    # GENERAL PARAMETERS
+    # =========================================================================
+
+    debug_logging: false        # Set true for verbose debug output
+
+    # How many scans to skip between processing. 1 = process every scan.
+    # On Pi 5, if CPU is high, increase to 2 to halve processing load.
+    # Your RPLidar C1 runs at ~10 Hz, so throttle_scans: 1 means ~10
+    # scans/second for SLAM to process. That's already reasonable.
+    throttle_scans: 1
+
+    # How often to publish the map→odom transform (seconds)
+    # 0.02 = 50 Hz, which is fine. If CPU is tight, increase to 0.05 (20 Hz).
+    transform_publish_period: 0.02
+
+    # How often to regenerate and publish the occupancy grid map (seconds)
+    # Lower = more responsive map visualization in RViz
+    # Higher = less CPU load
+    # 5.0 seconds is a good balance for mapping sessions
+    map_update_interval: 1.0
+
+    # Map resolution in meters/pixel
+    # 0.05 = 5cm per pixel (industry standard for indoor mapping)
+    # For a surveyor: this is like a 1:20 scale map where 1 pixel = 5cm
+    # Finer resolution (0.02) uses more memory but captures more detail
+    resolution: 0.05
+
+    # =========================================================================
+    # LASER PARAMETERS
+    # =========================================================================
+    # These MUST match your RPLidar C1 capabilities.
+    #
+    # RPLidar C1 specs (from your datasheet):
+    #   - Range: 0.05m to 12m
+    #   - Sample rate: 5 KHz
+    #   - Scan frequency: 10 Hz (600 RPM)
+    #   - Angular resolution: 0.72°
+    # =========================================================================
+
+    # Minimum laser range to use (meters)
+    # The RPLidar C1's minimum is 0.05m, but readings below ~0.1m are often
+    # noise from the housing or nearby obstacles. Setting 0.1 filters these.
+    min_laser_range: 0.1
+
+    # Maximum laser range to use (meters)
+    # RPLidar C1 max is 12m, but accuracy degrades at long range.
+    # For indoor mapping, 12.0 is fine. For cluttered rooms, 8.0 works too.
+    max_laser_range: 12.0
+
+    # Minimum time between scans processed (seconds)
+    # At 10 Hz scan rate, 0.5s means process every 5th scan.
+    # This is for async mode fallback — if CPU can't keep up.
+    # 0.0 means "process as fast as possible" (limited by throttle_scans).
+    minimum_time_interval: 0.0
+
+    # =========================================================================
+    # SCAN MATCHING PARAMETERS
+    # =========================================================================
+    # These control how slam_toolbox matches laser scans to build the map.
+    # Tuned for indoor environments with the RPLidar C1.
+    # =========================================================================
+
+    # Maximum distance to correlate scan points (meters)
+    # How far apart can two scan points be and still be considered a match?
+    # For indoor: 0.3m is good. Increase for large open spaces.
+    correlation_search_space_dimension: 0.5
+
+    # Resolution of the correlation grid (meters)
+    # Finer = more accurate matching but slower
+    correlation_search_space_resolution: 0.01
+
+    # How blurry the correlation grid is (meters)
+    # Larger smear = more tolerant of odometry errors but less precise
+    correlation_search_space_smear_deviation: 0.1
+
+    # =========================================================================
+    # LOOP CLOSURE PARAMETERS
+    # =========================================================================
+    # Loop closure = recognizing you've returned to a previously mapped area.
+    # This is the "magic" that corrects accumulated drift.
+    #
+    # For a surveyor: this is like doing a traverse closure. When you return
+    # to your starting point, the misclosure tells you how much error
+    # accumulated, and the optimization distributes that error.
+    # =========================================================================
+
+    # Search window for loop closure candidates
+    loop_search_space_dimension: 8.0       # meters to search for matches
+    loop_search_space_resolution: 0.05     # grid resolution for search
+    loop_search_space_smear_deviation: 0.03
+
+    # How good must a loop closure match be? (0.0 to 1.0)
+    # Higher = stricter matching, fewer false positives
+    # Lower = more loop closures detected, but risk of false matches
+    # 0.55 is a conservative starting point. If you see the map "jump"
+    # incorrectly, increase this. If loop closures never happen, decrease it.
+    loop_match_minimum_chain_size: 10
+    loop_match_maximum_variance_coarse: 3.0
+    loop_match_minimum_response_coarse: 0.35
+    loop_match_minimum_response_fine: 0.45
+
+    # =========================================================================
+    # DISTANCE/ANGLE THRESHOLDS FOR NEW SCANS
+    # =========================================================================
+    # Only add a new scan to the pose graph if the robot has moved or turned
+    # enough since the last scan. This prevents bloating the graph with
+    # redundant data when the robot is stationary.
+    #
+    # For your small rover moving at 0.3 m/s:
+    # - 0.5m distance threshold means a new node every ~1.7 seconds while driving
+    # - 0.5 rad (~29°) angle threshold captures turns
+    # =========================================================================
+
+    distance_variance_penalty: 0.5     # Penalize large jumps between scans
+    angle_variance_penalty: 1.0        # Penalize large angular jumps
+
+    fine_search_angle_offset: 0.00349  # ~0.2° - fine angle adjustment
+    coarse_search_angle_offset: 0.349  # ~20° - coarse angle search range
+    coarse_angle_resolution: 0.0349    # ~2° - coarse angle step size
+
+    minimum_angle_penalty: 0.9         # Minimum score for angular match
+    minimum_distance_penalty: 0.5      # Minimum score for distance match
+
+    use_response_expansion: true       # Allow expanding search if needed
+
+    # =========================================================================
+    # SCAN BUFFER AND PERFORMANCE
+    # =========================================================================
+
+    # Maximum scan buffer length
+    # Longer = more context for matching but more memory
+    scan_buffer_size: 20
+
+    # Maximum distance between scans in the buffer (meters)
+    # If two consecutive scans are more than this apart, start a new buffer
+    scan_buffer_maximum_scan_distance: 10.0
+
+    # Link match minimum response threshold
+    link_match_minimum_response_fine: 0.1
+
+    # Link scan maximum distance (meters)
+    link_scan_maximum_distance: 1.5
+
+    # Maximum search distance for loop closure (seconds in terms of node age)
+    do_loop_closing: true
+
+    # Number of scans to skip between loop closure attempts
+    # Higher = less CPU for loop closure, but slower to detect loops
+    loop_search_maximum_distance: 3.0
+
+    # Use scan barycenter for matching (center of mass of scan points)
+    use_scan_barycenter: true
+
+    # =========================================================================
+    # TF CONFIGURATION
+    # =========================================================================
+
+    # Whether to correct timestamps on the map→odom TF
+    # Set false unless you're having specific timing issues
+    restamp_tf: false
+
+    # Transform timeout for TF lookups (seconds)
+    # Increase if you see TF timeout warnings
+    transform_timeout: 0.2
+
+    # TF buffer duration (seconds)
+    tf_buffer_duration: 30.0
+
+    # =========================================================================
+    # STACK SIZE (for Ceres solver on ARM processors)
+    # =========================================================================
+    # The Ceres solver can use a lot of stack space during optimization.
+    # On ARM (Raspberry Pi), the default stack size may not be enough.
+    # 40000000 bytes (40 MB) is generous and prevents stack overflow crashes.
+    # =========================================================================
+
+    stack_size_to_use: 40000000
