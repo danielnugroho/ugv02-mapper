@@ -94,6 +94,12 @@ Stack: serial_bridge → EKF (robot_localization) → SLAM Toolbox (sync) → Na
   survives its mediamtx and keeps the IMX296 open; the next launch's camera
   page says "stream not found". `ugvsession check`/`stop` clean it up.
 - `docker-compose` (v1) is not installed; use `docker compose`.
+- **Adafruit pip packages are pinned** in the Dockerfile (Blinka 8.69.0,
+  bno08x 1.3.1). Blinka 10.x needs `gpiod` and crashes `bno085_imu`. After any
+  image rebuild, verify IMU data *and* both ultrasonics.
+- Rollback image: `ugv_bot:2026-02` (pre-Nov-2026 packages), see
+  `ugv_bot/DOCKER_README.md`. Record package versions after every rebuild in
+  `~/ugv_brain_backup/package_versions_<date>.txt` on the rover.
 - Non-login SSH PATH lacks `/usr/sbin` (e.g. `iw`).
 - WiFi: internal WiFi is **enabled** (wlan0, the `ugv02.local` address);
   the USB dongle is wlan1. Older docs say internal WiFi is disabled.

@@ -189,11 +189,15 @@ and `/dev/rplidar`, `/dev` bind-mounted, timezone files mounted read-only.
 It has **no restart policy**: after a reboot run `docker compose up -d` (or
 `ugvsession`, which does it for you).
 
-Image contents (`ugv_bot/Dockerfile`): ROS 2 Jazzy base, robot_localization
-3.8.3, slam_toolbox 2.8.3, navigation2 1.3.10 + nav2_bringup, nav2_map_server,
-python3-serial, python3-gpiozero 2.0.1, python3-rpi-lgpio, python3-smbus,
-pip `adafruit-circuitpython-bno08x`, sllidar_ros2 cloned and built at image
-build time. Shell aliases: `rebuild`, `cb`, `cbs`, `savemap`, `savegraph`,
+Image contents (`ugv_bot/Dockerfile`, **rebuilt 2026-11-29**): ROS 2 Jazzy
+base, robot_localization 3.8.4, slam_toolbox 2.8.5, navigation2 1.3.14 +
+nav2_bringup, nav2_map_server, python3-serial, python3-gpiozero 2.0.1,
+python3-rpi-lgpio, python3-smbus, **pinned** pip set
+`adafruit-circuitpython-bno08x==1.3.1` + `Adafruit-Blinka==8.69.0` (see
+§10.18), sllidar_ros2 cloned and built at image build time. Exact versions
+of each build are recorded on the rover in
+`~/ugv_brain_backup/package_versions_<date>.txt`. The previous image is kept
+as `ugv_bot:2026-02` for rollback (see `ugv_bot/DOCKER_README.md`). Shell aliases: `rebuild`, `cb`, `cbs`, `savemap`, `savegraph`,
 `piwake`.
 
 ⚠ Anything saved under `/root/ros2_ws/maps` lives inside the container and
@@ -299,9 +303,18 @@ does the network adjustment.
 
 SLAM Toolbox in **synchronous** mode (`sync_slam_toolbox_node`, every scan
 processed), `slam_toolbox_online_sync.yaml`: 0.05 m resolution, map update
-every 3 s, Ceres solver with HuberLoss, loop closure (search 0.7 m), range
+every 1 s (`map_update_interval: 1.0`; v2.0 of the docx said 3 s), new nodes
+after 0.05 m or 0.08 rad of travel, Ceres solver with HuberLoss, loop closure (search 0.7 m), range
 0.15–8.0 m; scans decimated ×2 to reduce CPU (Feb 2026). Publishes `/map`
 (transient-local) and map→odom.
+
+Launch option (slam_toolbox ≥ 2.8.4):
+`ros2 launch ugv_bringup ugv_slam_launch.py slam_precise_motion_check:=true`
+sets `check_min_dist_and_heading_precisely`, so a scan is added as soon as
+*either* the distance or the heading threshold is passed. Without it,
+turning on the spot barely triggers map updates (upstream issue
+SteveMacenski/slam_toolbox#807). Default `false` (previous behaviour) until
+the A/B mapping test in [roadmap.md](roadmap.md) decides.
 
 SLAM Toolbox is a LifecycleNode. The launch file sends configure, then
 activate on reaching "inactive" (§10.10).
@@ -526,6 +539,21 @@ Maps saved under `/root/ros2_ws/maps` vanish if the container is recreated.
 
 ### 10.17 (new) Firewall on workstations
 Ubuntu's `ufw` blocks DDS. Allow UDP 7400–7700 from the LAN subnet.
+
+### 10.18 (new) Unpinned pip packages break image rebuilds
+The Nov 2026 rebuild (`--no-cache`) pulled Adafruit-Blinka 10.4 (was 8.69),
+whose Pi 5 backend imports `gpiod`, which is not installed: `bno085_imu`
+died at import (`ModuleNotFoundError: No module named 'gpiod'`). Fixed by
+pinning the Feb 2026 pip set in the Dockerfile. Blinka also interacts with
+gpiozero (§10.1), so change these pins only together with a full sensor
+test (IMU data at 50 Hz **and** both ultrasonics reading changing values).
+
+### 10.19 (new) Slow shutdown and sllidar core dumps
+On Ctrl+C some launches don't stop within 5 s; ros2 launch escalates to
+SIGTERM, and `sllidar_node` then aborts and writes a ~16 MB `core.*` file in
+`/root/ros2_ws` (14 of them, 3.2 GB, had accumulated by Nov 2026).
+Harmless at run time but fills the SD card. Check with
+`docker exec ugv_brain ls /root/ros2_ws/core.*`; see roadmap Goal D.
 
 ---
 

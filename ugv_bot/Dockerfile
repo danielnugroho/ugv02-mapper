@@ -18,8 +18,11 @@
 #                     for full Nav2 autonomous navigation (path planning,
 #                     obstacle avoidance, waypoint following).
 #                     Adds ~1.5-2 GB to image. Ensure 6+ GB free disk space.
+#   - 29 November 2026: Rebuilt with current Jazzy packages (slam_toolbox
+#                     2.8.5, navigation2 1.3.14, robot_localization 3.8.4).
+#                     Adafruit pip packages pinned to the Feb 2026 set.
 #
-# Last updated: 21 February 2026
+# Last updated: 29 November 2026
 # =============================================================================
 
 FROM ros:jazzy-ros-base
@@ -97,10 +100,21 @@ RUN mkdir -p /root/ros2_ws/src \
 # =============================================================================
 # The BNO085 IMU requires the Adafruit CircuitPython library.
 # We install it here so it's available when the container starts.
+#
+# VERSIONS ARE PINNED (Nov 2026). An unpinned rebuild pulled Adafruit-Blinka
+# 10.x, which switched the Pi 5 backend to `gpiod` (not installed) and broke
+# bno085_imu at import. Blinka also interacts with gpiozero (see the
+# Blinka-vs-gpiozero lesson in docs/system_documentation.md), so only change
+# these together with a full sensor test. Known-good set from Feb 2026:
 # =============================================================================
 
 RUN pip install --break-system-packages \
-    adafruit-circuitpython-bno08x
+    "adafruit-circuitpython-bno08x==1.3.1" \
+    "Adafruit-Blinka==8.69.0" \
+    "Adafruit-PlatformDetect==3.87.0" \
+    "adafruit-circuitpython-busdevice==5.2.15" \
+    "adafruit-circuitpython-typing==1.12.3" \
+    "Adafruit-PureIO==1.1.11"
 
 # =============================================================================
 # STAGE 4: Clone and Build sllidar_ros2 Driver

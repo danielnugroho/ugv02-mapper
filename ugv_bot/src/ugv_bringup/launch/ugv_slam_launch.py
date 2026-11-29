@@ -79,6 +79,7 @@ from launch.actions import (
     RegisterEventHandler,
 )
 from launch.substitutions import LaunchConfiguration
+from launch_ros.parameter_descriptions import ParameterValue
 from launch.events.matchers import matches_action
 from launch_ros.event_handlers import OnStateTransition
 from launch_ros.events.lifecycle import ChangeState
@@ -104,6 +105,16 @@ def generate_launch_description():
         'lidar_angle_offset',
         default_value='0.0',
         description='Fine-tune LiDAR angle offset in degrees'
+    )
+
+    # slam_toolbox >= 2.8.4 (Jazzy): when true, a scan is processed as soon as
+    # EITHER minimum_travel_distance OR minimum_travel_heading is exceeded.
+    # Fixes in-place turns not triggering map updates (slam_toolbox#807).
+    # Ignored (unknown parameter) by older slam_toolbox versions.
+    slam_precise_motion_check_arg = DeclareLaunchArgument(
+        'slam_precise_motion_check',
+        default_value='false',
+        description='slam_toolbox check_min_dist_and_heading_precisely (true/false)'
     )
 
     # =========================================================================
@@ -138,6 +149,8 @@ def generate_launch_description():
         parameters=[
             slam_config,
             {'use_sim_time': False},
+            {'check_min_dist_and_heading_precisely': ParameterValue(
+                LaunchConfiguration('slam_precise_motion_check'), value_type=bool)},
         ],
     )
 
@@ -174,6 +187,7 @@ def generate_launch_description():
         # --- Launch arguments ---
         lidar_serial_port_arg,
         lidar_angle_offset_arg,
+        slam_precise_motion_check_arg,
 
         # =================================================================
         # NODE 1: ROBOT STATE PUBLISHER

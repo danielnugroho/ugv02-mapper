@@ -117,3 +117,15 @@ no previous ROS setup).
 - Knowledge base written: `CLAUDE.md`, `docs/README.md`,
   `system_documentation.md` (v3.0, replaces the docx), `hardware_guide.md`,
   `operations.md`, this file, `roadmap.md`.
+- Image refresh: rebuilt `ugv_bot:latest` with current Jazzy packages —
+  slam_toolbox 2.8.3 → 2.8.5, navigation2 1.3.10 → 1.3.14,
+  robot_localization 3.8.3 → 3.8.4 (old image kept as `ugv_bot:2026-02`).
+  The unpinned pip install pulled Adafruit-Blinka 10.4 and broke
+  `bno085_imu` (needs `gpiod`); Adafruit packages now pinned to the Feb set.
+  Verified on the rover: no node deaths, IMU 50 Hz, both ultrasonics live,
+  SLAM + all Nav2 servers active, power 4.98 V / not throttled.
+- New launch argument `slam_precise_motion_check` (slam_toolbox
+  `check_min_dist_and_heading_precisely`, fixes in-place turns not updating
+  the map). Default false pending an A/B mapping test.
+- Found: Ctrl+C shutdowns escalate to SIGTERM and `sllidar_node` writes core
+  dumps (7 more today); docs said map_update_interval 3 s, config is 1 s.

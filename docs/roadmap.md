@@ -53,6 +53,15 @@ Done when: `throttled=0x0` and 5 V rail ≥ 4.9 V through a 1 h Nav2 mission on 
 - Remove or document the older `ugv_core.launch.py` and `odometry_mover.py`.
 - Delete `~/ugv_bot.pre-git` on the rover once confident.
 - Comment in `serial_bridge.py` header says accel limits 1.5/3.0; constants are 0.5/0.3.
+- Stop core dumps filling the SD card: add `ulimits: core: 0` to
+  `docker-compose.yaml` and/or find why nodes miss the 5 s SIGINT deadline
+  (system_documentation §10.19).
+- After a few weeks on the Nov 2026 image without problems, remove the
+  rollback image (`docker rmi ugv_bot:2026-02`, frees ~5.6 GB; disk was 75 %
+  full after the rebuild) and old build cache (`docker builder prune`).
+- **SLAM A/B test**: map the same room with `slam_precise_motion_check:=false`
+  and `:=true`, compare corners/wall straightness, then set the default in
+  `ugv_slam_launch.py` (and pass it from `ugvsession` if needed).
 
 ## Goal E — Capability (from the v1.0 plans)
 

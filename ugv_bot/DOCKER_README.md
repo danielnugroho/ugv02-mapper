@@ -189,8 +189,30 @@ docker compose build --no-cache
 docker compose up -d
 ```
 
+### Rolling back to the previous image
+
+Before a rebuild, tag the working image (`docker tag ugv_bot:latest ugv_bot:<date>`).
+To go back (on the Pi host):
+
+```bash
+docker tag ugv_bot:<date> ugv_bot:latest      # e.g. ugv_bot:2026-02
+cd ~/ugv02-mapper/ugv_bot && docker compose up -d
+docker exec -it ugv_brain bash -ic rebuild
+```
+
+`docker compose build` would overwrite `latest` again, so don't rebuild
+while rolled back unless that's intended.
+
+### After any rebuild: verify
+
+IMU publishing at ~50 Hz (`/imu/data`), both ultrasonics reading changing
+values (`/safety/dist_left|right`), no `process has died` in the launch log,
+`ros2 lifecycle get /slam_toolbox` and `/bt_navigator` → `active [3]`.
+Record versions: see docs/system_documentation.md §4.1.
+
 ## Version Info
 
 - Base image: `ros:jazzy-ros-base`
-- sllidar_ros2: Latest from GitHub main branch
-- Created: January 2026
+- sllidar_ros2: Latest from GitHub main branch (unchanged since 2024-06-17, commit 3430009)
+- Adafruit pip packages: pinned (see Dockerfile STAGE 3)
+- Created: January 2026; rebuilt 29 November 2026 (slam_toolbox 2.8.5, navigation2 1.3.14, robot_localization 3.8.4)
