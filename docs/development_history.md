@@ -78,6 +78,8 @@ no previous ROS setup).
   `Camera.acquire()` every 5 s. `ugvsession` now kills such leftovers in
   `check`/`stop`. The orphan stays as a zombie (container PID 1 is `tail`,
   which never reaps); harmless.
+- Documented how to update a workstation's clone (`laptop_setup.md` §7) and
+  GitHub login for pushing (`gh auth login` + `gh auth setup-git`).
 
 2026-11-29 (one session, with Claude Code):
 

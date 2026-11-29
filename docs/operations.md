@@ -128,6 +128,8 @@ ugvsession stop && ugvsession
   `cd ~/ugv02-mapper/ugv_bot && docker compose build && docker compose up -d`
   (recreates the container — copy out maps first), then `rebuild`.
 - Rover host scripts in `utilities/` take effect after `git pull`.
+- Other operator computers pull separately:
+  [laptop_setup.md § Updating the workstation repo](laptop_setup.md#7-updating-the-workstation-repo).
 - ESP32 firmware: not managed yet, see [roadmap.md](roadmap.md).
 
 ## 8. Several workstations

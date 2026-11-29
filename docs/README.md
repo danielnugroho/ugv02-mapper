@@ -8,6 +8,7 @@ the order you will usually need them.
 | Understand the whole system as it is **today** | [system_documentation.md](system_documentation.md) |
 | Drive the rover / run a session / map / send goals | [operations.md](operations.md) |
 | Set up a **new operator computer** (laptop, desktop) | [laptop_setup.md](laptop_setup.md) |
+| Update an operator computer's copy of the repo (`git pull`) | [laptop_setup.md § Updating the workstation repo](laptop_setup.md#7-updating-the-workstation-repo) |
 | Update the rover's software from a workstation | [operations.md § Updating the rover software](operations.md#7-updating-the-rover-software) |
 | Rebuild the rover **from a blank SD card** | [UGV02_SOP.md](UGV02_SOP.md), then [system_documentation.md § Rebuild](system_documentation.md#9-rebuild-procedure-from-scratch) |
 | Wire something / check a pin | [wiring_reference.md](wiring_reference.md) (authoritative) |

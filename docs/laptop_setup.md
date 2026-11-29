@@ -149,6 +149,42 @@ instead of starting a second one. To switch between SLAM and core, run
 - **`ugv02.rviz`** (core): fixed frame `odom`, orbit view, robot model, TF,
   scan and wheel-odometry trail.
 
+## 7. Updating the workstation repo
+
+Each operator computer has its own clone, and `ugvsession`, the RViz layouts
+and `wasd_teleop` all run from it. After changes are pushed from another
+computer, bring this one up to date on the **host** (not inside the box):
+
+```bash
+cd ~/Dev/UGV02
+git status              # expect "working tree clean"
+git pull --ff-only      # move forward to match GitHub
+git log --oneline -1    # should match the newest commit on GitHub
+```
+
+- **`git pull --ff-only` refused** ("Not possible to fast-forward"): this
+  computer has commits that are not on GitHub. Use `git pull --rebase` to put
+  them on top of the new ones, then `git push`.
+- **`git status` lists modified files:** keep them with
+  `git stash && git pull --ff-only && git stash pop`, or throw them away with
+  `git restore <file>`. If `stash pop` reports a conflict, resolve it before
+  using `ugvsession`.
+- **What needs doing after the pull** depends on what changed (see the list
+  with `git diff --stat HEAD@{1}`):
+
+  | Changed | Action |
+  |---|---|
+  | `laptop/` (ugvsession, RViz layouts), `docs/` | Nothing; used directly from the clone |
+  | `ugv_bot/src/ugv_bringup/` | `ugv` then `ugvbuild` (rebuilds `wasd_teleop` etc. in the box) |
+  | This guide's `~/.bashrc` block (§3) | Copy the changes into `~/.bashrc`, open a new terminal |
+
+The workstation pull does **not** update the rover; that has its own pull and
+rebuild ([operations.md § Updating the rover software](operations.md#7-updating-the-rover-software)).
+
+Pushing from this computer needs a GitHub login once:
+`sudo apt install -y gh`, `gh auth login --hostname github.com --git-protocol https --web`,
+`gh auth setup-git`.
+
 ## Notes
 
 - **RViz covariance:** `serial_bridge` publishes `1e6` variance for z/roll/pitch
