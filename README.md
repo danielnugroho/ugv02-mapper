@@ -54,8 +54,8 @@ All motor commands pass through `serial_bridge` as a single chokepoint, where sa
 
 ```bash
 # Clone the repository
-git clone https://github.com/YOUR_USERNAME/UGV02.git
-cd UGV02
+git clone https://github.com/danielnugroho/ugv02-mapper.git
+cd ugv02-mapper
 
 # Install udev rule for LiDAR (one time)
 sudo cp ugv_bot/99-rplidar.rules /etc/udev/rules.d/
@@ -91,7 +91,7 @@ ros2 run ugv_bringup mission_executor \
 
 ## Documentation
 
-- **[System Documentation](docs/UGV02_System_Documentation.docx)** — Complete hardware/software reference with wiring, architecture, and rebuild procedures
+- **[System Documentation](docs/UGV02_System_Documentation_v2.0.docx)** — Complete hardware/software reference with wiring, architecture, and rebuild procedures
 - **[Standard Operating Procedure](docs/UGV02_SOP.md)** — Step-by-step system rebuild and recovery guide
 - **[Calibration Reference](docs/calibration_reference.md)** — How to calibrate odometry and validate with closure tests
 - **[Operator Laptop Setup](docs/laptop_setup.md)** — Jazzy in Distrobox on a newer Ubuntu, firewall, RViz layout, driving from the laptop
