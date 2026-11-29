@@ -94,6 +94,7 @@ ros2 run ugv_bringup mission_executor \
 - **[System Documentation](docs/UGV02_System_Documentation.docx)** — Complete hardware/software reference with wiring, architecture, and rebuild procedures
 - **[Standard Operating Procedure](docs/UGV02_SOP.md)** — Step-by-step system rebuild and recovery guide
 - **[Calibration Reference](docs/calibration_reference.md)** — How to calibrate odometry and validate with closure tests
+- **[Operator Laptop Setup](docs/laptop_setup.md)** — Jazzy in Distrobox on a newer Ubuntu, firewall, RViz layout, driving from the laptop
 
 ## Project Context
 

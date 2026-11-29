@@ -35,6 +35,9 @@ nohup.out
 # --- Binaries (must be downloaded per-platform) ---
 videolink/mediamtx
 
+# --- Third-party source cloned separately (see Dockerfile) ---
+ugv_bot/src/sllidar_ros2/
+
 # --- Private notes (not for public) ---
 todo.txt
 info.txt
