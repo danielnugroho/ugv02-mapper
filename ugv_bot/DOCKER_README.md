@@ -47,7 +47,7 @@ ls -la /dev/rplidar
 ### Step 2: Stop Existing Container (If Running)
 
 ```bash
-cd ~/ugv02  # or wherever your project is
+cd ~/ugv02-mapper/ugv_bot  # the git clone on the rover
 docker compose down
 ```
 

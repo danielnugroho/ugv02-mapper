@@ -1,9 +1,9 @@
 # UGV02 Wiring Reference
 
 **Raspberry Pi 5 GPIO Pin Assignments**
-Revision 2.0 | February 2026 | Author: Daniel Nugroho
+Revision 2.1 | November 2026 | Author: Daniel Nugroho
 
-> **This is the authoritative wiring reference.** If other documents disagree, THIS document is correct. The canonical source is `UGV02_Wiring_Reference_v2.docx` — this markdown is a GitHub-friendly copy.
+> **This is the authoritative wiring reference.** If other documents disagree, THIS document is correct. Since Nov 2026 this markdown file is the canonical source (the original `UGV02_Wiring_Reference_v2.docx` is not kept in the repository).
 
 ---
 
@@ -93,7 +93,7 @@ These devices connect to the Pi 5 but not via the GPIO header:
 |--------|-----------|------------|
 | RPLidar C1 | USB | `/dev/rplidar` (udev symlink → `/dev/ttyUSB0`) |
 | Global Shutter Camera (IMX296) | CSI ribbon | CAM0 port |
-| TL-WN725N WiFi dongle | USB | `wlan0` (internal WiFi disabled) |
+| TP-Link WiFi dongle (USB ID 2357:010c; lsusb: TL-WN722N v2/v3, earlier docs: TL-WN725N) | USB | `wlan1` — internal WiFi is currently **enabled** as `wlan0` (Nov 2026) |
 
 ---
 
@@ -177,4 +177,5 @@ Unused GND pins: Pin 20, Pin 25, Pin 30, Pin 34, Pin 39
 | Rev | Date | Changes |
 |-----|------|---------|
 | 1.0 | Jan 2026 | Initial wiring with GPIO17/27 (left) and GPIO16/20 (right). Sensors powered from 5V. |
+| 2.1 | Nov 2026 | No pin changes. Re-verified against the running rover (virtual_bumper reports GPIO26/19 and GPIO6/13). WiFi row corrected: internal WiFi enabled (wlan0), dongle is wlan1. |
 | 2.0 | Feb 2026 | Rewired ultrasonics to GPIO26/19 (left) and GPIO6/13 (right). Moved power from 5V to 3.3V bus. Added I2C documentation, IMU mounting offset, Blinka/gpiozero conflict docs. |

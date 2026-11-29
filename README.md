@@ -26,7 +26,7 @@ The rover runs ROS 2 Jazzy on a Raspberry Pi 5, with SLAM Toolbox for mapping, N
 | IMU | Adafruit BNO085 | 9-DOF orientation (gyro fused by EKF) |
 | Camera | RPi Global Shutter (IMX296) | Visual feedback via WebRTC |
 | Ultrasonics | RCWL-1601 x2 | Close-range front obstacle detection |
-| WiFi | TP-Link TL-WN725N | Extended-range connectivity |
+| WiFi | TP-Link USB dongle (lsusb: TL-WN722N v2/v3) + Pi internal WiFi | Extended-range connectivity |
 | Power | 2x Waveshare UPS-3S (3×18650) | Separate chassis and computer batteries |
 
 ## Architecture
@@ -82,6 +82,19 @@ ros2 run ugv_bringup wasd_teleop      # Keyboard control
 ros2 run ugv_bringup ugv_dashboard    # System monitoring
 ```
 
+### Operate from a Workstation
+
+On any Ubuntu PC set up per [docs/laptop_setup.md](docs/laptop_setup.md),
+one command runs pre-flight checks and opens the rover launch, health
+monitor, dashboard, goals shell, teleop, RViz and camera:
+
+```bash
+ugvsession            # SLAM + Nav2;  'ugvsession core' for the basic stack
+```
+
+See [docs/operations.md](docs/operations.md) for driving keys, mapping,
+Nav2 goals and shutdown.
+
 ### Run a Mission
 
 ```bash
@@ -114,10 +127,19 @@ image is used unless you clone it into `src/` yourself.
 
 ## Documentation
 
-- **[System Documentation](docs/UGV02_System_Documentation_v2.0.docx)** — Complete hardware/software reference with wiring, architecture, and rebuild procedures
-- **[Standard Operating Procedure](docs/UGV02_SOP.md)** — Step-by-step system rebuild and recovery guide
-- **[Calibration Reference](docs/calibration_reference.md)** — How to calibrate odometry and validate with closure tests
-- **[Operator Laptop Setup](docs/laptop_setup.md)** — Jazzy in Distrobox on a newer Ubuntu, firewall, RViz layout, driving from the laptop
+**Start at [docs/README.md](docs/README.md)** — it maps every document to the
+situation it is for. The main ones:
+
+- **[System Documentation](docs/system_documentation.md)** — the whole system as it is today (v3.0, Nov 2026): hardware, software, EKF/SLAM/Nav2, topics, rebuild, lessons learned
+- **[Operations Runbook](docs/operations.md)** — sessions, driving, mapping, Nav2 goals, missions, updating the rover, troubleshooting
+- **[Operator Workstation Setup](docs/laptop_setup.md)** — any Ubuntu PC: Jazzy in Distrobox, firewall, RViz layouts, `ugvsession`
+- **[Hardware Guide](docs/hardware_guide.md)** — bill of materials, power measurements, bring-up tests, recommendations for a v2 build
+- **[Wiring Reference](docs/wiring_reference.md)** — authoritative pin assignments
+- **[Standard Operating Procedure](docs/UGV02_SOP.md)** — detailed step-by-step rebuild from a blank SD card
+- **[Calibration Reference](docs/calibration_reference.md)** and **[Mission Executor Reference](docs/mission_executor_reference.md)**
+- **[Development History](docs/development_history.md)** and **[Roadmap](docs/roadmap.md)**
+- [System Documentation v2.0 (.docx, Feb 2026 snapshot)](docs/UGV02_System_Documentation_v2.0.docx)
+- **[CLAUDE.md](CLAUDE.md)** — orientation and rules for working on this repo with an AI assistant
 
 ## Project Context
 

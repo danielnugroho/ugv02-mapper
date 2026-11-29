@@ -1,10 +1,33 @@
-# Operator Laptop Setup (ROS 2 Jazzy in Distrobox)
+# Operator Workstation Setup (ROS 2 Jazzy in Distrobox)
+
+Use this for **any** computer that should operate the rover (laptop,
+desktop). Tested on Ubuntu 26.04 (Nov 2026); the same steps apply to 24.04.
+About 15 minutes, most of it downloading the ~4 GB container image.
 
 The rover runs **ROS 2 Jazzy**. Mixing ROS distros across machines is not
-supported, so a laptop on a newer Ubuntu (e.g. 26.04 with ROS 2 Lyrical) runs
-Jazzy inside a [Distrobox](https://distrobox.it/) container. The box shares the
+supported, so a workstation on a newer Ubuntu (e.g. 26.04 with ROS 2 Lyrical)
+runs Jazzy inside a [Distrobox](https://distrobox.it/) container. Even on
+Ubuntu 24.04 (where Jazzy installs natively) the distrobox keeps every
+workstation identical and is what `ugvsession` expects. The box shares the
 host's home directory, network and display, so RViz and DDS discovery work as
 if Jazzy were installed natively.
+
+## 0. Repository and SSH access
+
+The scripts and aliases expect the repository at `~/Dev/UGV02`.
+
+```bash
+sudo apt install -y git
+git clone https://github.com/danielnugroho/ugv02-mapper.git ~/Dev/UGV02
+
+# SSH key for the rover (asks for the rover password once)
+[ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519
+ssh-copy-id <user>@ugv02.local
+ssh <user>@ugv02.local hostname      # must print "ugv02" without a password
+```
+
+To commit from this computer as well: `git config user.name/user.email` in the
+clone and `gh auth login` (GitHub CLI) for pushing.
 
 ## 1. Install Podman, Distrobox, and open the firewall
 
@@ -38,15 +61,25 @@ if [ -f /opt/ros/jazzy/setup.bash ]; then          # inside ugv-dev
     UGV_WS="$HOME/Dev/UGV02/ugv_bot"                # path to this repo's ugv_bot/
     [ -f "$UGV_WS/install/setup.bash" ] && source "$UGV_WS/install/setup.bash"
     export QT_QPA_PLATFORM=xcb                      # RViz2 is happier on XWayland
-    alias ugvrviz='rviz2 -d "$HOME/Dev/UGV02/laptop/ugv02.rviz"'
+    alias ugvrviz='rviz2 -d "$HOME/Dev/UGV02/laptop/ugv02.rviz"'          # core layout
+    alias ugvrviznav='rviz2 -d "$HOME/Dev/UGV02/laptop/ugv02_nav.rviz"'   # SLAM/Nav2 layout
     alias ugvdrive='ros2 run ugv_bringup wasd_teleop'
     alias ugvbuild='(cd "$UGV_WS" && colcon build --symlink-install --packages-select ugv_bringup) && source "$UGV_WS/install/setup.bash"'
-elif [ -f /opt/ros/lyrical/setup.bash ]; then      # host
+elif [ -f /opt/ros/lyrical/setup.bash ]; then      # host with a newer native ROS (optional)
     source /opt/ros/lyrical/setup.bash
 fi
 export ROS_DOMAIN_ID=0                              # rover uses the default domain
 alias ugv='distrobox enter ugv-dev'
+alias ugvsession="$HOME/Dev/UGV02/laptop/ugvsession"   # open all operator windows (host)
 ```
+
+- Remove any existing unconditional `source /opt/ros/<distro>/setup.bash`
+  line from `~/.bashrc` first — inside the box it would load the wrong distro
+  (or fail).
+- On a host without native ROS the `elif` branch simply does nothing. On an
+  Ubuntu 24.04 host with native Jazzy, the first branch applies on the host
+  too, which is fine (same distro as the rover).
+- Open a new terminal (or `source ~/.bashrc`) after editing.
 
 ## 4. Build `ugv_bringup` on the laptop
 

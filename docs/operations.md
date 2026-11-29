@@ -1,0 +1,167 @@
+# UGV02 Operations Runbook
+
+Day-to-day use: power up, run a session, drive, map, navigate, run missions,
+update the software, shut down, and fix the common problems. Assumes a
+workstation set up per [laptop_setup.md](laptop_setup.md).
+
+---
+
+## 1. Power up
+
+1. Check both packs are charged (chassis ≈ 12.3 V when full). For long
+   SLAM/Nav2 sessions, power the Pi from a 5 V / 5 A USB-C supply
+   ([hardware_guide.md §3.1](hardware_guide.md#31-measurements-2026-11-29)).
+2. First test after any change or a long break: **tracks off the ground**.
+3. Switch on the Pi (brain pack), then the chassis.
+4. Wait ~1 minute, then on the workstation: `ugvsession check`.
+
+## 2. Start a session
+
+```bash
+ugvsession            # SLAM + Nav2 (ugv_slam_launch.py)  — normal use
+ugvsession core       # drivers + safety only (ugv_core_lidar.launch.py)
+```
+
+The pre-flight starts the container if needed and warns about missing
+`/dev/rplidar`, missing `/dev/gpiochip4`, Pi under-voltage, or a launch that
+is already running. Then it opens:
+
+| Window | Use it for |
+|---|---|
+| UGV02 rover launch | Live log of all rover nodes. **Ctrl+C here stops the rover stack.** |
+| UGV02 rover health | Power/throttling, 5 V rail, temperature, WiFi signal, clock sync, disk |
+| UGV02 dashboard | Batteries, sensor distances, SLAM/odom position |
+| UGV02 goals & missions | Shell inside `ugv_brain` with a cheat sheet |
+| UGV02 teleop (laptop) | Driving (keep it focused) |
+| RViz | Map, costmaps, scan, plan; 2D Goal Pose |
+| Browser | Camera, `http://ugv02.local:8889/cam` |
+
+Options: `--no-teleop --no-rviz --no-camera --no-goals --no-dashboard
+--no-health --htop --power-log` (`ugvsession --help`).
+
+Manual equivalent (if the launcher is unavailable):
+
+```bash
+ssh -t <user>@ugv02.local 'cd ~/ugv02-mapper/ugv_bot && docker compose up -d'
+ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic 'ros2 launch ugv_bringup ugv_slam_launch.py'
+distrobox enter ugv-dev -- bash -ic 'rviz2 -d ~/Dev/UGV02/laptop/ugv02_nav.rviz'   # RViz (SLAM layout)
+distrobox enter ugv-dev -- bash -ic ugvdrive      # teleop
+ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic 'ros2 run ugv_bringup ugv_dashboard'
+```
+
+## 3. Drive (teleop)
+
+| Key (hold) | Motion |
+|---|---|
+| W / S | Forward / backward, 0.3 m/s |
+| A / D | Arc left / right (0.15 m/s + 0.10 rad/s) |
+| Q / E | One-sided pivot left / right (inner track stopped) |
+| *release* | Stop (dead-man: no key for 0.6 s → zero velocity) |
+| Ctrl+C | Quit teleop |
+
+There is **no** quit-on-Q or stop-on-Space in teleop (older docs were wrong).
+Safety: LiDAR stops forward/backward motion below 0.35 m, ultrasonics below
+0.30 m; motion ramps up/down (no jerks). **Only one teleop at a time**, and
+not while a mission or Nav2 goal is active.
+
+## 4. Mapping (SLAM)
+
+1. Start `ugvsession` (SLAM mode). In RViz the map grows as you drive.
+2. Drive slowly, close loops (return to known places) so SLAM can correct drift.
+3. Save, in the goals & missions window (inside the container):
+   ```bash
+   savemap        # /root/ros2_ws/maps/ugv02_map.pgm + .yaml
+   savegraph      # SLAM Toolbox pose graph (for continuing later)
+   ```
+4. Copy the files out of the container — they are lost if the container is
+   recreated:
+   ```bash
+   ssh <user>@ugv02.local 'mkdir -p ~/maps && docker cp ugv_brain:/root/ros2_ws/maps/. ~/maps/'
+   scp -r <user>@ugv02.local:maps ./maps-$(date +%F)     # to the workstation
+   ```
+
+## 5. Navigate (Nav2)
+
+- RViz: select **2D Goal Pose**, click the target on the map and drag to set
+  the heading. Watch the green global plan and the yellow lookahead point.
+- Shell (goals window):
+  ```bash
+  ros2 action send_goal /navigate_to_pose nav2_msgs/action/NavigateToPose \
+    "{pose: {header: {frame_id: 'map'}, pose: {position: {x: 1.0, y: 0.0}, orientation: {w: 1.0}}}}"
+  ```
+- Health check: `ros2 lifecycle get /bt_navigator` → `active [3]`.
+- Recovery is Wait / BackUp 0.5 m / clear costmaps — never Spin (brownout).
+  Narrow corridors can still get it stuck; drive out with teleop.
+
+## 6. Missions
+
+```bash
+ros2 run ugv_bringup mission_executor --ros-args \
+  -p mission_file:=/root/ros2_ws/src/ugv_bringup/missions/nav2_test.txt
+pkill -f mission_executor        # from another shell
+```
+
+Abort keys in the mission window: Space, Esc, Q, Ctrl+C. File format and the
+calibration sequence: [mission_executor_reference.md](mission_executor_reference.md).
+Odometry calibration: [calibration_reference.md](calibration_reference.md).
+
+## 7. Updating the rover software
+
+The rover runs the code in `~/ugv02-mapper` (a pull-only clone of GitHub);
+the container mounts `ugv_bot/src` from there.
+
+```bash
+# 1. On a workstation: edit, test, commit, push
+git push
+
+# 2. On the rover: pull and rebuild
+ssh <user>@ugv02.local 'cd ~/ugv02-mapper && git pull --ff-only'
+ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic rebuild
+
+# 3. Restart the stack
+ugvsession stop && ugvsession
+```
+
+- Python/launch/config changes: pull + rebuild is enough.
+- `Dockerfile` changes (new apt/pip packages): on the rover
+  `cd ~/ugv02-mapper/ugv_bot && docker compose build && docker compose up -d`
+  (recreates the container — copy out maps first), then `rebuild`.
+- Rover host scripts in `utilities/` take effect after `git pull`.
+- ESP32 firmware: not managed yet, see [roadmap.md](roadmap.md).
+
+## 8. Several workstations
+
+Any workstation on the LAN with the setup from
+[laptop_setup.md](laptop_setup.md) can join. Rules:
+
+- One rover launch (the second `ugvsession` follows the existing log instead
+  of starting another).
+- One driver: use `ugvsession --no-teleop` on observers.
+- RViz, dashboard, health, camera can be open on several machines.
+- `ugvsession stop` from any machine stops the stack for everyone.
+
+## 9. Shut down
+
+1. Quit teleop (Ctrl+C), close RViz.
+2. `ugvsession stop` (or Ctrl+C in the launch window).
+3. `ssh -t <user>@ugv02.local sudo poweroff` — wait ~15 s for the Pi to halt.
+4. Switch off the chassis, then the brain pack.
+5. Timed wake instead of poweroff: `piwake 3600` (shuts down and wakes after 1 h via the RTC; defined in the container's `.bashrc`, host setup in [UGV02_SOP.md](UGV02_SOP.md) §6.2).
+
+## 10. Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `ugvsession check`: rover not reachable | Rover off, not on WiFi, or `ugv02.local` (mDNS) not resolving — try its IP from the router |
+| No rover topics on the workstation | Launch not running; `echo $ROS_DOMAIN_ID` must be 0; ufw rule missing; `ros2 daemon stop` and retry |
+| `virtual_bumper` dies: "can not open gpiochip" | `/dev/gpiochip4` alias gone (unscoped udevadm trigger). `ssh -t <user>@ugv02.local 'sudo udevadm trigger --action=add --subsystem-match=gpio'` or reboot, then relaunch |
+| `/dev/rplidar` missing, container won't start | Replug LiDAR, or `sudo udevadm trigger --action=add --subsystem-match=tty` (never bare) |
+| Ultrasonics stuck at 2.0/4.0 m | Blinka/gpiozero conflict ([system_documentation §10.1](system_documentation.md#101-blinka-vs-gpiozero-gpio-conflict)) or wiring |
+| Health window shows UNDER-VOLTAGE NOW | Brain pack can't supply full load; plug in a 5 V/5 A supply, charge, or stop Nav2 |
+| Jerky motion | Two `/cmd_vel` sources (teleop + mission/Nav2). Stop one |
+| RViz: yellow fog / giant shapes | Odometry covariance drawing on; disable it (layouts ship with it off) |
+| RViz: TF extrapolation errors | Clock skew; `chronyc tracking` on both machines |
+| RViz map blank | Fixed Frame must be `map` (SLAM layout); SLAM needs a few seconds after launch |
+| Nav2 goal rejected / nothing happens | `ros2 lifecycle get /bt_navigator`; check the launch log for Nav2 errors |
+| Rover spins in recovery | Custom BT not loaded (`default_nav_to_pose_bt_xml` in nav2_params.yaml) |
+| Container missing after reboot | `docker compose up -d` in `~/ugv02-mapper/ugv_bot` (ugvsession does it) |

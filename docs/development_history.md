@@ -1,0 +1,106 @@
+# UGV02 Development History
+
+What changed, when, and why — so decisions are not re-litigated and lessons
+are not re-learned. Newest at the bottom of each phase. Add a dated line here
+whenever you change behaviour, calibration, hardware or the workflow.
+
+---
+
+## Phase 1 — Platform and teleoperation (Jan 2026)
+
+- Raspberry Pi 5 + Waveshare UGV02 chassis over UART (JSON, 115200).
+  ROS 2 Jazzy in Docker (`ugv_brain`), host networking.
+- chrony time sync; RViz on the operator laptop.
+- 2026-01-24: separate UPS module (3S) for the Pi; dashboard shows both batteries.
+- 2026-01-25: robust `wasd_teleop` — drains the key buffer and acts only on the
+  last key (no lag from auto-repeat). Bluetooth, HDMI and (then) onboard WiFi
+  disabled for power; power-consumption audit.
+- 2026-01-26: directory simplified; odometry/TF published for RViz.
+- 2026-01-31: RPLidar C1 for obstacle avoidance; LiDAR on the dashboard;
+  Dockerfile bakes in drivers; `piwake` RTC wake alarms.
+
+## Phase 2 — Sensor fusion and calibration (Feb 2026)
+
+- 2026-02-04: I2C bus for INA219 (battery) and BNO085 (IMU). Odometry
+  `dist_scale` 0.001 → 0.01 (factory value reported ~8 % of real distance);
+  `wheel_base` 0.185 → 0.175. EKF (robot_localization) introduced.
+- 2026-02-07: odometry recalibrated; `straight_test` and `square_test`;
+  heading-hold (EKF yaw rate) for straight driving. Jerkiness in square tests.
+- 2026-02-09: jerkiness root cause — **manual teleop was publishing at the same
+  time as the autonomous driver**. Rule: one `/cmd_vel` source at a time.
+  `mission_executor` added.
+- Feb 2026 (wiring rev 2.0): ultrasonics rewired to GPIO26/19 and 6/13 and
+  moved from 5 V to the 3.3 V bus, after a 5 V-powered sensor failed.
+- 2026-02-14: SLAM working. Key lesson: **SLAM leads, odometry follows** —
+  fuse only odometry *velocities* in the EKF, never x/y. Magnetometer removed
+  from fusion (motor interference caused crabbing). Teleop + EKF + SLAM +
+  missions all working.
+- 2026-02-16: responsiveness — EKF/TF 30 → 20 Hz; LiDAR scans decimated ×2 for SLAM.
+- 2026-02-18: codebase refactor (constants.py as single source of truth,
+  rover_params.yaml for calibration). BNO085 glitches fixed by I2C 400 → 100 kHz
+  and IMU node re-init logic. virtual_bumper max range 2 → 4 m.
+- 2026-02-21a: real-time coordinates on the dashboard (SLAM + odom); velocity
+  ramping in serial_bridge.
+- 2026-02-21b: SD card backed up; Nav2 installed (Dockerfile). Auto missions
+  browned out near the end of runs.
+
+## Phase 3 — Autonomous navigation (late Feb 2026)
+
+- 2026-02-22: brownouts traced to **pivot turns**; serial_bridge converts all
+  pure rotations into one-sided pivots. mission_executor had grown bloated →
+  reverted to simple Nav2 goal commands; plan to rewrite it.
+- 2026-02-23: serial_bridge simplified; Nav2 tuning; waypoint missions work,
+  almost no brownouts.
+- 2026-02-24: wall inflation cost added; rover still cut corners / hugged walls.
+- 2026-02-25: shorter RPP lookahead → less oscillation, no wall hugging. Still
+  stuck in narrow corridors (recovery weak). Chassis limits acknowledged.
+- 2026-02-28: tighter arc turns, better recovery (custom BT without Spin:
+  BackUp wrapped in ForceSuccess, retries 4), less zig-zag; **3 h of tests
+  without a brownout**. Ultrasonics angled more toward the front.
+- 2026-03-18: v1.0.0 published to GitHub (`ugv02-mapper`) with System
+  Documentation v2.0, node graph v5, wiring reference rev 2.0.
+
+## Dormant (Mar – Nov 2026)
+
+Rover unused for ~9 months. Its OS ended up on Debian 13 (trixie); the
+operator laptop was replaced with a fresh Ubuntu 26.04 machine (ROS 2 Lyrical,
+no previous ROS setup).
+
+## Phase 4 — Revival and workstation independence (Nov 2026)
+
+2026-11-29 (one session, with Claude Code):
+
+- Rover found healthy: ESP32 JSON OK (chassis 12.32 V), I2C 0x41/0x4A, LiDAR,
+  camera, clock synced. Container `ugv_brain` had exited 8 months earlier.
+- `/dev/rplidar` missing → udev rule reinstalled. **The unscoped
+  `udevadm trigger` used for that removed `/dev/gpiochip4`**, and
+  virtual_bumper crashed ("can not open gpiochip") once the container was
+  recreated. Fixed with `udevadm trigger --action=add --subsystem-match=gpio`;
+  all docs now use scoped triggers.
+- Laptop: Distrobox `ugv-dev` (Jazzy) instead of native Lyrical (cross-distro
+  ROS is unsupported); `.bashrc` sources the distro that exists; ufw opened for
+  DDS from the LAN; RViz layout with odometry covariance drawing off (1e6
+  variances drew a km-sized ellipsoid).
+- Git: local folder made a working copy of GitHub (code was byte-identical,
+  GitHub had newer docs). Rover now runs from a pull-only clone
+  `~/ugv02-mapper`; container recreated from it (old Feb crash dumps, ~3.2 GB,
+  discarded; shell history backed up to `~/ugv_brain_backup/`; old folder kept
+  as `~/ugv_bot.pre-git`).
+- Docs: README links fixed; calibration and mission-executor guides published
+  and corrected against the code (arc speed 0.15, `G:` command, real mission
+  files); `docker compose` v2 everywhere.
+- From shell history, the historical operator setup was ~8 windows (SLAM launch,
+  teleop, dashboard, Nav2-goal shell, RViz, camera, power/WiFi/htop monitors).
+  Recreated as `laptop/ugvsession` + `laptop/ugv02_nav.rviz` +
+  `utilities/rover_health.sh`.
+- **Measured: Pi under-voltage under SLAM + Nav2** (5 V rail 4.68 V,
+  `throttled=0x50005`, CPU capped 1000 MHz). Power upgrade is now the top
+  hardware item.
+- Found: internal WiFi re-enabled (wlan0) alongside the USB dongle (wlan1);
+  dongle reports as TL-WN722N v2/v3. `utilities/test_sensors.py` still uses
+  the Jan-2026 pins.
+- Corrected teleop keys in the docs: Q/E are pivots (not quit), release = stop,
+  Ctrl+C quits.
+- Knowledge base written: `CLAUDE.md`, `docs/README.md`,
+  `system_documentation.md` (v3.0, replaces the docx), `hardware_guide.md`,
+  `operations.md`, this file, `roadmap.md`.

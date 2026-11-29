@@ -1,0 +1,45 @@
+# UGV02 Documentation — Start Here
+
+Pick the row that matches what you are trying to do. Documents are listed in
+the order you will usually need them.
+
+| I want to… | Read |
+|---|---|
+| Understand the whole system as it is **today** | [system_documentation.md](system_documentation.md) |
+| Drive the rover / run a session / map / send goals | [operations.md](operations.md) |
+| Set up a **new operator computer** (laptop, desktop) | [laptop_setup.md](laptop_setup.md) |
+| Update the rover's software from a workstation | [operations.md § Updating the rover software](operations.md#7-updating-the-rover-software) |
+| Rebuild the rover **from a blank SD card** | [UGV02_SOP.md](UGV02_SOP.md), then [system_documentation.md § Rebuild](system_documentation.md#9-rebuild-procedure-from-scratch) |
+| Wire something / check a pin | [wiring_reference.md](wiring_reference.md) (authoritative) |
+| Understand the hardware, power and what to improve in a v2 build | [hardware_guide.md](hardware_guide.md) |
+| Calibrate odometry | [calibration_reference.md](calibration_reference.md) |
+| Write or run a mission file | [mission_executor_reference.md](mission_executor_reference.md) |
+| See what changed and why (lessons learned over time) | [development_history.md](development_history.md) |
+| See what's next | [roadmap.md](roadmap.md) |
+| Container details / Docker troubleshooting | [../ugv_bot/DOCKER_README.md](../ugv_bot/DOCKER_README.md) |
+| Work on this project with an AI assistant | [../CLAUDE.md](../CLAUDE.md) |
+
+## Status of each document
+
+| Document | Status |
+|---|---|
+| system_documentation.md | **Current** (v3.0, Nov 2026). Living markdown version of the System Documentation. |
+| UGV02_System_Documentation_v2.0.docx | Historical snapshot (Feb 2026). Superseded by system_documentation.md; kept for reference. |
+| UGV02_SOP.md | Rebuild SOP written Jan 2026. Still the step-by-step for OS/Docker setup; sections superseded by newer docs are flagged at the top of the file. |
+| wiring_reference.md | Current (rev 2.1). Authoritative for pins. |
+| laptop_setup.md, operations.md, hardware_guide.md, roadmap.md, development_history.md | Current (Nov 2026). |
+| calibration_reference.md, mission_executor_reference.md | Current; reviewed against the code Nov 2026. |
+| ugv02_node_graph_v5.svg | Architecture diagram (Feb 2026). Still accurate for node/topic flow. |
+
+## Keeping the docs alive
+
+When something changes, update the matching document **in the same commit**
+and add a dated line to [development_history.md](development_history.md).
+Before committing documentation, check that all relative links resolve:
+
+```bash
+cd <repo>
+for md in README.md CLAUDE.md docs/*.md ugv_bot/*.md; do d=$(dirname "$md")
+  grep -oE '\]\([^)#]+' "$md" | sed 's/^](//' | grep -vE '^(https?|mailto):' |
+  while read -r l; do [ -e "$d/$l" ] || echo "BROKEN $md -> $l"; done; done
+```

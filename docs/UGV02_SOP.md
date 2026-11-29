@@ -2,8 +2,29 @@
 ## Standard Operating Procedure: System Rebuild & Recovery
 
 **Document Version:** 1.0  
-**Last Updated:** January 2026  
+**Last Updated:** January 2026 (corrections and status note: November 2026)  
 **Purpose:** Complete instructions to rebuild the UGV02 robot system from scratch after hardware failure, SD card corruption, or disaster recovery.
+
+> **Read first — status as of November 2026.** This SOP was written in
+> January 2026 and is still the detailed walk-through for OS, network, RTC and
+> Docker setup, but parts of it are out of date. Where they disagree, these
+> are authoritative:
+>
+> | Topic | Use instead |
+> |---|---|
+> | Current system state, condensed rebuild steps, lessons learned | [system_documentation.md](system_documentation.md) (§9 rebuild) |
+> | Pins (ultrasonics moved to GPIO26/19 and 6/13 on 3.3 V in Feb 2026) | [wiring_reference.md](wiring_reference.md) |
+> | Getting the code (sections 10.2–10.3 copy files by hand) | `git clone https://github.com/danielnugroho/ugv02-mapper.git ~/ugv02-mapper`, build from `~/ugv02-mapper/ugv_bot` |
+> | Operator workstation (Appendix E describes a Fedora/LMDE distrobox) | [laptop_setup.md](laptop_setup.md) |
+> | Driving, sessions, updates | [operations.md](operations.md) |
+> | Calibration values | `wheel_base` 0.175, `dist_scale` 0.01003 (`config/rover_params.yaml`) |
+> | WiFi | Internal WiFi is currently enabled (wlan0); the USB dongle (lsusb: TL-WN722N v2/v3) is wlan1 |
+> | Time sync | Rover and workstation both on internet NTP is sufficient; the laptop-as-chrony-server setup below is optional |
+>
+> Commands in this file already use `docker compose` (v2) and scoped
+> `udevadm trigger --action=add --subsystem-match=tty`. Never run a bare
+> `sudo udevadm trigger` (it breaks `/dev/gpiochip4`, see
+> system_documentation.md §10.12).
 
 ---
 
@@ -15,9 +36,9 @@
 4. [Phase 1: Operating System Installation](#4-phase-1-operating-system-installation)
 5. [Phase 2: Network Configuration](#5-phase-2-network-configuration)
 6. [Phase 3: RTC Battery & Time Synchronization](#6-phase-3-rtc-battery--time-synchronization)
-7. [Phase 4: Docker & ROS 2 Setup](#7-phase-4-docker--ros-2-setup)
-8. [Phase 5: Hardware Integration](#8-phase-5-hardware-integration)
-9. [Phase 6: Video Streaming Setup](#9-phase-6-video-streaming-setup)
+7. [Phase 4: Docker & ROS 2 Setup](#10-phase-7-docker--ros-2-setup)
+8. [Phase 5: Hardware Integration](#10-phase-7-hardware-integration)
+9. [Phase 6: Video Streaming Setup](#10-phase-7-video-streaming-setup)
 10. [Phase 7: Verification & Testing](#10-phase-7-verification--testing)
 11. [Appendix A: File Reference](#appendix-a-file-reference)
 12. [Appendix B: GPIO Pin Assignments](#appendix-b-gpio-pin-assignments)
@@ -127,7 +148,7 @@ These measurements are critical for the URDF file and localization accuracy:
 | Element | Dimension | Notes |
 |---------|-----------|-------|
 | Chassis (L×W×H) | 160mm × 120mm × 50mm | base_link dimensions |
-| Wheelbase | 185mm | Distance between track centers (wheel_base parameter) |
+| Wheelbase | 185mm (nominal) | Distance between track centers; the calibrated `wheel_base` parameter is 0.175 m |
 | Raspberry Pi 5 | 85mm × 56mm × 20mm | brain_link dimensions |
 | RPLidar C1 | 38mm diameter × 36mm tall | laser link, mounted 70mm above ground |
 | Camera height | 80mm above ground | camera_link position |
@@ -727,10 +748,13 @@ ls -la /dev/ttyAMA0
 
 | Function | Left Sensor | Right Sensor |
 |----------|-------------|--------------|
-| VCC (3.3V) | Pin 1 | Pin 17 |
-| Trigger | Pin 13 (GPIO27) | Pin 36 (GPIO16) |
-| Echo | Pin 11 (GPIO17) | Pin 38 (GPIO20) |
-| GND | Pin 9 | Pin 25 |
+| VCC (3.3V) | Pin 17 (shared) | Pin 17 (shared) |
+| Trigger | Pin 37 (GPIO26) | Pin 31 (GPIO6) |
+| Echo | Pin 35 (GPIO19) | Pin 33 (GPIO13) |
+| GND | Pin 14 (shared) | Pin 14 (shared) |
+
+> Updated Nov 2026 to the Feb 2026 rewiring (wiring_reference.md rev 2.0).
+> Never power these sensors from 5 V.
 
 ## 10.4 I2C Connection (Battery Monitor)
 
@@ -864,11 +888,12 @@ Expected topics:
 ros2 run ugv_bringup wasd_teleop
 ```
 
-Controls:
+Controls (hold the key; corrected Nov 2026):
 - **W/S:** Forward/Backward
-- **A/D:** Turn left/right
-- **Space:** Emergency stop
-- **Q:** Quit
+- **A/D:** Arc left/right
+- **Q/E:** One-sided pivot left/right (Q does **not** quit)
+- **Release the key:** stop (0.6 s dead-man)
+- **Ctrl+C:** Quit
 
 ### Test Dashboard
 
@@ -952,8 +977,8 @@ Add displays:
 |-----------|---------|-------------|
 | `serial_port` | `/dev/ttyAMA0` | ESP32 serial device |
 | `baud_rate` | `115200` | Serial communication speed |
-| `wheel_base` | `0.185` | Distance between tracks (meters) |
-| `dist_scale` | `0.001` | Odometry scale (mm to meters) |
+| `wheel_base` | `0.175` | Distance between tracks (meters), calibrated (`rover_params.yaml`) |
+| `dist_scale` | `0.01003` | Odometry scale, calibrated (code default 0.001 is wrong for this chassis) |
 
 ### laser_safety.py
 
@@ -968,57 +993,33 @@ Add displays:
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `STOP_DISTANCE` | `0.30` | Ultrasonic stop threshold (meters) |
-| `MAX_RANGE` | `2.0` | Max reliable range (meters) |
-| `TRIG_L` / `ECHO_L` | `27` / `17` | Left sensor GPIO pins |
-| `TRIG_R` / `ECHO_R` | `16` / `20` | Right sensor GPIO pins |
+| `MAX_RANGE` | `4.0` | Max range (meters), raised from 2.0 in Feb 2026 |
+| `TRIG_L` / `ECHO_L` | `26` / `19` | Left sensor GPIO pins |
+| `TRIG_R` / `ECHO_R` | `6` / `13` | Right sensor GPIO pins |
 
 ---
 
 # Appendix B: GPIO Pin Assignments
 
-## B.1 Complete Raspberry Pi 5 Pin Map
-
-```
-                    3V3  (1) (2)  5V
-   Computer UPS SDA (3) (4)  5V
-   Computer UPS SCL (5) (6)  ESP32 GND ◀━━━━━━━━━━━━┓
-                    (7) (8)  ESP32 TX ◀━━━ Pi RX ━━┫
-     Front-L GND   (9) (10) ESP32 RX ◀━━━ Pi TX ━━┛
-   Front-L Echo   (11) (12)
-Front-L Trigger   (13) (14)
-                   (15) (16)
-Front-R VCC (3V3) (17) (18)
-                   (19) (20)
-                   (21) (22)
-                   (23) (24)
-   Front-R GND    (25) (26)
-                   (27) (28)
-                   (29) (30)
-                   (31) (32)
-                   (33) (34)
-                   (35) (36) Front-R Trigger
-                   (37) (38) Front-R Echo
-  Computer UPS GND(39) (40)
-```
-
-## B.2 Pin Assignment Table
+The January 2026 pin map that used to be here is obsolete (ultrasonics were
+rewired in February 2026). The authoritative, complete 40-pin table is
+[wiring_reference.md](wiring_reference.md). Summary:
 
 | Pin | BCM GPIO | Function | Connected To |
 |-----|----------|----------|--------------|
-| 1 | - | 3.3V | Front-Left Ultrasonic VCC |
-| 3 | GPIO2 | I2C SDA | Computer UPS (INA219) |
-| 5 | GPIO3 | I2C SCL | Computer UPS (INA219) |
+| 1 | - | 3.3V | BNO085 + INA219 VCC |
+| 3 | GPIO2 | I2C SDA | BNO085 (0x4A) + INA219 (0x41) |
+| 5 | GPIO3 | I2C SCL | BNO085 + INA219 |
 | 6 | - | GND | ESP32 GND |
 | 8 | GPIO14 | UART TX | ESP32 RX |
-| 9 | - | GND | Front-Left Ultrasonic GND |
+| 9 | - | GND | BNO085 + INA219 GND |
 | 10 | GPIO15 | UART RX | ESP32 TX |
-| 11 | GPIO17 | Input | Front-Left Ultrasonic Echo |
-| 13 | GPIO27 | Output | Front-Left Ultrasonic Trigger |
-| 17 | - | 3.3V | Front-Right Ultrasonic VCC |
-| 25 | - | GND | Front-Right Ultrasonic GND |
-| 36 | GPIO16 | Output | Front-Right Ultrasonic Trigger |
-| 38 | GPIO20 | Input | Front-Right Ultrasonic Echo |
-| 39 | - | GND | Computer UPS GND |
+| 14 | - | GND | Ultrasonics L + R GND |
+| 17 | - | 3.3V | Ultrasonics L + R VCC |
+| 31 | GPIO6 | Output | Right ultrasonic trigger |
+| 33 | GPIO13 | Input | Right ultrasonic echo |
+| 35 | GPIO19 | Input | Left ultrasonic echo |
+| 37 | GPIO26 | Output | Left ultrasonic trigger |
 
 ---
 
@@ -1219,6 +1220,11 @@ The `ugv02.urdf` file already contains commented placeholders for future sensors
 ---
 
 # Appendix E: Operator Workstation Setup (Distrobox)
+
+> **Superseded (Nov 2026):** the current, tested workstation procedure for
+> Ubuntu (Jazzy in a `ugv-dev` distrobox, firewall rule, `.bashrc` distro
+> switch, `ugvsession` launcher) is [laptop_setup.md](laptop_setup.md). This
+> appendix is kept for Fedora/LMDE hosts.
 
 This appendix covers setting up ROS 2 Jazzy on **non-Ubuntu operator workstations** using Distrobox. This approach enables full ROS 2 compatibility (including RViz2, GUI tools) on distributions that are not Tier-1 supported by ROS 2.
 
