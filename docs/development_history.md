@@ -68,6 +68,17 @@ no previous ROS setup).
 
 ## Phase 4 — Revival and workstation independence (Nov 2026)
 
+2026-11-29 (second session, desktop workstation):
+
+- Desktop set up per `laptop_setup.md` and verified live (23 core topics,
+  zero-velocity teleop to `/cmd_vel`, RViz).
+- Camera "stream not found" after switching core → SLAM: the core launch had
+  been ended by closing its window, which killed mediamtx but orphaned its
+  `mtxrpicam` helper; the helper kept the IMX296, so the new mediamtx failed
+  `Camera.acquire()` every 5 s. `ugvsession` now kills such leftovers in
+  `check`/`stop`. The orphan stays as a zombie (container PID 1 is `tail`,
+  which never reaps); harmless.
+
 2026-11-29 (one session, with Claude Code):
 
 - Rover found healthy: ESP32 JSON OK (chassis 12.32 V), I2C 0x41/0x4A, LiDAR,

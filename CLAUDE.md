@@ -90,6 +90,9 @@ Stack: serial_bridge → EKF (robot_localization) → SLAM Toolbox (sync) → Na
 - **Teleop keys**: W/S/A/D, Q/E = one-sided pivots (NOT quit), release key =
   stop (0.6 s dead-man), Ctrl+C = quit. Mission executor abort keys are
   Space/Esc/Q/Ctrl+C — different program, different keys.
+- **Closing the launch window can orphan the camera helper.** `mtxrpicam`
+  survives its mediamtx and keeps the IMX296 open; the next launch's camera
+  page says "stream not found". `ugvsession check`/`stop` clean it up.
 - `docker-compose` (v1) is not installed; use `docker compose`.
 - Non-login SSH PATH lacks `/usr/sbin` (e.g. `iw`).
 - WiFi: internal WiFi is **enabled** (wlan0, the `ugv02.local` address);

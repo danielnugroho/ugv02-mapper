@@ -24,7 +24,8 @@ ugvsession core       # drivers + safety only (ugv_core_lidar.launch.py)
 
 The pre-flight starts the container if needed and warns about missing
 `/dev/rplidar`, missing `/dev/gpiochip4`, Pi under-voltage, or a launch that
-is already running. Then it opens:
+is already running, and kills camera processes left over from a launch that
+did not stop cleanly (see Troubleshooting). Then it opens:
 
 | Window | Use it for |
 |---|---|
@@ -164,4 +165,5 @@ Any workstation on the LAN with the setup from
 | RViz map blank | Fixed Frame must be `map` (SLAM layout); SLAM needs a few seconds after launch |
 | Nav2 goal rejected / nothing happens | `ros2 lifecycle get /bt_navigator`; check the launch log for Nav2 errors |
 | Rover spins in recovery | Custom BT not loaded (`default_nav_to_pose_bt_xml` in nav2_params.yaml) |
+| Camera page: "stream not found, retrying" | A previous launch ended uncleanly (e.g. its window was closed) and left its camera helper `mtxrpicam` holding the IMX296; the launch log shows `Camera.acquire() failed` / "Pipeline handler in use by another process" every 5 s. `ugvsession check`, `ugvsession stop` and every session start now kill it; mediamtx recovers on its next retry. Manually: `docker exec ugv_brain ps -o pid,ppid,args -C mtxrpicam` and kill the one whose parent is not `/root/mediamtx` |
 | Container missing after reboot | `docker compose up -d` in `~/ugv02-mapper/ugv_bot` (ugvsession does it) |
