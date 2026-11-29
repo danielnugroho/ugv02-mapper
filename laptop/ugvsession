@@ -1,0 +1,273 @@
+#!/usr/bin/env bash
+# =============================================================================
+# ugvsession - open the UGV02 operator workstation in one command
+# =============================================================================
+# Opens (each in its own window):
+#   Rover launch      ros2 launch in the ugv_brain container (SLAM+Nav2 by default)
+#   Dashboard         ugv_dashboard (curses telemetry; runs on the rover)
+#   Rover health      power/undervoltage, temp, WiFi, clock, disk (rover host)
+#   Goals & missions  shell inside ugv_brain with a Nav2 / mission cheat sheet
+#   Teleop            wasd_teleop running on the laptop (ugv-dev distrobox)
+#   RViz              laptop/ugv02_nav.rviz (or ugv02.rviz in core mode)
+#   Camera            WebRTC stream in the default browser
+#
+# Usage:
+#   ugvsession [start] [slam|core] [options]   open everything (default: slam)
+#   ugvsession stop                            stop the ROS launch on the rover
+#   ugvsession status                          one-shot rover health + launch state
+#   ugvsession check                           pre-flight checks only
+#
+# Options for start:
+#   --no-teleop --no-rviz --no-camera --no-goals --no-dashboard --no-health
+#   --htop          also open htop on the rover
+#   --power-log     also open monitor_power.sh (timestamped undervoltage log)
+#
+# Environment overrides:
+#   UGV_HOST (ugv02.local)  UGV_USER ($USER)  UGV_REPO (ugv02-mapper, in rover ~)
+#   UGV_BOX (ugv-dev)       UGV_TERM (ptyxis if installed, else gnome-terminal)
+#
+# Requires on the workstation: ssh key access to the rover, the ugv-dev
+# distrobox (docs/laptop_setup.md), and Ptyxis or GNOME Terminal.
+# =============================================================================
+set -uo pipefail
+
+UGV_HOST=${UGV_HOST:-ugv02.local}
+UGV_USER=${UGV_USER:-$USER}
+UGV_REPO=${UGV_REPO:-ugv02-mapper}
+UGV_BOX=${UGV_BOX:-ugv-dev}
+if [[ -z ${UGV_TERM:-} ]]; then   # Ptyxis (Ubuntu 25.10+), else GNOME Terminal (24.04)
+    if command -v ptyxis >/dev/null; then UGV_TERM=ptyxis; else UGV_TERM=gnome-terminal; fi
+fi
+
+SELF=$(readlink -f "$0")
+HERE=$(dirname "$SELF")
+TARGET="$UGV_USER@$UGV_HOST"
+SSH_T=(ssh -t -o ConnectTimeout=5 "$TARGET")
+SSH_B=(ssh -o BatchMode=yes -o ConnectTimeout=5 "$TARGET")
+CONTAINER=ugv_brain
+WS=/root/ros2_ws
+LOGDIR=${XDG_RUNTIME_DIR:-/tmp}
+
+c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
+ok()   { echo "${c_ok}  ok${c_off}   $*"; }
+warn() { echo "${c_warn}  warn${c_off} $*"; }
+fail() { echo "${c_err}  FAIL${c_off} $*"; }
+
+launch_file() { [[ $1 == core ]] && echo ugv_core_lidar.launch.py || echo ugv_slam_launch.py; }
+rviz_file()   { [[ $1 == core ]] && echo "$HERE/ugv02.rviz"     || echo "$HERE/ugv02_nav.rviz"; }
+
+# Name of the launch file currently running in the container ("" if none).
+running_launch() {
+    "${SSH_B[@]}" "docker exec $CONTAINER pgrep -af 'bin/ros2 launch'" 2>/dev/null \
+        | awk '{print $NF}' | head -1
+}
+
+# ---------------------------------------------------------------------------
+# Pre-flight
+# ---------------------------------------------------------------------------
+check() {
+    local rc=0
+    echo "UGV02 pre-flight ($TARGET)"
+    if ping -c1 -W2 "$UGV_HOST" >/dev/null 2>&1; then ok "rover reachable"; else
+        fail "cannot reach $UGV_HOST - is the rover on and on WiFi?"; return 1; fi
+    if "${SSH_B[@]}" true 2>/dev/null; then ok "ssh key login"; else
+        fail "ssh key login failed - run: ssh-copy-id $TARGET"; return 1; fi
+
+    local st
+    st=$("${SSH_B[@]}" "docker inspect -f '{{.State.Status}}' $CONTAINER" 2>/dev/null)
+    if [[ $st == running ]]; then ok "container $CONTAINER running"; else
+        warn "container $CONTAINER is '${st:-missing}' - starting it"
+        if "${SSH_B[@]}" "cd ~/$UGV_REPO/ugv_bot && docker compose up -d" >/dev/null 2>&1; then
+            ok "container started"; else fail "could not start container"; rc=1; fi
+    fi
+
+    local devs
+    devs=$("${SSH_B[@]}" 'for d in /dev/rplidar /dev/gpiochip4; do [ -e $d ] || echo $d; done')
+    [[ $devs == *rplidar* ]] && { warn "/dev/rplidar missing - replug the LiDAR, or:"
+        echo "         ssh -t $TARGET 'sudo udevadm trigger --action=add --subsystem-match=tty'"; }
+    [[ $devs == *gpiochip4* ]] && { warn "/dev/gpiochip4 missing - virtual_bumper will die. Fix:"
+        echo "         ssh -t $TARGET 'sudo udevadm trigger --action=add --subsystem-match=gpio'"; }
+    [[ -z $devs ]] && ok "LiDAR and GPIO devices present"
+
+    local thr
+    thr=$("${SSH_B[@]}" 'vcgencmd get_throttled' 2>/dev/null | cut -d= -f2)
+    if [[ -n $thr ]] && (( thr & 0xF )); then
+        warn "Pi is UNDER-VOLTAGE / THROTTLED right now (throttled=$thr) - charge or plug in the Pi supply"
+    elif [[ -n $thr ]] && (( thr != 0 )); then
+        warn "Pi had under-voltage earlier this boot (throttled=$thr)"
+    else ok "Pi power OK"; fi
+
+    if distrobox list 2>/dev/null | grep -q "| $UGV_BOX "; then ok "distrobox $UGV_BOX present"; else
+        warn "distrobox $UGV_BOX not found - teleop/RViz need it (docs/laptop_setup.md)"; fi
+
+    local run; run=$(running_launch)
+    if [[ -n $run ]]; then ok "rover launch running: $run"; else echo "${c_dim}  --   no rover launch running${c_off}"; fi
+    return $rc
+}
+
+# ---------------------------------------------------------------------------
+# Window bodies (run inside each terminal window)
+# ---------------------------------------------------------------------------
+hold() {
+    echo
+    read -rp "${c_dim}[$1 ended - press Enter to close]${c_off} " _
+}
+
+goals_banner() {
+    cat <<EOF
+${c_ok}UGV02 goals & missions${c_off}  (shell inside $CONTAINER)
+
+  Easiest: RViz "2D Goal Pose" tool (click + drag on the map).
+
+  Nav2 goal from the shell (map frame, metres):
+    ros2 action send_goal /navigate_to_pose nav2_msgs/action/NavigateToPose \\
+      "{pose: {header: {frame_id: 'map'}, pose: {position: {x: 1.0, y: 0.0}, orientation: {w: 1.0}}}}"
+
+  Run / stop a mission:
+    ros2 run ugv_bringup mission_executor --ros-args \\
+      -p mission_file:=$WS/src/ugv_bringup/missions/nav2_test.txt
+    pkill -f mission_executor
+
+  Nav2 health:   ros2 lifecycle get /bt_navigator      (expect: active [3])
+  Save map:      savemap        Save pose graph:  savegraph
+
+EOF
+}
+
+window() {
+    local name=$1; shift
+    case $name in
+        launch)
+            local mode=${1:-slam} file run
+            file=$(launch_file "$mode")
+            run=$(running_launch)
+            if [[ -n $run ]]; then
+                echo "${c_warn}A launch is already running on the rover: $run${c_off}"
+                [[ $run != "$file" ]] && echo "(requested $file - run 'ugvsession stop' first to switch)"
+                echo "Following its log. Ctrl+C here only stops following; use 'ugvsession stop' to stop it."
+                echo
+                "${SSH_T[@]}" "docker exec -it $CONTAINER bash -c 'tail -n 40 -F \$(ls -t $WS/*launch*.log | head -1)'"
+            else
+                echo "Starting $file on the rover. Ctrl+C in this window stops all rover nodes."
+                echo
+                "${SSH_T[@]}" "docker exec -it $CONTAINER bash -ic 'ros2 launch ugv_bringup $file 2>&1 | tee -i $WS/launch.log'"
+            fi
+            hold "rover launch" ;;
+        dashboard)
+            "${SSH_T[@]}" "docker exec -it $CONTAINER bash -ic 'ros2 run ugv_bringup ugv_dashboard'"
+            hold dashboard ;;
+        health)
+            "${SSH_T[@]}" "watch -t -n 2 ~/$UGV_REPO/utilities/rover_health.sh"
+            hold "rover health" ;;
+        goals)
+            goals_banner
+            "${SSH_T[@]}" "docker exec -it $CONTAINER bash"
+            hold "goals shell" ;;
+        teleop)
+            echo "Laptop teleop -> /cmd_vel. Keep this window focused while driving."
+            echo "Only ONE teleop at a time (quit any wasd_teleop running on the rover)."
+            echo
+            distrobox enter "$UGV_BOX" -- bash -ic 'ros2 run ugv_bringup wasd_teleop'
+            hold teleop ;;
+        htop)
+            "${SSH_T[@]}" htop
+            hold htop ;;
+        power)
+            "${SSH_T[@]}" "bash ~/$UGV_REPO/utilities/monitor_power.sh"
+            hold "power log" ;;
+        *) echo "unknown window: $name"; hold "?" ;;
+    esac
+}
+
+open_window() {  # open_window <title> <window-name> [args...]
+    local title=$1; shift
+    case $UGV_TERM in
+        ptyxis) ptyxis --new-window -T "$title" -x "'$SELF' window $*" >/dev/null 2>&1 & ;;
+        gnome-terminal) gnome-terminal --title "$title" -- "$SELF" window "$@" >/dev/null 2>&1 & ;;
+        *) "$UGV_TERM" -e "$SELF" window "$@" >/dev/null 2>&1 & ;;
+    esac
+    sleep 0.7
+}
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+start() {
+    local mode=slam teleop=1 rviz=1 camera=1 goals=1 dash=1 health=1 htop=0 power=0
+    for a in "$@"; do
+        case $a in
+            slam|core) mode=$a ;;
+            --no-teleop) teleop=0 ;;  --no-rviz) rviz=0 ;;   --no-camera) camera=0 ;;
+            --no-goals) goals=0 ;;    --no-dashboard) dash=0 ;; --no-health) health=0 ;;
+            --htop) htop=1 ;;         --power-log) power=1 ;;
+            *) echo "unknown option: $a"; exit 2 ;;
+        esac
+    done
+
+    check || { echo; echo "Pre-flight failed - not opening windows."; exit 1; }
+    echo
+    echo "Opening UGV02 session ($mode: $(launch_file "$mode"))"
+
+    local already; already=$(running_launch)
+    open_window "UGV02 rover launch" launch "$mode"
+    if [[ -z $already ]]; then
+        echo "  waiting for rover nodes to come up..."
+        for _ in $(seq 1 30); do
+            "${SSH_B[@]}" "docker exec $CONTAINER pgrep -f serial_bridge" >/dev/null 2>&1 && break
+            sleep 1
+        done
+        sleep 4
+    fi
+
+    (( health )) && open_window "UGV02 rover health" health
+    (( dash ))   && open_window "UGV02 dashboard" dashboard
+    (( goals ))  && open_window "UGV02 goals & missions" goals
+    (( htop ))   && open_window "UGV02 htop" htop
+    (( power ))  && open_window "UGV02 power log" power
+    (( teleop )) && open_window "UGV02 teleop (laptop)" teleop
+
+    if (( rviz )); then
+        local cfg; cfg=$(rviz_file "$mode")
+        setsid nohup distrobox enter "$UGV_BOX" -- bash -ic "rviz2 -d '$cfg'" \
+            >"$LOGDIR/ugvsession-rviz.log" 2>&1 < /dev/null &
+        echo "  RViz: $(basename "$cfg")  (log: $LOGDIR/ugvsession-rviz.log)"
+    fi
+    if (( camera )); then
+        sleep 2
+        xdg-open "http://$UGV_HOST:8889/cam" >/dev/null 2>&1 &
+        echo "  Camera: http://$UGV_HOST:8889/cam"
+    fi
+    echo
+    echo "Done. Stop the rover nodes with: ugvsession stop   (or Ctrl+C in the launch window)"
+}
+
+stop() {
+    local run; run=$(running_launch)
+    if [[ -z $run ]]; then echo "No rover launch running."; return 0; fi
+    echo "Stopping $run on the rover..."
+    "${SSH_B[@]}" "docker exec $CONTAINER pkill -INT -f 'bin/ros2 launch'"
+    for _ in $(seq 1 20); do
+        "${SSH_B[@]}" "docker exec $CONTAINER pgrep -f 'ugv_bringup/lib|sllidar_node|mediamtx'" >/dev/null 2>&1 || { echo "Stopped."; return 0; }
+        sleep 1
+    done
+    echo "Some nodes still running after 20 s - check with: ugvsession status"
+}
+
+status() {
+    if "${SSH_B[@]}" "test -x ~/$UGV_REPO/utilities/rover_health.sh" 2>/dev/null; then
+        "${SSH_B[@]}" "~/$UGV_REPO/utilities/rover_health.sh"
+    else
+        "${SSH_B[@]}" 'bash -s' < "$HERE/../utilities/rover_health.sh"
+    fi
+}
+
+case ${1:-start} in
+    -h|--help|help) sed -n '2,32p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+    start)  shift || true; start "$@" ;;
+    slam|core|--*) start "$@" ;;
+    stop)   stop ;;
+    status) status ;;
+    check)  check ;;
+    window) shift; window "$@" ;;
+    *) echo "unknown command: $1 (try --help)"; exit 2 ;;
+esac

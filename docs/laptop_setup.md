@@ -76,6 +76,46 @@ distrobox enter ugv-dev -- bash -ic ugvrviz
 distrobox enter ugv-dev -- bash -ic ugvdrive
 ```
 
+## 6. Operator session (all windows in one command)
+
+`laptop/ugvsession` runs pre-flight checks and then opens the full operator
+workstation. Add `alias ugvsession="$HOME/Dev/UGV02/laptop/ugvsession"` on the
+**host** (not inside the box) and run:
+
+```bash
+ugvsession              # SLAM + Nav2 session (ugv_slam_launch.py)
+ugvsession core         # basic session (ugv_core_lidar.launch.py)
+ugvsession stop         # stop the ROS launch on the rover
+ugvsession status       # one-shot rover health
+ugvsession check        # pre-flight only
+ugvsession --help       # all options (--no-camera, --htop, --power-log, ...)
+```
+
+| Window | Runs on | What it is |
+|---|---|---|
+| UGV02 rover launch | rover container | `ros2 launch` output; Ctrl+C here stops all rover nodes |
+| UGV02 rover health | rover host | `utilities/rover_health.sh` every 2 s: under-voltage/throttling, 5 V rail, temp, WiFi signal, clock sync, disk, running launch |
+| UGV02 dashboard | rover container | `ugv_dashboard` curses telemetry (batteries, sensors, position) |
+| UGV02 goals & missions | rover container | shell with a cheat sheet: Nav2 `send_goal`, `mission_executor`, lifecycle checks, `savemap` |
+| UGV02 teleop (laptop) | laptop (`ugv-dev`) | `wasd_teleop`; keep it focused while driving |
+| RViz | laptop (`ugv-dev`) | `laptop/ugv02_nav.rviz` (SLAM) or `laptop/ugv02.rviz` (core) |
+| Camera | laptop browser | `http://ugv02.local:8889/cam` |
+| htop / power log | rover host | only with `--htop` / `--power-log` |
+
+If a launch is already running on the rover, the launch window follows its log
+instead of starting a second one. To switch between SLAM and core, run
+`ugvsession stop` first.
+
+### RViz layouts
+
+- **`ugv02_nav.rviz`** (SLAM + Nav2): fixed frame `map`, top-down view, SLAM
+  map, global and local costmaps, robot model and footprint, LiDAR scan,
+  global plan (green), Regulated Pure Pursuit collision arc and lookahead
+  point. EKF odometry, TF and the SLAM pose graph are present but disabled.
+  Send goals with the **2D Goal Pose** tool (publishes `/goal_pose`).
+- **`ugv02.rviz`** (core): fixed frame `odom`, orbit view, robot model, TF,
+  scan and wheel-odometry trail.
+
 ## Notes
 
 - **RViz covariance:** `serial_bridge` publishes `1e6` variance for z/roll/pitch

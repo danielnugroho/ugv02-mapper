@@ -1,0 +1,228 @@
+# UGV02 RViz layout for ugv_slam_launch.py (SLAM Toolbox + EKF + Nav2).
+# Fixed frame is `map`. Use the "2D Goal Pose" tool to send Nav2 goals
+# (publishes /goal_pose, which bt_navigator listens to).
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Reference Frame: <Fixed Frame>
+      Cell Size: 1
+      Plane Cell Count: 30
+      Color: 110; 110; 110
+      Alpha: 0.3
+    - Class: rviz_default_plugins/Map
+      Name: SLAM Map
+      Enabled: true
+      Color Scheme: map
+      Alpha: 0.8
+      Draw Behind: true
+      Topic:
+        Value: /map
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Update Topic:
+        Value: /map_updates
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/Map
+      Name: Global Costmap
+      Enabled: true
+      Color Scheme: costmap
+      Alpha: 0.3
+      Draw Behind: false
+      Topic:
+        Value: /global_costmap/costmap
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Update Topic:
+        Value: /global_costmap/costmap_updates
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/Map
+      Name: Local Costmap
+      Enabled: true
+      Color Scheme: costmap
+      Alpha: 0.5
+      Draw Behind: false
+      Topic:
+        Value: /local_costmap/costmap
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Update Topic:
+        Value: /local_costmap/costmap_updates
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      TF Prefix: ""
+      Visual Enabled: true
+      Alpha: 1
+    - Class: rviz_default_plugins/Polygon
+      Name: Footprint
+      Enabled: true
+      Color: 0; 170; 255
+      Alpha: 1
+      Topic:
+        Value: /local_costmap/published_footprint
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/LaserScan
+      Name: LaserScan
+      Enabled: true
+      Topic:
+        Value: /scan
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+      Style: Flat Squares
+      Size (m): 0.04
+      Color Transformer: FlatColor
+      Color: 255; 40; 40
+      Decay Time: 0
+    - Class: rviz_default_plugins/Path
+      Name: Global Plan
+      Enabled: true
+      Color: 25; 255; 0
+      Alpha: 1
+      Line Style: Billboards
+      Line Width: 0.03
+      Buffer Length: 1
+      Pose Style: None
+      Topic:
+        Value: /plan
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/Path
+      Name: Collision Arc (RPP)
+      Enabled: true
+      Color: 255; 170; 0
+      Alpha: 1
+      Line Style: Lines
+      Buffer Length: 1
+      Pose Style: None
+      Topic:
+        Value: /lookahead_collision_arc
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/PointStamped
+      Name: Lookahead Point (RPP)
+      Enabled: true
+      Color: 255; 255; 0
+      Alpha: 1
+      Radius: 0.05
+      History Length: 1
+      Topic:
+        Value: /lookahead_point
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/Odometry
+      Name: EKF Odometry
+      Enabled: false
+      Topic:
+        Value: /odometry/filtered
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+      Keep: 50
+      Position Tolerance: 0.05
+      Angle Tolerance: 0.1
+      # Rover publishes 1e6 "ignore" variances; drawn literally they swamp the scene.
+      Covariance:
+        Value: false
+        Position:
+          Value: false
+        Orientation:
+          Value: false
+      Shape:
+        Value: Arrow
+        Color: 255; 25; 0
+        Alpha: 1
+        Shaft Length: 0.2
+        Shaft Radius: 0.01
+        Head Length: 0.06
+        Head Radius: 0.03
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: false
+      Show Names: true
+      Show Axes: true
+      Show Arrows: false
+      Marker Scale: 0.3
+    - Class: rviz_default_plugins/MarkerArray
+      Name: SLAM Pose Graph
+      Enabled: false
+      Topic:
+        Value: /slam_toolbox/graph_visualization
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+  Global Options:
+    Fixed Frame: map
+    Background Color: 40; 40; 40
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/Measure
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic:
+        Value: /initialpose
+    - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Value: /goal_pose
+    - Class: rviz_default_plugins/PublishPoint
+      Topic:
+        Value: /clicked_point
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Current View
+      Target Frame: <Fixed Frame>
+      Scale: 90
+      X: 0
+      Y: 0
+      Angle: 0
+    Saved: ~
+Window Geometry:
+  Width: 1400
+  Height: 900
