@@ -47,7 +47,7 @@ All motor commands pass through `serial_bridge` as a single chokepoint, where sa
 
 ### Prerequisites
 - Raspberry Pi 5 with Raspberry Pi OS Lite (Debian Trixie)
-- Docker and docker-compose installed
+- Docker with the Compose v2 plugin (`docker compose`, not the old `docker-compose`)
 - Hardware wired per the System Documentation
 
 ### Build and Run
@@ -59,14 +59,14 @@ cd ugv02-mapper
 
 # Install udev rule for LiDAR (one time)
 sudo cp ugv_bot/99-rplidar.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsystem-match=tty
 
 # Build the Docker container
 cd ugv_bot
-docker-compose build --no-cache    # ~20 min on Pi 5
+docker compose build --no-cache    # ~20 min on Pi 5
 
 # Start the container
-docker-compose up -d
+docker compose up -d
 
 # Enter and build ROS 2 package
 docker exec -it ugv_brain bash
@@ -88,6 +88,29 @@ ros2 run ugv_bringup ugv_dashboard    # System monitoring
 ros2 run ugv_bringup mission_executor \
   --ros-args -p mission_file:=/root/ros2_ws/src/ugv_bringup/missions/nav2_test.txt
 ```
+
+### Updating the Rover
+
+Develop on the laptop, push to GitHub, then pull on the rover. The rover's clone
+is pull-only; the container mounts `ugv_bot/src`, so no image rebuild is needed
+for code changes.
+
+```bash
+# On the laptop: commit and push as usual, then
+ssh <user>@ugv02.local 'cd ~/ugv02-mapper && git pull'
+
+# Rebuild ugv_bringup inside the container, then restart your launch
+ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic rebuild
+```
+
+Only `Dockerfile` changes need `docker compose build`. The LiDAR driver
+source (`ugv_bot/src/sllidar_ros2/`) is not tracked; the prebuilt copy in the
+image is used unless you clone it into `src/` yourself.
+
+> **Udev caution:** never run a bare `sudo udevadm trigger` on the rover. It
+> re-plays every rule as a "change" event, which drops Raspberry Pi OS's
+> `/dev/gpiochip4` compatibility alias and makes `virtual_bumper` fail with
+> `can not open gpiochip`. Always scope it with `--subsystem-match=...`.
 
 ## Documentation
 

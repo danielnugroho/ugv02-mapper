@@ -37,7 +37,7 @@ The Dockerfile creates a fully self-contained environment with:
 # On Raspberry Pi (not in Docker)
 sudo cp 99-rplidar.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
-sudo udevadm trigger
+sudo udevadm trigger --action=add --subsystem-match=tty
 
 # Verify (with LiDAR plugged in)
 ls -la /dev/rplidar
@@ -48,14 +48,14 @@ ls -la /dev/rplidar
 
 ```bash
 cd ~/ugv02  # or wherever your project is
-docker-compose down
+docker compose down
 ```
 
 ### Step 3: Build Fresh Container
 
 ```bash
 # Full rebuild (recommended for fresh start)
-docker-compose build --no-cache
+docker compose build --no-cache
 
 # This will take 5-10 minutes as it:
 #   1. Pulls ros:jazzy-ros-base
@@ -67,7 +67,7 @@ docker-compose build --no-cache
 ### Step 4: Start Container
 
 ```bash
-docker-compose up -d
+docker compose up -d
 
 # Verify it's running
 docker ps
@@ -104,15 +104,15 @@ colcon build
 source install/setup.bash
 
 # View logs
-docker-compose logs -f
+docker compose logs -f
 
 # Restart container
-docker-compose restart
+docker compose restart
 
 # Full rebuild from scratch
-docker-compose down
-docker-compose build --no-cache
-docker-compose up -d
+docker compose down
+docker compose build --no-cache
+docker compose up -d
 ```
 
 ## What's NOT in the Container (Mounted from Host)
@@ -142,8 +142,23 @@ lsusb | grep -i silicon
 
 # Reload udev rules
 sudo udevadm control --reload-rules
-sudo udevadm trigger
+sudo udevadm trigger --action=add --subsystem-match=tty
 ```
+
+### virtual_bumper dies with "can not open gpiochip"
+
+The container's `gpiozero` opens `/dev/gpiochip4` on a Pi 5, but newer kernels
+expose the header GPIO as `gpiochip0`. Raspberry Pi OS provides a `gpiochip4`
+alias via `/usr/lib/udev/rules.d/60-gpiochip4.rules`; a bare
+`sudo udevadm trigger` removes it. Restore it (or simply reboot):
+
+```bash
+# On Pi host
+sudo udevadm trigger --action=add --subsystem-match=gpio
+ls -la /dev/gpiochip4          # Should show: /dev/gpiochip4 -> gpiochip0
+```
+
+Then restart the launch inside the container.
 
 ### "Package not found: ugv_bringup"
 
@@ -158,10 +173,10 @@ source install/setup.bash
 
 ```bash
 # Check logs
-docker-compose logs
+docker compose logs
 
 # Try running interactively
-docker-compose down
+docker compose down
 docker run -it --privileged --network host ugv_bot:latest bash
 ```
 
@@ -170,8 +185,8 @@ docker run -it --privileged --network host ugv_bot:latest bash
 Add to the Dockerfile RUN apt-get line, then rebuild:
 
 ```bash
-docker-compose build --no-cache
-docker-compose up -d
+docker compose build --no-cache
+docker compose up -d
 ```
 
 ## Version Info

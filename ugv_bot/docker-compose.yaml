@@ -1,19 +1,19 @@
 # =============================================================================
 # UGV02 GEOSPATIAL ROVER - DOCKER COMPOSE
 # =============================================================================
-# This docker-compose file configures the ROS 2 container for the UGV02 rover.
+# This Compose file configures the ROS 2 container for the UGV02 rover.
 #
 # USAGE:
-#   Build:   docker-compose build --no-cache
-#   Start:   docker-compose up -d
+#   Build:   docker compose build --no-cache
+#   Start:   docker compose up -d
 #   Enter:   docker exec -it ugv_brain bash
-#   Stop:    docker-compose down
-#   Logs:    docker-compose logs -f
+#   Stop:    docker compose down
+#   Logs:    docker compose logs -f
 #
 # PREREQUISITES (on Raspberry Pi host):
 #   1. Install udev rule for RPLidar:
 #      sudo cp 99-rplidar.rules /etc/udev/rules.d/
-#      sudo udevadm control --reload-rules && sudo udevadm trigger
+#      sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsystem-match=tty
 #
 #   2. Verify devices exist:
 #      ls -la /dev/ttyAMA0      # ESP32 serial

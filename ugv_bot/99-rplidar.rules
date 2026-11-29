@@ -10,7 +10,7 @@
 # INSTALLATION:
 #   sudo cp 99-rplidar.rules /etc/udev/rules.d/
 #   sudo udevadm control --reload-rules
-#   sudo udevadm trigger
+#   sudo udevadm trigger --action=add --subsystem-match=tty
 #
 # VERIFICATION:
 #   1. Plug in the RPLidar C1

@@ -8,7 +8,7 @@
 #   - SLAM Toolbox for mapping and localization
 #   - Ready to run without manual setup steps
 #
-# Build with:    docker-compose build --no-cache
+# Build with:    docker compose build --no-cache
 # Or manually:   docker build -t ugv_bot:latest .
 #
 # CHANGELOG:

@@ -635,7 +635,7 @@ KERNEL=="ttyUSB*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", MODE:="066
 
 Apply the rule:
 ```bash
-sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo udevadm control --reload-rules && sudo udevadm trigger --action=add --subsystem-match=tty
 ```
 
 Verify (with LiDAR plugged in):
@@ -650,7 +650,7 @@ ls -la /dev/rplidar
 
 ```bash
 cd ~/ugv02
-docker-compose build --no-cache
+docker compose build --no-cache
 ```
 
 The Dockerfile performs these steps automatically:
@@ -662,7 +662,7 @@ The Dockerfile performs these steps automatically:
 ## 10.6 Start Container
 
 ```bash
-docker-compose up -d
+docker compose up -d
 
 # Verify it's running
 docker ps
@@ -793,7 +793,7 @@ Copy `mediamtx.yml` to `~/videolink/`. Key settings for low-bandwidth teleop:
 | `rpiCameraFPS` | `15` | Reduced for WiFi |
 | `rpiCameraCodec` | `softwareH264` | Software encoding |
 
-## 10.3 Update docker-compose Volume Mounts
+## 10.3 Update docker-compose.yaml Volume Mounts
 
 Edit `docker-compose.yaml` to match your username:
 
@@ -1028,11 +1028,11 @@ Front-R VCC (3V3) (17) (18)
 
 ### Container Won't Start
 
-**Symptoms:** `docker-compose up` fails or container exits immediately
+**Symptoms:** `docker compose up` fails or container exits immediately
 
 **Check:**
 ```bash
-docker-compose logs ugv_brain
+docker compose logs ugv_brain
 ```
 
 **Common causes:**
@@ -1068,7 +1068,7 @@ ls -la /dev/ttyUSB*
 ```
 
 **Common causes:**
-1. udev rule not applied: Re-run `sudo udevadm trigger`
+1. udev rule not applied: Re-run `sudo udevadm trigger --action=add --subsystem-match=tty`
 2. Wrong baud rate: C1 uses 460800, not 115200
 3. USB cable issue: Try different cable/port
 4. LiDAR not spinning: Check 5V power supply
