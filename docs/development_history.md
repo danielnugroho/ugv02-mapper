@@ -129,3 +129,23 @@ no previous ROS setup).
   the map). Default false pending an A/B mapping test.
 - Found: Ctrl+C shutdowns escalate to SIGTERM and `sllidar_node` writes core
   dumps (7 more today); docs said map_update_interval 3 s, config is 1 s.
+
+## Phase 5 — Integrated operator console (December 2026)
+
+### 2026-12-23
+
+- The separately packaged [Python console](operator_console.md) brings the
+  camera, map, telemetry, Pi health and manual drive into one window. The
+  standard `ugvsession` workflow and installed ROS package are unchanged.
+- Restored the rover's tuned teleop commands. The initial GUI reduced
+  speeds and cleared the ramps on turns and release. Normal changes now
+  use the stock bridge. Replaying all 36 ordered key pairs and releases
+  produced matching motor commands in the offline comparison.
+- Separated a temporary pause from disarming. Removed idle disarming and
+  kept late packets from hiding the original stop reason. Increased the
+  command timeout from 250 to 500 ms after repeated pauses. Local sensor
+  freshness remains 450 ms. The operator reported smoother driving.
+- Reduced FFmpeg frame buffering. Across 155 matching live frames, the
+  revised decoder delivered frames a median 1.266 s earlier than the
+  original GUI decoder. Kept RTSP over TCP at 15 fps. This comparison
+  measures the change on the laptop and excludes the physical display.

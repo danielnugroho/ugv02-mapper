@@ -24,7 +24,7 @@ The rover runs ROS 2 Jazzy on a Raspberry Pi 5, with SLAM Toolbox for mapping, N
 | Computer | Raspberry Pi 5 8GB | ROS 2 host, sensor processing |
 | LiDAR | Slamtec RPLidar C1 | 360° scanning, SLAM, obstacle detection |
 | IMU | Adafruit BNO085 | 9-DOF orientation (gyro fused by EKF) |
-| Camera | RPi Global Shutter (IMX296) | Visual feedback via WebRTC |
+| Camera | RPi Global Shutter (IMX296) | WebRTC in the browser or RTSP in the operator console |
 | Ultrasonics | RCWL-1601 x2 | Close-range front obstacle detection |
 | WiFi | TP-Link USB dongle (lsusb: TL-WN722N v2/v3) + Pi internal WiFi | Extended-range connectivity |
 | Power | 2x Waveshare UPS-3S (3×18650) | Separate chassis and computer batteries |
@@ -95,6 +95,16 @@ ugvsession            # SLAM + Nav2;  'ugvsession core' for the basic stack
 See [docs/operations.md](docs/operations.md) for driving keys, mapping,
 Nav2 goals and shutdown.
 
+### Optional Python operator console
+
+The separately distributed [operator console](docs/operator_console.md)
+combines both dashboards, camera, map and manual controls. From the folder
+containing `ugvconsole.pyz`, use `python3 ugvconsole.pyz --live` to observe a
+running launch. For manual driving, start from an idle stack with
+`ugvsession check` followed by `python3 ugvconsole.pyz --drive`.
+The manual session reserves motion for one console. Use the standard stack
+for missions and Nav2 goals.
+
 ### Run a Mission
 
 ```bash
@@ -131,6 +141,7 @@ image is used unless you clone it into `src/` yourself.
 situation it is for. The main ones:
 
 - **[System Documentation](docs/system_documentation.md)** — the whole system as it is today (v3.0, Nov 2026): hardware, software, EKF/SLAM/Nav2, topics, rebuild, lessons learned
+- **[Operator console guide](docs/operator_console.md)** covers the keyboard, stick, camera, paused motion and disarming.
 - **[Operations Runbook](docs/operations.md)** — sessions, driving, mapping, Nav2 goals, missions, updating the rover, troubleshooting
 - **[Operator Workstation Setup](docs/laptop_setup.md)** — any Ubuntu PC: Jazzy in Distrobox, firewall, RViz layouts, `ugvsession`
 - **[Hardware Guide](docs/hardware_guide.md)** — bill of materials, power measurements, bring-up tests, recommendations for a v2 build

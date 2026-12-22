@@ -1,12 +1,13 @@
 # UGV02 Geospatial Rover — System Documentation
 
-**Version 3.0 — November 2026** · ROS 2 Jazzy · Raspberry Pi 5 · Waveshare UGV02
+**Version 3.0 — November 2026** · Operator console addendum, 23 Dec 2026 · ROS 2 Jazzy · Raspberry Pi 5 · Waveshare UGV02
 
 > **This is the starting point for understanding or rebuilding the system.**
 > It is the living markdown successor of
-> `UGV02_System_Documentation_v2.0.docx` (Feb 2026). Everything below was
-> re-checked against the code and the running rover on 2026-11-29; values
-> that changed since v2.0 are marked **(changed)**. Pins: see
+> `UGV02_System_Documentation_v2.0.docx` (Feb 2026). The base system was
+> checked against the code and the running rover on 2026-11-29. Section 11
+> also covers the optional console verified in December. Changes since
+> v2.0 are marked **(changed)**. Pins: see
 > [wiring_reference.md](wiring_reference.md), which is authoritative.
 
 Contents:
@@ -564,7 +565,29 @@ Any Linux PC on the same LAN can operate the rover. Setup:
 Summary: Distrobox `ugv-dev` (osrf/ros:jazzy-desktop-full + imu-tools +
 teleop), `.bashrc` distro switch, `ROS_DOMAIN_ID=0`, ufw rule, SSH key to the
 rover, clone of this repo at `~/Dev/UGV02`, `laptop/ugvsession` to open the
-session. Several workstations can be connected at once; only one may drive.
+session. Several workstations can be connected at once. Only one may drive.
+
+### Optional operator console (23 December 2026)
+
+The separately supplied [PyQt6 console](operator_console.md) reads ROS
+telemetry and Pi health over SSH. It uses MediaMTX's RTSP stream over TCP
+at 320 × 240 and 15 fps. The standard launcher opens WebRTC in a browser.
+The console's `--live` mode has no drive authority.
+
+In `--drive`, a temporary copy of the SLAM launch runs a subclass of the
+installed serial bridge. A dedicated SSH connection carries direction keys
+via a private Unix socket inside `ugv_brain`. The bridge uses the existing
+teleop constants, normal ramps and one-sided pivot mixing. It checks LiDAR
+and sonar independently. Unlike the standard topic flow in §8, other
+`/cmd_vel` sources inhibit motion in this mode.
+
+The GUI and rover use a 500 ms command timeout measured from the rover's
+timestamp. The bridge separately checks sensor freshness at 450 ms.
+A timeout holds the wheels at zero until neutral and standstill are
+confirmed. Motion then needs a fresh input. A blocked direction disarms
+the drive. See [recovery steps](operator_console.md#recover-from-a-pause)
+for the complete distinction. The stock terminal teleop retains its
+0.6 s keyboard timeout.
 
 ---
 

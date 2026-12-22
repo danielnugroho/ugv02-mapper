@@ -17,6 +17,25 @@ workstation set up per [laptop_setup.md](laptop_setup.md).
 
 ## 2. Start a session
 
+### Python operator console
+
+If you have the [separate console bundle](operator_console.md), run these
+commands in the directory containing `ugvconsole.pyz`. After pre-flight,
+choose **one** mode.
+
+| Task | Workstation command |
+|---|---|
+| Observe a running launch | `python3 ugvconsole.pyz --live` |
+| Drive and map from a single window | `python3 ugvconsole.pyz --drive` |
+| Practise with simulated data | `python3 ugvconsole.pyz` |
+
+Manual mode starts its own temporary launch from an idle stack or attaches
+to a compatible one. It refuses to replace a standard launch. For a change
+of mode, park and save any required map before `ugvsession stop`. Do not
+start a second teleop. Use the standard session below for Nav2 or missions.
+
+### Standard terminal session
+
 ```bash
 ugvsession            # SLAM + Nav2 (ugv_slam_launch.py)  — normal use
 ugvsession core       # drivers + safety only (ugv_core_lidar.launch.py)
@@ -52,11 +71,30 @@ ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic 'ros2 run ugv_bring
 
 ## 3. Drive (teleop)
 
+### GUI controls
+
+On **Monitor**, click **Arm drive**. Hold one key from the table below or
+drag the stick. Releasing the control requests zero and preserves the stock
+deceleration ramp. The red **Stop motion** button stops and keeps the drive
+armed. **Space** or **Esc** stops and disarms.
+
+- **Armed · paused** means release the old control, wait for **Drive armed**
+  and give a fresh input. A 500 ms command timeout pauses motion. It does
+  not require another click on **Arm drive**.
+- **Drive locked** requires arming again after a window change, opening
+  **Sensors** or **Session**, a directional obstruction, or **Space** or **Esc**.
+  New sessions start locked.
+
+See [drive and stop](operator_console.md#drive-and-stop) for the tuned
+commands, directional checks and the right-side antenna return.
+
+### Terminal controls
+
 | Key (hold) | Motion |
 |---|---|
 | W / S | Forward / backward, 0.3 m/s |
 | A / D | Arc left / right (0.15 m/s + 0.10 rad/s) |
-| Q / E | One-sided pivot left / right (inner track stopped) |
+| Q / E | One-sided pivot left / right, ±0.25 rad/s (inner track stopped) |
 | *release* | Stop (dead-man: no key for 0.6 s → zero velocity) |
 | Ctrl+C | Quit teleop |
 
@@ -66,6 +104,11 @@ Safety: LiDAR stops forward/backward motion below 0.35 m, ultrasonics below
 not while a mission or Nav2 goal is active.
 
 ## 4. Mapping (SLAM)
+
+In manual GUI mode, the SLAM map appears on **Monitor**. Follow
+[Save and finish](operator_console.md#save-and-finish) to save it from a
+container shell before stopping the launch. For the standard session, use
+the following procedure.
 
 1. Start `ugvsession` (SLAM mode). In RViz the map grows as you drive.
 2. Drive slowly, close loops (return to known places) so SLAM can correct drift.
@@ -82,6 +125,11 @@ not while a mission or Nav2 goal is active.
    ```
 
 ## 5. Navigate (Nav2)
+
+For §§5 and 6, use the standard launch with `ugvsession --no-teleop`.
+The GUI manual bridge inhibits motion from Nav2, missions and other
+`/cmd_vel` publishers. Seeing a Nav2 node in **Session** only confirms its
+presence.
 
 - RViz: select **2D Goal Pose**, click the target on the map and drag to set
   the heading. Watch the green global plan and the yellow lookahead point.
@@ -145,7 +193,9 @@ Any workstation on the LAN with the setup from
 
 ## 9. Shut down
 
-1. Quit teleop (Ctrl+C), close RViz.
+1. Park and save any required map. In the GUI, press **Space**, verify
+   standstill and close the window. In the terminal workflow, quit teleop
+   with Ctrl+C and close RViz.
 2. `ugvsession stop` (or Ctrl+C in the launch window).
 3. `ssh -t <user>@ugv02.local sudo poweroff` — wait ~15 s for the Pi to halt.
 4. Switch off the chassis, then the brain pack.
@@ -161,7 +211,9 @@ Any workstation on the LAN with the setup from
 | `/dev/rplidar` missing, container won't start | Replug LiDAR, or `sudo udevadm trigger --action=add --subsystem-match=tty` (never bare) |
 | Ultrasonics stuck at 2.0/4.0 m | Blinka/gpiozero conflict ([system_documentation §10.1](system_documentation.md#101-blinka-vs-gpiozero-gpio-conflict)) or wiring |
 | Health window shows UNDER-VOLTAGE NOW | Brain pack can't supply full load; plug in a 5 V/5 A supply, charge, or stop Nav2 |
-| Jerky motion | Two `/cmd_vel` sources (teleop + mission/Nav2). Stop one |
+| GUI shows **Command timed out** | Stay on **Monitor**, release and wait for **Drive armed**. Give a fresh input. For repeated pauses, check the [recovery guide](operator_console.md#recover-from-a-pause). Opening **Session** to read the log disarms the drive. |
+| GUI shows **Manual bridge version differs** | Save the map and stop the previous launch before starting the updated console. |
+| Jerky motion in terminal teleop | Two `/cmd_vel` sources (teleop + mission/Nav2). Stop one |
 | RViz: yellow fog / giant shapes | Odometry covariance drawing on; disable it (layouts ship with it off) |
 | RViz: TF extrapolation errors | Clock skew; `chronyc tracking` on both machines |
 | RViz map blank | Fixed Frame must be `map` (SLAM layout); SLAM needs a few seconds after launch |

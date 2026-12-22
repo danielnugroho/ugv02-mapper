@@ -139,6 +139,32 @@ If a launch is already running on the rover, the launch window follows its log
 instead of starting a second one. To switch between SLAM and core, run
 `ugvsession stop` first.
 
+### Optional Python console on the host
+
+The [operator console](operator_console.md) ships separately as
+`ugvconsole.pyz` or the unpacked `UGV02-source.zip`. A repository pull
+updates these instructions. Update the console bundle separately.
+Use Python 3.10+, PyQt6, OpenSSH and an FFmpeg build with H.264 decoding
+and the `-fps_mode` option. The GUI runs outside Distrobox. It uses SSH
+for telemetry and control and RTSP over TCP for the camera.
+
+From the directory containing the archive, verify the host tools and
+the SSH login configured in §0.
+
+```bash
+python3 -c 'from PyQt6 import QtCore, QtGui, QtWidgets'
+ffmpeg -version
+ugvsession status
+```
+
+If the SSH key is locked, unlock it in the workstation's SSH agent and
+launch the GUI from that same terminal. The target defaults to
+`ugv02.local` with the workstation username. Set `UGV_HOST` or `UGV_USER`
+if needed. Test offline with `python3 ugvconsole.pyz`. Use `--live` to
+observe a running stack. For manual driving, follow the
+[session start procedure](operator_console.md#start-a-session).
+Use the standard setup below for RViz.
+
 ### RViz layouts
 
 - **`ugv02_nav.rviz`** (SLAM + Nav2): fixed frame `map`, top-down view, SLAM

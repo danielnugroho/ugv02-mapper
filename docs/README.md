@@ -6,6 +6,7 @@ the order you will usually need them.
 | I want to… | Read |
 |---|---|
 | Understand the whole system as it is **today** | [system_documentation.md](system_documentation.md) |
+| Drive with the Python GUI, recover from a pause or understand the 500 ms timeout | [operator_console.md](operator_console.md) |
 | Drive the rover / run a session / map / send goals | [operations.md](operations.md) |
 | Set up a **new operator computer** (laptop, desktop) | [laptop_setup.md](laptop_setup.md) |
 | Update an operator computer's copy of the repo (`git pull`) | [laptop_setup.md § Updating the workstation repo](laptop_setup.md#7-updating-the-workstation-repo) |
@@ -24,11 +25,12 @@ the order you will usually need them.
 
 | Document | Status |
 |---|---|
-| system_documentation.md | **Current** (v3.0, Nov 2026). Living markdown version of the System Documentation. |
+| system_documentation.md | **Current** (v3.0, Nov 2026). Operator console addendum in §11, Dec 2026. |
 | UGV02_System_Documentation_v2.0.docx | Historical snapshot (Feb 2026). Superseded by system_documentation.md; kept for reference. |
 | UGV02_SOP.md | Rebuild SOP written Jan 2026. Still the step-by-step for OS/Docker setup; sections superseded by newer docs are flagged at the top of the file. |
 | wiring_reference.md | Current (rev 2.1). Authoritative for pins. |
-| laptop_setup.md, operations.md, hardware_guide.md, roadmap.md, development_history.md | Current (Nov 2026). |
+| operator_console.md, laptop_setup.md, operations.md, development_history.md | Updated 23 Dec 2026 for the optional Python console. |
+| hardware_guide.md, roadmap.md | Nov 2026. |
 | calibration_reference.md, mission_executor_reference.md | Current; reviewed against the code Nov 2026. |
 | ugv02_node_graph_v5.svg | Architecture diagram (Feb 2026). Still accurate for node/topic flow. |
 
