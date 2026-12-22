@@ -1,0 +1,201 @@
+# UGV02 operator console
+
+**Updated 23 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
+
+Use **Monitor** for the live camera, SLAM map, two dashboards and control stick. The simulator opens on **Drive** with a sample image and simulated sensors. It runs without ROS or a connected rover.
+
+## Run from a checkout
+
+Use Python 3.10+ on the workstation. From the repository root, open the
+source folder. If PyQt6 is already installed, run `python3 console.py`
+there. Otherwise create an environment outside the checkout.
+
+```bash
+cd laptop/ugv02-console
+python3 -m venv ~/.venvs/ugv02-console
+source ~/.venvs/ugv02-console/bin/activate
+python3 -m pip install -r requirements.txt
+python3 console.py
+```
+
+![Offline drive screen with a sample camera image, map and control stick](../../docs/console-previews/drive.png)
+
+See the simulated [Missions](../../docs/console-previews/missions.png) and
+[Session](../../docs/console-previews/session.png) screens. Live operation
+also needs the [workstation SSH and FFmpeg setup](../../docs/laptop_setup.md#python-console-on-the-host).
+Run the commands below from `laptop/ugv02-console`. Use `../ugvsession`
+if you have no `ugvsession` alias. You can still use the standard launcher on its own.
+
+## Changes on 23 December
+
+| Area | Current behaviour |
+|---|---|
+| Drive | Restored the rover's tuned straight, arc and one-sided pivot commands. The stock bridge manages the ramp through normal input changes and release. |
+| Stop and disarm | **Stop motion** stops while armed. **Space** or **Esc** stops and locks. Leaving the window, opening **Sensors** or **Session**, or encountering a directional obstruction also disarms. No idle disarm timer. |
+| Link interruptions | **Command timed out** means a 500 ms renewal deadline expired. Release the input, stay on **Monitor**, wait for **Drive armed** and give a new input. Old packets cannot hide the reason for a stop. |
+| Camera | The low-delay decoder retains 320 × 240 at 15 fps. The measured median improvement was 1.266 s over the earlier GUI decoder. See [camera delay](#camera-delay) for the test conditions. |
+
+## Manual driving on the real rover
+
+The three modes are separate. `python3 console.py` opens the offline demo, `--live` opens a read-only monitor, and `--drive` opens **manual driving with the controls locked**.
+
+With the SSH agent unlocked, run the pre-flight check and resolve any rover faults before opening manual mode. The check starts the container if needed.
+
+```bash
+ugvsession check
+python3 console.py --drive
+```
+
+The app attaches to an existing compatible manual session or starts a temporary manual version of the installed SLAM launch if idle. It refuses to replace a regular launch. If the regular stack is already running, coordinate with other operators before stopping it with `ugvsession stop`. Once the stack is idle, reopen with `--drive`. Save any required map before stopping a launch. A single console at a time owns the manual socket. Additional monitors can use `--live`.
+
+1. Follow the [first drive procedure](../../docs/operator_console.md#first-manual-drive). Secure the chassis with the tracks off the ground. Keep a physical means of cutting motor power within reach. Check both the camera and the actual space around the rover.
+2. Focus **Monitor** and wait for the **Arm drive** button. Click it deliberately, then wait for **Drive armed**. Arming alone requests zero velocity.
+3. Hold one key or drag the stick. **Release sets a zero target and the wheels ramp down.** Allow room to slow down. Start with a short W press and check the ramp-down. Check Space before driving on the ground. Treat the camera as delayed and keep the rover in sight.
+4. **Space** or **Esc** stops and disarms. The red **Stop motion** button stops while keeping the controls armed.
+5. **Disconnect** or closing the window releases the link and leaves the manual ROS launch running. When done, use `ugvsession stop`. A later normal `ugvsession` uses the original unmodified package, including its original teleop behaviour.
+
+### When the controls disarm
+
+Within a manual session, **Drive locked** means you need to click **Arm drive** again. Only these events disarm the controls.
+
+- Switching away from the console window, including minimising it.
+- Opening **Sensors** or **Session**, including through a detail view.
+- An obstacle blocking the requested direction or the direction the wheels are still moving during ramp-down.
+- Pressing **Space** or **Esc**.
+
+There is no idle disarm timer. Expanding the camera or map releases the current direction and keeps the controls armed. Use the expand button again to return. Esc always disarms.
+
+**Armed · paused** means the wheels have been commanded to stop and the controls remain armed. Brief video jitter and late dashboard updates do not cancel a valid drive command. A failed camera stream, an interruption to the drive link, expired control messages, missing safety readings on the rover, a power warning or competing velocity traffic can pause motion. The message below the stick gives the current reason. The **Session** connection log records pauses and disarms.
+
+The GUI attempts to reconnect to the same running bridge after a dropped connection. Once the problem clears, the GUI and bridge confirm neutral and standstill. Release the old control and press a direction or drag the stick again. There is no automatic replay of movement. Switching windows during an outage still disarms. A new window or a restarted bridge always starts locked.
+
+### Original teleop settings
+
+Manual mode reads the rover's installed `ugv_bringup.utils.constants` at launch. The laptop sends a direction key. The bridge converts it to the same Twist as `wasd_teleop.py`. The laptop and rover used identical copies of those files when checked on 23 December 2026.
+
+| Input | Requested linear x | Requested angular z |
+| --- | --- | --- |
+| W / S | +0.30 / −0.30 m/s | 0 |
+| A / D | +0.15 m/s | +0.10 / −0.10 rad/s |
+| Q / E | 0 | +0.25 / −0.25 rad/s |
+
+The original serial bridge handles all normal transitions at 20 Hz, with the installed linear and angular ramp limits of 0.50 m/s² and 0.30 rad/s². Its heading settings, wheel mixing and one-sided pivot logic are unchanged. The values above are requests. Measured odometry appears below the stick.
+
+The terminal waits up to 0.6 s for another character because it cannot see a key release. The GUI sees the release directly. It maintains a held direction independently of keyboard repeat and requests zero on release. **Space**, **Esc**, **Stop motion**, a lock or a lost link bypass normal deceleration and clear the ramp on the next motor tick once the stop is detected. The rover continues checking clearance as the wheels ramp down.
+
+### What changes in a manual session
+
+- `drive_relay.py` prepares a private directory in `/tmp/ugv02-manual-console` inside `ugv_brain`. It copies the installed SLAM launch description, changes only the bridge entry point and clearance topic routing, and leaves the normal package and both Git checkouts unchanged. Startup logs go to `/root/ros2_ws/console-drive-launch-*.log`. No boot-time service is installed.
+- `manual_bridge.py` subclasses the original serial bridge. The control path is a dedicated SSH connection to a container-local Unix socket. The bridge accepts one client and the six profiles above. Nav2, missions and other ROS `/cmd_vel` publishers cannot drive in this mode. Their velocity traffic instead inhibits manual control. **Observed /cmd_vel** shows those external messages, separate from the private stick requests.
+- The bridge reads LiDAR and ultrasonic flags separately and combines them with the independent distance readings. Forward and arcs require front clearance, reversing requires rear clearance, and a pivot requires both. The right antenna return remains visible. This mode leaves the existing laser exclusions unchanged and adds no side masking.
+- The GUI and bridge share a **500 ms command timeout** in `drive_policy.py`. The rover counts from the latest accepted rover-issued timestamp. If renewals stop, the next motor tick at or after expiry resets the target and ramp state to zero. The controls stay armed and require a fresh input after recovery. Expired movement packets cannot extend the deadline. The separate 450 ms limit for local safety sensor readings is unchanged.
+- **This is a software stop.** It depends on a functioning Pi, motor loop, serial connection and ESP32. It cannot guarantee a stop if the bridge or hardware itself freezes. No independent hardware emergency stop was added. Automated checks on the live rover left the drive locked. The operator tested the manual controls separately.
+
+## Open the read-only monitor
+
+With a rover launch running, open the monitor from the console folder.
+
+```bash
+python3 console.py --live
+```
+
+Omit `--live` for the offline simulator. Its **Live monitor** button switches to the rover. **Disconnect** closes the camera and telemetry readers and returns to simulation.
+
+**The monitor is read-only.** It has no ROS command publisher or goal action client. Use the separate manual launch for real movement. Closing this window leaves ROS and the camera server running. When everyone is finished with the rover, `ugvsession stop` stops the shared launch. It leaves the Pi powered on.
+
+### What the tabs show
+
+- **Monitor** displays the RTSP camera, SLAM occupancy grid, laser hits projected with TF, measured odometry, map yaw, proximity, two batteries and host health. The heading dial uses ROS yaw, with zero along positive X. It is separate from magnetic heading. The map's offset is the difference between displayed XY coordinates in the map and odometry frames. It does not measure ground-truth position error.
+- **Sensors** shows detailed distances, chassis counters, IMU readings and feed ages. No recent velocity request is shown as a dash. The front and rear flags are shared by two publishers in this checkout. An observed block is held briefly so a second clear message cannot erase it immediately. A reported clear flag cannot certify clearance. Side warnings use 0.35 m as a display cue. They do not change the rover's control logic.
+- **Session** shows connection state, Pi diagnostics, detected ROS nodes and reconnect events. Detection of a node does not establish its lifecycle state. Time in the header is elapsed viewer time. In read-only mode, **Reconnect feeds** restarts the readers and camera. In manual mode it also reconnects to the existing bridge, with driving locked. It cannot start or upgrade a stopped bridge.
+
+### Live data path
+
+The laptop needs Python 3.10+, PyQt6, OpenSSH and FFmpeg with H.264 support. The default target is `ugv02.local`, using the same `UGV_USER`, `UGV_HOST` and `UGV_REPO` settings as the existing launcher. SSH uses your known host and unlocked agent, in batch mode. No keys are bundled. If SSH is refused, run `ugvsession status` in your normal terminal to unlock the agent, then press **Reconnect feeds**. On a new boot the sensor launch must already be running. The read-only viewer never starts or stops ROS, Docker or the rover.
+
+1. `ros_reader.py` runs temporarily in the existing `ugv_brain` container via SSH. It subscribes to ROS 2 Jazzy telemetry, wheel and filtered odometry, IMU, proximity, clearance, scan, map and command topics. The local-to-rover subscriber avoids intermittent laptop DDS discovery. It sends snapshots at up to 5 Hz, plus the compressed occupancy grid on new messages. Scan projection uses the actual static laser transform and the available map or odometry transforms. The console avoids overlaying scans in the wrong frame.
+2. `host_reader.py` runs under the Pi login. It samples the existing `utilities/rover_health.sh`, Linux counters and the UPS monitor every two seconds. The INA219 calibration register read zero during the December test. The reader leaves it untouched and derives signed current from the shunt voltage using the 0.01 Ω shunt and computes signed watts. Negative is the observed shunt polarity. Charging direction has not been independently verified. Battery percentages are approximate linear estimates from 9.0 to 12.6 V.
+3. `video.py` decodes `rtsp://ugv02.local:8554/cam` over TCP at the rover's native 320 × 240 and 15 fps. The viewer keeps the newest complete frame and does not record video. Two seconds without a decoded frame clears the image. This does not bound camera-to-screen latency.
+4. `live.py` owns two SSH processes, independent expiry and retries. No reader files are installed on the Pi. A lifetime signal keeps the readers alive while the viewer is present. They exit on EOF or after a missing heartbeat. Sensor values expire independently, typically after 1.5 seconds, host data after 6 seconds, and maps after 10 seconds. The monitor also rejects obviously delayed transport packets. Keep chrony synchronised on both machines. Arrival times cannot prove a physical sensor is functioning.
+
+The simulator remains available independently of the rover. It does not feed sample values into live panels. The camera-only option in the simulator allows a read-only RTSP check and disables simulated motion. The live monitor is the place to view all feeds together.
+
+## Validation
+
+### Camera delay
+
+The original `ugvsession` launcher opens WebRTC in a browser. The integrated viewer uses MediaMTX's RTSP output. The first GUI version used FFmpeg's default threading. [FFmpeg documents the extra delay from frame threading](https://ffmpeg.org/ffmpeg-codecs.html#Codec-Options). This version uses one decoder thread and one raw video output thread, requests low-delay decoding, limits startup probing, passes through the frame timing and flushes each frame to Qt.
+
+On 23 December 2026, a live comparison on the operator laptop matched identical frames in memory using monotonic timestamps. For 155 matching frames, the updated FFmpeg settings delivered the same frame a median **1.266 seconds earlier** than the first GUI decoder. The offscreen Qt monitor sustained 15 fps. Its median time from receiving a full RGB frame to completing the paint was 11 ms. These tests measure the improvement on the laptop. They exclude the physical display and cannot determine total camera-to-screen delay. No video was retained.
+
+### Controls and feeds
+
+On 23 December 2026, 48 offline tests passed on the operator workstation. With fresh sensor data, the simulated bridge accepted a command at age 499 ms and paused at 500 ms. A separate local relay test verified link loss, reconnection, standstill and the need for a new input. Live checks verified the camera, map, scan, pose, wheels, sonar, battery and Pi readings. The operator reported smoother driving after the timeout change. Physical stopping distance was not measured.
+
+From `laptop/ugv02-console`, run the offline tests without a display or a rover.
+
+```bash
+QT_QPA_PLATFORM=offscreen python3 -B -m unittest -v
+```
+
+The offline comparison uses the original teleop and serial bridge with an in-memory serial recorder. It compares targets, ramp states and outgoing motor data for all 36 pairs of drive inputs and their releases, plus rapid transitions. It uses this checkout by default. Set `UGV02_REPO_PATH` to compare against another checkout. These tests skip if the bridge source is missing. The video tests use local synthetic frames. The H.264 test uses FFmpeg with libx264 to check that a burst of just seven frames can start playback while the input pipe remains open.
+
+## Build the single-file app
+
+The source runs directly. To take a copy to another workstation, run these
+commands from the root of a clean checkout. Python's `zipapp` includes
+everything under the console folder, so keep local settings and virtual
+environments outside that folder.
+
+```bash
+mkdir -p build
+python3 -m zipapp laptop/ugv02-console -m console:main -c -o build/ugvconsole.pyz
+python3 build/ugvconsole.pyz
+```
+
+The last command opens the simulator. The archive also accepts `--live` and
+`--drive`. The destination workstation still needs the Python and host
+dependencies above. Rebuild the archive after source updates. Close the
+app while parked before replacing any copy in use.
+
+## Try the offline simulation
+
+1. On **Drive**, hold W for a second, then hold A. Watch the blue trail, yaw, proximity and commanded speeds change. The yellow-green arrow shows the pose. The sample image is a still. Expand the map or camera with the corner icon. Drag the map to pan, scroll to zoom and use the crosshair to fit the plan.
+2. Release the key or stick to centre it. Press **Space** to stop and lock simulated motion. Click **Resume controls** to unlock. Unlike the terminal teleop, Space has an explicit function here. Leaving the window cancels active motion. Press Esc to close a panel or cancel a preview.
+3. In **Session**, switch on **Front sonar obstruction**, then return to Drive. Forward commands show **Direction blocked**. Reverse remains available if the rear is clear. Open the chevron beside **Proximity** to inspect the simulated encoder counts, heading and individual flags. Try under-voltage and the pre-flight check. Use **Reset demo** to restore the starting data.
+4. Open **Missions** and select **nav2_test.txt**, then **Preview route**. The six targets come from [the checked-in mission](../../ugv_bot/src/ugv_bringup/missions/nav2_test.txt). Alternatively, click an open spot to stage one goal. Review it before previewing. Manual input is locked while the route runs. The preview uses straight segments. A wall can interrupt it because the demo has no Nav2 planner.
+5. Select **Core + LiDAR** in **Session** to try the simpler launch. Drive shows a scan and wheel odometry. The map and goal features return with **SLAM + Nav2**.
+
+### Manual commands
+
+The stick chooses the same six profiles as [`wasd_teleop.py`](../../ugv_bot/src/ugv_bringup/ugv_bringup/wasd_teleop.py). The numbers are the requested velocities from [`constants.py`](../../ugv_bot/src/ugv_bringup/ugv_bringup/utils/constants.py). Some older comments in the teleop file still quote different values.
+
+| Keys | Direction on stick | Linear x | Angular z |
+| --- | --- | --- | --- |
+| W / S | Up / down | +0.30 / −0.30 m/s | 0 |
+| A / D | Upper left / upper right | +0.15 m/s | +0.10 / −0.10 rad/s |
+| Q / E | Left / right | 0 | +0.25 / −0.25 rad/s |
+
+Q and E request a one-sided pivot. The [serial bridge](../../ugv_bot/src/ugv_bringup/ugv_bringup/serial_bridge.py) performs the real wheel mixing. The sample model only approximates the resulting path. A half-metre move in the mock-up does not predict a hardware test.
+
+## Standard launcher and GUI
+
+The console was checked against [ugv02-mapper at 662799e](https://github.com/danielnugroho/ugv02-mapper/tree/662799e73a73d42ec173e64b7b27b3772864abee). The [standard launcher](../../laptop/ugvsession) remains available separately.
+
+| Standard window | Integrated console |
+|---|---|
+| Launch and log | `--drive` starts or attaches to the compatible manual launch. **Session** lists the active nodes and connection events. Use `ugvsession stop` to end the launch. |
+| ROS dashboard and Pi health | **Monitor** summarises proximity, power and health. **Sensors** and **Session** show details. Park before opening either tab. |
+| WASD teleop | Hold a direction on **Monitor** in manual mode. Other velocity publishers inhibit this mode. |
+| RViz | The GUI overlays laser hits and pose on the map. Use RViz for costmaps and detailed diagnostics. |
+| Goals and missions | Live navigation and mission execution require the standard launch. The **Missions** tab is a simulation. Save maps and pose graphs from the container shell. |
+| Camera | The GUI embeds RTSP over TCP. The standard browser uses WebRTC. |
+
+## Files and checks
+
+- [Operator guide](../../docs/operator_console.md) covers the daily operating procedure and troubleshooting.
+- `console.py` handles startup, keys, pointer and window events. `ui.py`, `live_ui.py`, `instruments.py` and `paint.py` draw the interface.
+- `drive_client.py` and `drive_relay.py` carry operator input. `drive_policy.py` defines command expiry and clearance checks. `manual_bridge.py` connects them to the installed serial bridge.
+- `live.py`, `ros_reader.py` and `host_reader.py` provide live data. `video.py` manages the FFmpeg child process.
+- `model.py` simulates the demo. `workshop.png` is an AI-generated sample still. [CAMERA.md](CAMERA.md) records its origin.
+- Run the [offline checks](#controls-and-feeds) before changing the drive path. When updating a manual bridge, park, save the map, stop the old launch, then reopen the updated app with `--drive`.

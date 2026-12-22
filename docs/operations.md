@@ -19,15 +19,16 @@ workstation set up per [laptop_setup.md](laptop_setup.md).
 
 ### Python operator console
 
-If you have the [separate console bundle](operator_console.md), run these
-commands in the directory containing `ugvconsole.pyz`. After pre-flight,
-choose **one** mode.
+On the workstation, follow the [console setup](laptop_setup.md#python-console-on-the-host)
+and open `laptop/ugv02-console` in a terminal. Choose **one** mode.
+Only live modes need the rover. Check the [operator guide](operator_console.md)
+before the first drive and keep the [printable reference](UGV02-driving-reference.pdf) handy.
 
 | Task | Workstation command |
 |---|---|
-| Observe a running launch | `python3 ugvconsole.pyz --live` |
-| Drive and map from a single window | `python3 ugvconsole.pyz --drive` |
-| Practise with simulated data | `python3 ugvconsole.pyz` |
+| Observe a running launch | `python3 console.py --live` |
+| Drive and map from a single window | `python3 console.py --drive` |
+| Practise with simulated data | `python3 console.py` |
 
 Manual mode starts its own temporary launch from an idle stack or attaches
 to a compatible one. It refuses to replace a standard launch. For a change

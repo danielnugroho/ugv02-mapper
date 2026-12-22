@@ -11,6 +11,7 @@ The rover runs ROS 2 Jazzy on a Raspberry Pi 5, with SLAM Toolbox for mapping, N
 - **EKF sensor fusion** combining wheel odometry velocities with BNO085 IMU gyroscope
 - **Pre-programmed missions** with mixed relative (drive/turn) and absolute (Nav2 waypoint) commands
 - **WASD teleoperation** with real-time WebRTC video feed
+- **[Python operator console](laptop/ugv02-console/README.md)** with a live camera, SLAM map, control stick, proximity sensors, battery readings and Pi health in one window
 - **Dual-layer obstacle detection** from 360° LiDAR and front-facing ultrasonics
 - **Brownout protection** that prevents pivot turns from crashing the chassis battery
 - **Calibration tools** with surveying-grade closure error analysis
@@ -95,15 +96,24 @@ ugvsession            # SLAM + Nav2;  'ugvsession core' for the basic stack
 See [docs/operations.md](docs/operations.md) for driving keys, mapping,
 Nav2 goals and shutdown.
 
-### Optional Python operator console
+### Python operator console
 
-The separately distributed [operator console](docs/operator_console.md)
-combines both dashboards, camera, map and manual controls. From the folder
-containing `ugvconsole.pyz`, use `python3 ugvconsole.pyz --live` to observe a
-running launch. For manual driving, start from an idle stack with
-`ugvsession check` followed by `python3 ugvconsole.pyz --drive`.
-The manual session reserves motion for one console. Use the standard stack
-for missions and Nav2 goals.
+The [console](laptop/ugv02-console/README.md) combines both dashboards,
+the camera, map and manual controls. With Python 3.10+ and PyQt6 on the
+workstation, try the simulator from the repository root. The default mode
+starts offline and needs no rover or ROS installation.
+
+```bash
+python3 laptop/ugv02-console/console.py
+```
+
+![Offline simulator showing the camera, map, stick, proximity, batteries and Pi health](docs/console-previews/drive.png)
+
+For a real rover, follow the [workstation setup](docs/laptop_setup.md#python-console-on-the-host)
+and [operator guide](docs/operator_console.md). Use `--live` to observe a
+running launch. For manual control, run `ugvsession check` and use `--drive`
+from an idle stack. The drive starts locked. Use the standard launcher for
+Nav2 goals and missions. The GUI mission preview runs in simulation only.
 
 ### Run a Mission
 
@@ -142,6 +152,7 @@ situation it is for. The main ones:
 
 - **[System Documentation](docs/system_documentation.md)** — the whole system as it is today (v3.0, Nov 2026): hardware, software, EKF/SLAM/Nav2, topics, rebuild, lessons learned
 - **[Operator console guide](docs/operator_console.md)** covers the keyboard, stick, camera, paused motion and disarming.
+- **[Printable driving reference](docs/UGV02-driving-reference.pdf)** puts the stop controls, drive states and recovery steps on one A4 page.
 - **[Operations Runbook](docs/operations.md)** — sessions, driving, mapping, Nav2 goals, missions, updating the rover, troubleshooting
 - **[Operator Workstation Setup](docs/laptop_setup.md)** — any Ubuntu PC: Jazzy in Distrobox, firewall, RViz layouts, `ugvsession`
 - **[Hardware Guide](docs/hardware_guide.md)** — bill of materials, power measurements, bring-up tests, recommendations for a v2 build

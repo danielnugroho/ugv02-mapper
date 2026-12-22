@@ -4,6 +4,11 @@ Use this for **any** computer that should operate the rover (laptop,
 desktop). Tested on Ubuntu 26.04 (Nov 2026); the same steps apply to 24.04.
 About 15 minutes, most of it downloading the ~4 GB container image.
 
+For the **[Python operator console](#python-console-on-the-host)**, start with
+the repository in §0. The simulator works offline. Live use needs SSH access
+to the rover. Only the terminal teleop and RViz workflow needs the local
+ROS environment in §§1–5.
+
 The rover runs **ROS 2 Jazzy**. Mixing ROS distros across machines is not
 supported, so a workstation on a newer Ubuntu (e.g. 26.04 with ROS 2 Lyrical)
 runs Jazzy inside a [Distrobox](https://distrobox.it/) container. Even on
@@ -139,31 +144,45 @@ If a launch is already running on the rover, the launch window follows its log
 instead of starting a second one. To switch between SLAM and core, run
 `ugvsession stop` first.
 
-### Optional Python console on the host
+### Python console on the host
 
-The [operator console](operator_console.md) ships separately as
-`ugvconsole.pyz` or the unpacked `UGV02-source.zip`. A repository pull
-updates these instructions. Update the console bundle separately.
-Use Python 3.10+, PyQt6, OpenSSH and an FFmpeg build with H.264 decoding
-and the `-fps_mode` option. The GUI runs outside Distrobox. It uses SSH
-for telemetry and control and RTSP over TCP for the camera.
-
-From the directory containing the archive, verify the host tools and
-the SSH login configured in §0.
+The [operator console](../laptop/ugv02-console/README.md) runs on the
+workstation host with Python 3.10+ and PyQt6. From the repository root
+on Ubuntu, install the dependencies and open the offline simulator.
+If your Python already has the version of PyQt6 in
+[requirements.txt](../laptop/ugv02-console/requirements.txt), you can
+skip the virtual environment and pip steps.
 
 ```bash
-python3 -c 'from PyQt6 import QtCore, QtGui, QtWidgets'
-ffmpeg -version
-ugvsession status
+sudo apt install python3-venv openssh-client ffmpeg
+cd laptop/ugv02-console
+python3 -m venv ~/.venvs/ugv02-console
+source ~/.venvs/ugv02-console/bin/activate
+python3 -m pip install -r requirements.txt
+python3 console.py
 ```
 
-If the SSH key is locked, unlock it in the workstation's SSH agent and
-launch the GUI from that same terminal. The target defaults to
-`ugv02.local` with the workstation username. Set `UGV_HOST` or `UGV_USER`
-if needed. Test offline with `python3 ugvconsole.pyz`. Use `--live` to
-observe a running stack. For manual driving, follow the
-[session start procedure](operator_console.md#start-a-session).
-Use the standard setup below for RViz.
+In a new terminal, activate the same environment before launching.
+The initial **Drive** screen uses simulated data. Close it before
+opening another mode. For a live connection, check the SSH login in §0
+and run these checks from `laptop/ugv02-console`.
+
+```bash
+ffmpeg -version
+../ugvsession status
+```
+
+The GUI reads telemetry and sends manual input over SSH. The camera uses
+RTSP over TCP and needs FFmpeg with H.264 decoding and `-fps_mode`.
+If the key is locked, unlock it in the workstation's SSH agent. Use that
+same terminal to launch the GUI. The target defaults to `ugv02.local`
+with the workstation username. Export `UGV_HOST` or `UGV_USER` if needed.
+
+Use `python3 console.py --live` to observe a running launch. For manual
+driving, follow the [first drive procedure](operator_console.md#first-manual-drive).
+Use `../ugvsession` wherever the guide says `ugvsession` if you skipped the
+alias in §3. A warning that the Distrobox is missing concerns terminal
+teleop and RViz. The GUI uses ROS on the rover.
 
 ### RViz layouts
 
@@ -200,7 +219,8 @@ git log --oneline -1    # should match the newest commit on GitHub
 
   | Changed | Action |
   |---|---|
-  | `laptop/` (ugvsession, RViz layouts), `docs/` | Nothing; used directly from the clone |
+  | `laptop/ugv02-console/` | Park before reopening. Update dependencies if `requirements.txt` changed. A [bundled app](../laptop/ugv02-console/README.md#build-the-single-file-app) needs rebuilding. |
+  | `laptop/ugvsession`, RViz layouts, `docs/` | Use directly from the clone |
   | `ugv_bot/src/ugv_bringup/` | `ugv` then `ugvbuild` (rebuilds `wasd_teleop` etc. in the box) |
   | This guide's `~/.bashrc` block (§3) | Copy the changes into `~/.bashrc`, open a new terminal |
 

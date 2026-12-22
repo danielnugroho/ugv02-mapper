@@ -2,6 +2,8 @@
 
 **Operator guide · 23 December 2026**
 
+[Setup](laptop_setup.md#python-console-on-the-host) · [Printable driving reference](UGV02-driving-reference.pdf) · [Console source and tests](../laptop/ugv02-console/README.md)
+
 Use **Monitor** to drive with the camera, map, proximity sensors and both battery readings in view. The quickest way to decide what to do after a stop is to read the shield beside **Disconnect**.
 
 | Shield | What to do |
@@ -14,15 +16,17 @@ Use **Monitor** to drive with the camera, map, proximity sensors and both batter
 
 ## Start a session
 
-Use the separately supplied `ugvconsole.pyz` on the workstation. The repository's `ugvsession` launcher still opens the terminal tools. Run **one** of these commands from the directory containing the console.
+In a workstation terminal, change into `laptop/ugv02-console` from the repository root. Run **one** of the commands below. If you have no `ugvsession` alias, use `../ugvsession` in this directory. Running the launcher without arguments opens the terminal tools.
 
 | Goal | Command | What happens |
 |---|---|---|
-| Drive and map | `python3 ugvconsole.pyz --drive` | Starts a temporary manual SLAM launch if the stack is idle, or joins a compatible manual launch. Starts locked. |
-| Observe a running launch | `python3 ugvconsole.pyz --live` | Reads camera and telemetry. No motor or goal controls. |
-| Practise offline | `python3 ugvconsole.pyz` | Opens the simulator with sample data. Mission previews are simulated. |
+| Drive and map | `python3 console.py --drive` | Starts a temporary manual SLAM launch if the stack is idle, or joins a compatible manual launch. Starts locked. |
+| Observe a running launch | `python3 console.py --live` | Reads camera and telemetry. No motor or goal controls. |
+| Practise offline | `python3 console.py` | Opens the simulator with sample data. Mission previews are simulated. |
 
-From the unpacked source directory, substitute `console.py` for `ugvconsole.pyz`. Live use requires Python 3.10+, PyQt6, OpenSSH, FFmpeg with H.264 decoding and access to the rover. The GUI runs on the workstation host. ROS 2 Jazzy runs inside the rover's `ugv_brain` container.
+If using the [single-file app](../laptop/ugv02-console/README.md#build-the-single-file-app), substitute `ugvconsole.pyz` for `console.py` in its directory. Live use requires Python 3.10+, PyQt6, OpenSSH, FFmpeg with H.264 decoding and access to the rover. The GUI runs on the workstation host. ROS 2 Jazzy runs inside the rover's `ugv_brain` container.
+
+### First manual drive
 
 1. Check the chassis and Pi supplies. For a first test after changes, secure the chassis with the tracks off the ground. Check the area in front of and behind the rover.
 2. In the same terminal, run `ugvsession status` to check SSH access and the current launch. Unlock the SSH agent locally if necessary. Run `ugvsession check` before starting a manual session. It can start the container.

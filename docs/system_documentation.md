@@ -569,8 +569,10 @@ session. Several workstations can be connected at once. Only one may drive.
 
 ### Optional operator console (23 December 2026)
 
-The separately supplied [PyQt6 console](operator_console.md) reads ROS
-telemetry and Pi health over SSH. It uses MediaMTX's RTSP stream over TCP
+The [PyQt6 console](../laptop/ugv02-console/README.md) runs on the
+workstation. See the [operator guide](operator_console.md) for daily use.
+The console reads ROS telemetry and Pi health over SSH. It uses
+MediaMTX's RTSP stream over TCP
 at 320 × 240 and 15 fps. The standard launcher opens WebRTC in a browser.
 The console's `--live` mode has no drive authority.
 

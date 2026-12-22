@@ -134,7 +134,7 @@ no previous ROS setup).
 
 ### 2026-12-23
 
-- The separately packaged [Python console](operator_console.md) brings the
+- The [Python console](operator_console.md) brings the
   camera, map, telemetry, Pi health and manual drive into one window. The
   standard `ugvsession` workflow and installed ROS package are unchanged.
 - Restored the rover's tuned teleop commands. The initial GUI reduced
@@ -149,3 +149,7 @@ no previous ROS setup).
   revised decoder delivered frames a median 1.266 s earlier than the
   original GUI decoder. Kept RTSP over TCP at 15 fps. This comparison
   measures the change on the laptop and excludes the physical display.
+- Added the [console source and tests](../laptop/ugv02-console/README.md),
+  simulated previews and setup instructions to the repository. The
+  [printable driving reference](UGV02-driving-reference.pdf) covers
+  controls and recovery. Drive tests now use the serial bridge in this checkout.
