@@ -270,10 +270,26 @@ class UGVSerialBridge(Node):
 
     def velocity_callback(self, topic):
         def receive(msg, info):
+            writers = self.drive_writer_count(topic)
             stamp, age = message_age(info)
             self.gate.ros_command(topic, msg.linear.x, msg.angular.z, stamp,
-                                  time.monotonic(), age, self.count_publishers(topic))
+                                  time.monotonic(), age, writers)
         return receive
+
+    def drive_writer_count(self, topic):
+        if topic != 'drive/behavior':
+            return self.count_publishers(topic)
+        # In Jazzy each configured behaviour (spin, backup and wait) opens
+        # its own publisher. They belong to one Nav2 recovery server. Fail
+        # closed on incomplete discovery, a duplicate server or another writer.
+        server = ('behavior_server', self.get_namespace())
+        writers = self.get_publishers_info_by_topic(topic)
+        if (len(writers) == 3
+                and all((p.node_name, p.node_namespace) == server
+                        and p.topic_type == 'geometry_msgs/msg/Twist' for p in writers)
+                and self.get_node_names_and_namespaces().count(server) == 1):
+            return 1
+        return 0
 
     def ekf_odom_callback(self, msg):
         """

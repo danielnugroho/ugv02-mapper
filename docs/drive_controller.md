@@ -32,9 +32,11 @@ are incompatible.
 - **Ownership.** Terminal teleop and calibration use `/cmd_vel`. Direct
   mission steps use `/drive/mission`. Nav2 controller and behaviour
   outputs use `/drive/nav2` and `/drive/behavior`. An active source owns
-  the wheels through normal ramp-down. A competing command or multiple
-  discovered publishers on an input inhibit movement. Close any idle
-  keyboard publisher before starting autonomy.
+  the wheels through normal ramp-down. Competing velocity sources inhibit
+  movement. Each input expects one publisher except `/drive/behavior`.
+  The three configured Nav2 plugins share a single `behavior_server`.
+  The controller checks that all three publishers belong to that one
+  server. Close any idle keyboard publisher before starting autonomy.
 - **Command age.** The deadline is 500 ms. Manual commands echo a Pi
   monotonic timestamp. ROS commands use the DDS publication time to deduct
   transport delay, then expire on the Pi's monotonic clock. Keep terminal

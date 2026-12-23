@@ -102,6 +102,26 @@ class StockParity(unittest.TestCase):
             self.assertEqual((b.ramped_linear, b.ramped_angular), (s.ramped_linear, s.ramped_angular))
             self.assertEqual(b.frames[-1], s.frames[-1], (intent, self.now))
 
+    def test_behavior_server_plugins_are_one_writer(self):
+        bridge = self.stock
+        server = ('behavior_server', '/')
+        plugin = NS(node_name=server[0], node_namespace=server[1], topic_type='geometry_msgs/msg/Twist')
+        foreign = NS(node_name='teleop', node_namespace='/', topic_type=plugin.topic_type)
+        bridge.get_namespace = lambda: '/'
+        bridge.count_publishers = lambda topic: 3
+        self.assertEqual(bridge.drive_writer_count('cmd_vel'), 3)
+        for writers, nodes, expected in (
+                ([plugin]*3, [server], 1),
+                ([plugin]*3, [server, server], 0),
+                ([plugin]*2, [server], 0),
+                ([plugin]*3+[foreign], [server], 0),
+                ([plugin, plugin, foreign], [server], 0),
+                ([foreign], [server], 0)):
+            with self.subTest(writers=writers, nodes=nodes):
+                bridge.get_publishers_info_by_topic = lambda topic: writers
+                bridge.get_node_names_and_namespaces = lambda: nodes
+                self.assertEqual(bridge.drive_writer_count('drive/behavior'), expected)
+
     def test_every_transition_and_release(self):
         for a, b in product(KEYS, repeat=2):
             with self.subTest(first=a, second=b):
