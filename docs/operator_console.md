@@ -12,21 +12,32 @@ Use **Monitor** to drive with the camera, map, proximity sensors and both batter
 | **Armed · paused** | Release the control. Wait for **Drive armed**, then press or drag again. You do not need to click **Arm drive**. |
 | **Drive locked** | Check the message under the stick and the space around the rover. Return to **Monitor**, click **Arm drive** and wait for **Drive armed**. |
 
-**Space** or **Esc** requests a stop and disarms. The red **Stop motion** button requests a stop and keeps the drive armed. These are software controls. Keep the rover in sight and a physical means of cutting motor power within reach.
+In manual mode, **Space** or **Esc** stops and disarms. During a mission, either key requests a pause. The red **Stop motion** button requests a stop and keeps the drive armed. These are software controls. Keep the rover in sight and a physical means of cutting motor power within reach.
 
 ## Start a session
 
-Switch on the Pi, then the chassis. Allow about a minute for the rover to join Wi-Fi. Run a GUI command from any directory in a workstation terminal. If `ugvsession` is unavailable, use `./laptop/ugvsession` from the repository root. Running the launcher without arguments opens the terminal tools.
+Use the laptop terminal. If `ugvsession` is unavailable, use `./laptop/ugvsession`
+from the repository root. For live use, switch on the Pi, then the chassis.
+Allow about a minute for the rover to join Wi-Fi.
 
-| Goal | Command | What happens |
-|---|---|---|
-| Drive and map | `ugvsession gui drive` | Starts the shared console in manual mode, locked, or rejoins the current session. |
-| Observe a running launch | `ugvsession gui live` | Opens the camera and telemetry viewer. Leaves Docker and ROS unchanged. |
-| Practise offline | `ugvsession gui` | Opens the simulator with sample data. |
-| [Run a managed mission](#run-a-managed-mission) | `ugvsession gui missions --live` | Starts the shared console in mission mode or rejoins the current session. |
-| [Create and test missions](#plan-and-test-a-mission) | `ugvsession gui missions` | Opens the offline editor directly. |
+| Workstation command | What it does |
+|---|---|
+| `ugvsession sim` | Practise offline and test plans in **Missions**. No rover required. |
+| `ugvsession drive` | Run pre-flight and open one console for driving, mapping and missions. |
+| `ugvsession live` | Watch an existing session with read-only video and telemetry. |
+| `ugvsession status` | Read rover health and launch state without starting the container. |
+| `ugvsession stop` | Stop the shared ROS launch for everyone. Save the map first. The Pi stays on. |
 
-If using the [single-file app](../laptop/ugv02-console/README.md#build-the-single-file-app), run `python3 ugvconsole.pyz --live` in its directory to observe, or run `ugvsession check` followed by `python3 ugvconsole.pyz --drive` for manual control. Live use requires Python 3.10+, PyQt6, OpenSSH, FFmpeg with H.264 decoding and access to the rover. The GUI runs on the workstation host. ROS 2 Jazzy runs inside the rover's `ugv_brain` container.
+For daily use, run `ugvsession drive` and [save the map before stopping](#save-and-finish).
+Pre-flight runs automatically and starts the container if needed. To
+[practise a plan](#plan-and-test-a-mission), use **Missions** in `ugvsession sim`.
+For [onboard execution](#run-a-managed-mission), use **Missions** and
+**Mission control** in `ugvsession drive`.
+
+The [workstation setup](laptop_setup.md#python-console-on-the-host) covers
+Python, PyQt6, OpenSSH and FFmpeg. See [compatibility commands](laptop_setup.md#compatibility-and-terminal-tools)
+for older shortcuts and [single-file app instructions](../laptop/ugv02-console/README.md#build-the-single-file-app)
+for a portable console.
 
 The controller runs inside the installed rover package. Update both ends together. [Drive modes and safety checks](drive_controller.md) covers the onboard logic and ROS recovery.
 
@@ -34,11 +45,11 @@ The controller runs inside the installed rover package. Update both ends togethe
 
 1. Check the chassis and Pi supplies. For a first test after changes, secure the chassis with the tracks off the ground. Check the area in front of and behind the rover.
 2. In a workstation terminal, run `ugvsession status` to check SSH access and the current launch. Unlock the SSH agent locally if necessary.
-3. If a standard ROS launch is active, use `ugvsession gui live` to observe it. To switch to manual mode, park, save any map you need, coordinate with other operators and run `ugvsession stop` first. Stopping the launch clears unsaved SLAM state.
-4. Run `ugvsession gui drive`. Pre-flight starts the container if needed. Wait for live video, fresh safety readings and standstill. Focus **Monitor**, click **Arm drive** and wait for **Drive armed**. Arming alone requests zero motion.
+3. If a standard ROS launch is active, use `ugvsession live` to observe it. To switch to manual mode, park, save any map you need, coordinate with other operators and run `ugvsession stop` first. Stopping the launch clears unsaved SLAM state.
+4. Run `ugvsession drive`. Pre-flight starts the container if needed. Wait for live video, fresh safety readings and standstill. Focus **Monitor**, click **Arm drive** and wait for **Drive armed**. Arming alone requests zero motion.
 5. Try a short **W** press. Check that the wheels ramp down on release. Test **Space** before driving on the ground.
 
-Only one console can drive. Use `ugvsession gui live` for additional viewers. The [onboard controller](drive_controller.md) in manual mode rejects other ROS velocity commands, including Nav2 and missions. Quit other teleop publishers even if idle. Use [Mission control](#switch-control-without-losing-the-map) in the same window for GUI execution, or `ugvsession --no-teleop` for terminal missions.
+Only one console can drive. Use `ugvsession live` for additional viewers. The [onboard controller](drive_controller.md) in manual mode rejects other ROS velocity commands, including Nav2 and missions. Quit other teleop publishers even if idle. Use [Mission control](#switch-control-without-losing-the-map) in the same window for GUI execution, or `ugvsession --no-teleop` for terminal missions.
 
 ## Drive and stop
 
@@ -87,7 +98,7 @@ Read the message under the stick first. **Session → Connection log** records t
 | **Other velocity source** | Quit terminal teleop and cancel any mission or Nav2 goal. The controller in manual mode treats even an idle velocity publisher as a conflict. |
 | **Low voltage** or **Throttled** in Rover health | Pi supply and clock warnings are advisory. They do not pause motion or require rearming. Check the Pi supply if they recur. |
 | **Chassis battery low**, **Pi thermal limit** or **Waiting for Pi health** | Motion is paused. Park and check the chassis battery, Pi temperature or health feed as indicated. |
-| **No shared console socket** or missing `ugv_bringup.mission_relay` | Check `ugvsession status`. Save the map before stopping a different launch. [Update the Pi and rebuild](operations.md#7-updating-the-rover-software), then run `ugvsession gui drive`. |
+| **No shared console socket** or missing `ugv_bringup.mission_relay` | Check `ugvsession status`. Save the map before stopping a different launch. [Update the Pi and rebuild](operations.md#7-updating-the-rover-software), then run `ugvsession drive`. |
 
 The GUI normally renews control every 50 ms, including while idle. The **500 ms** clock starts when the rover issued the timestamp echoed by the last accepted command. It includes communication and processing in both directions. A delayed packet cannot extend its own deadline. The next motor tick at or after expiry commands zero. The **450 ms** check on local sensor readings is independent. A lost link can take time to detect, and physical stopping distance depends on the rover.
 
@@ -101,10 +112,10 @@ Use the map to follow SLAM pose and laser returns. The GUI displays the map whil
 
 ## Plan and test a mission
 
-Run `ugvsession gui missions` on the workstation. The editor starts with a
+Run `ugvsession sim` and select **Missions**. The editor starts with a
 copy of the square example. It works with the rover switched off. You can
-also open **Missions** from `ugvsession gui` or, after parking, from
-`ugvsession gui drive`. Leaving **Monitor** for **Missions** disarms manual
+also open **Missions** after parking in `ugvsession drive`.
+Leaving **Monitor** for **Missions** disarms manual
 drive. Returning to **Monitor** keeps it locked. Your draft stays open
 across tab changes and playback pauses. The read-only viewer stays unchanged.
 
@@ -181,11 +192,11 @@ uses both settings. The legacy terminal executor ignores these comments.
 
 ## Switch control without losing the map
 
-Use either `ugvsession gui drive` or `ugvsession gui missions --live`.
-Both use one onboard controller. On a new launch the command selects the
-initial mode. Rejoining respects the mode and plan already on the rover.
-Read the bottom strip before driving. **Monitor** and **Missions** change
-the view. The blue button changes who can move the rover.
+Open `ugvsession drive` once. A new session starts in locked manual mode.
+Rejoining keeps the mode and plan already on the rover.
+Read the bottom strip before driving. Select **Missions** between **Monitor**
+and **Sensors** to open the editor or follow the active mission. The tabs
+change the view. The blue button changes who can move the rover.
 
 1. Choose **Take manual control** on any tab, even during an independent
    mission. The rover brakes and cancels any pending or active navigation.
@@ -229,8 +240,9 @@ viewer remain separate.
    `ugvsession status` to check the current launch. Before replacing a
    terminal launch or upgrading an older build, save any required map.
    **Stopping a launch clears unsaved SLAM state.**
-2. Run `ugvsession gui missions --live` or choose **Mission control**
-   in your existing console. Rejoining never starts or resumes a plan.
+2. Run `ugvsession drive` or use your open console. Select **Missions**
+   beside **Monitor**. If the strip says **Manual**, choose **Mission control**.
+   Rejoining never starts or resumes a plan.
    An independent mission may already be running when you rejoin.
 3. Open a validated plan in **Missions**. Choose **Radio loss** and
    **Failure** and save the file if you want to keep these choices. For a
@@ -290,7 +302,7 @@ a goal and a relative step. A fresh launch does not restore an old map.
 
 ## Save and finish
 
-1. Park, release the control, press **Space** and check that the wheels are stationary.
+1. Park and verify standstill. For manual driving, release the control and press **Space**. For a mission, use **Abort** or wait for **Completed**. Closing the window can leave an independent mission running.
 2. If you need the map, open a container shell from the workstation while SLAM is still running.
 
    ```bash

@@ -75,7 +75,7 @@ elif [ -f /opt/ros/lyrical/setup.bash ]; then      # host with a newer native RO
 fi
 export ROS_DOMAIN_ID=0                              # rover uses the default domain
 alias ugv='distrobox enter ugv-dev'
-alias ugvsession="$HOME/Dev/UGV02/laptop/ugvsession"   # open all operator windows (host)
+alias ugvsession="$HOME/Dev/UGV02/laptop/ugvsession"   # operator launcher on the host
 ```
 
 - Remove any existing unconditional `source /opt/ros/<distro>/setup.bash`
@@ -114,26 +114,43 @@ distrobox enter ugv-dev -- bash -ic ugvrviz
 distrobox enter ugv-dev -- bash -ic ugvdrive
 ```
 
-## 6. Operator session (all windows in one command)
+## 6. Operator session
 
-Run `ugvsession` on the **workstation host**. If you have no launcher on
-your path, set `alias ugvsession="$HOME/Dev/UGV02/laptop/ugvsession"`, adjusting
-the path to your checkout. Each GUI command opens one console.
-Running `ugvsession` without arguments opens the full terminal session.
+Run the launcher on the **workstation host**. If it is missing from your path,
+set `alias ugvsession="$HOME/Dev/UGV02/laptop/ugvsession"` with the path to
+your checkout. The alias follows launcher updates when you pull the repository.
 
-```bash
-ugvsession gui          # offline console
-ugvsession gui missions # offline mission editor and preview
-ugvsession gui missions --live # shared console, initially mission control
-ugvsession gui drive    # pre-flight and manual console, initially locked
-ugvsession gui live     # read-only viewer for a running launch
-ugvsession              # SLAM + Nav2 session (ugv_slam_launch.py)
-ugvsession core         # basic session (ugv_core_lidar.launch.py)
-ugvsession stop         # stop the ROS launch on the rover
-ugvsession status       # one-shot rover health
-ugvsession check        # pre-flight only
-ugvsession --help       # all options (--no-camera, --htop, --power-log, ...)
-```
+| Workstation command | What it does |
+|---|---|
+| `ugvsession sim` | Practise offline and test plans in **Missions**. No rover required. |
+| `ugvsession drive` | Run pre-flight and open one console for driving, mapping and missions. |
+| `ugvsession live` | Watch an existing session with read-only video and telemetry. |
+| `ugvsession status` | Read rover health and launch state without starting the container. |
+| `ugvsession stop` | Stop the shared ROS launch for everyone. Save the map first. The Pi stays on. |
+
+`ugvsession drive` starts the container if needed. In the shared console, select
+**Missions** to open the editor and **Mission control** to run a plan. To
+practise, open **Missions** in `ugvsession sim`. See the
+[operator guide](operator_console.md) for handover and shutdown.
+
+### Compatibility and terminal tools
+
+Older launch commands still work. If you use a local SSH-agent wrapper, include
+`drive` and `live` alongside their older spellings when unlocking the key.
+The simulator needs no SSH key.
+
+| Earlier command | Behaviour |
+|---|---|
+| `ugvsession gui` or `ugvsession gui sim` | Same as `ugvsession sim` |
+| `ugvsession gui drive` | Same as `ugvsession drive` |
+| `ugvsession gui live` | Same as `ugvsession live` |
+| `ugvsession gui missions` | Open the offline editor directly |
+| `ugvsession gui missions --live` | Open the shared console on Missions. A new launch starts in mission mode. |
+| `ugvsession check` | Run pre-flight separately. It can start the container and clean up stale camera processes. |
+
+With no arguments, `ugvsession` still opens the terminal tools below, including
+SLAM and Nav2. `ugvsession core` starts the basic stack. Use `ugvsession --help`
+for optional windows and terminal flags.
 
 | Window | Runs on | What it is |
 |---|---|---|
@@ -184,8 +201,8 @@ If the key is locked, unlock it in the workstation's SSH agent. Use that
 same terminal to launch the GUI. The target defaults to `ugv02.local`
 with the workstation username. Export `UGV_HOST` or `UGV_USER` if needed.
 
-Use `ugvsession gui live` to observe a running launch. For manual
-driving, use `ugvsession gui drive` and follow the [first drive procedure](operator_console.md#first-manual-drive).
+Use `ugvsession live` to observe a running launch. For manual
+driving, use `ugvsession drive` and follow the [first drive procedure](operator_console.md#first-manual-drive).
 Use `../ugvsession` wherever the guide says `ugvsession` if you skipped the
 alias in §3. A warning that the Distrobox is missing concerns terminal
 teleop and RViz. The GUI uses ROS on the rover.

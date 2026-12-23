@@ -13,35 +13,35 @@ workstation set up per [laptop_setup.md](laptop_setup.md).
    ([hardware_guide.md §3.1](hardware_guide.md#31-measurements-2026-11-29)).
 2. First test after any change or a long break: **tracks off the ground**.
 3. Switch on the Pi (brain pack), then the chassis.
-4. Wait about a minute for the Pi to boot. `ugvsession gui drive` includes the pre-flight check.
+4. Wait about a minute for the Pi to boot. `ugvsession drive` includes the pre-flight check.
 
 ## 2. Start a session
 
 ### Python operator console
 
-On the workstation, follow the [console setup](laptop_setup.md#python-console-on-the-host)
-and choose **one** mode. The two GUI commands work from any directory.
-Only live modes need the rover. Check the [operator guide](operator_console.md)
-before the first drive and keep the [printable reference](UGV02-driving-reference.pdf) handy.
+Follow the [console setup](laptop_setup.md#python-console-on-the-host)
+and [operator guide](operator_console.md). Keep the [printable reference](UGV02-driving-reference.pdf) handy.
 
-| Task | Workstation command |
+| Workstation command | What it does |
 |---|---|
-| Observe a running launch | `ugvsession gui live` |
-| Drive and map from a single window | `ugvsession gui drive` |
-| Practise with simulated data | `ugvsession gui` |
-| [Run a managed mission](operator_console.md#run-a-managed-mission) | `ugvsession gui missions --live` |
-| [Edit and test a local mission](operator_console.md#plan-and-test-a-mission) | `ugvsession gui missions` |
+| `ugvsession sim` | Practise offline and test plans in **Missions**. No rover required. |
+| `ugvsession drive` | Run pre-flight and open one console for driving, mapping and missions. |
+| `ugvsession live` | Watch an existing session with read-only video and telemetry. |
+| `ugvsession status` | Read rover health and launch state without starting the container. |
+| `ugvsession stop` | Stop the shared ROS launch for everyone. Save the map first. The Pi stays on. |
 
-The two control commands run the same SLAM launch and set the initial
-mode when idle. [Switch between manual and mission control](operator_console.md#switch-control-without-losing-the-map)
-in the console without stopping SLAM. A separate terminal launch is required
+Select **Missions** in the simulator to [test plans](operator_console.md#plan-and-test-a-mission).
+In `ugvsession drive`, select **Missions** and then **Mission control** for
+[onboard execution](operator_console.md#run-a-managed-mission).
+[Switch between manual and mission control](operator_console.md#switch-control-without-losing-the-map)
+without stopping SLAM. A separate terminal launch is required
 for terminal Nav2 goals and missions. Park and save any required map before
 `ugvsession stop` when changing launches. Avoid running a second teleop.
 
 ### Standard terminal session
 
 ```bash
-ugvsession            # SLAM + Nav2 (ugv_slam_launch.py)  — normal use
+ugvsession            # SLAM + Nav2 (ugv_slam_launch.py)  — terminal tools
 ugvsession core       # drivers + safety only (ugv_core_lidar.launch.py)
 ```
 
@@ -172,7 +172,7 @@ ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic rebuild
 
 # 3. Restart the stack
 ugvsession stop
-# Run ugvsession gui drive for manual driving or ugvsession for terminals.
+# Run ugvsession drive for manual driving or ugvsession for terminals.
 ```
 
 - Changes confined to the laptop launcher, console or guides only require a workstation update.
@@ -192,14 +192,14 @@ Any workstation on the LAN with the setup from
 
 - One rover launch (the second `ugvsession` follows the existing log instead
   of starting another).
-- One driver: use `ugvsession --no-teleop` on observers.
+- Only one console controls the rover. Additional viewers use `ugvsession live`. For terminal observers, use `ugvsession --no-teleop`.
 - RViz, dashboard, health, camera can be open on several machines.
 - `ugvsession stop` from any machine stops the stack for everyone.
 
 ## 9. Shut down
 
-1. Park and save any required map. In the GUI, press **Space**, verify
-   standstill and close the window. In the terminal workflow, quit teleop
+1. Park and verify standstill. In the GUI, end the mission or disarm manual drive with **Space**.
+   [Save any required map](operator_console.md#save-and-finish) and close the window. In the terminal workflow, quit teleop
    with Ctrl+C and close RViz.
 2. When all operators have finished, run `ugvsession stop`. Confirm that `ugvsession status` shows `launch: none`.
 3. Run `ssh -t ugv02.local sudo poweroff` from the laptop. If your rover username differs, use `ssh -t <user>@ugv02.local sudo poweroff`. Wait for the Pi to halt (about 15 seconds).
@@ -210,19 +210,19 @@ Any workstation on the LAN with the setup from
 
 | Symptom | Cause / fix |
 |---|---|
-| `ugvsession check`: rover not reachable | Rover off, not on WiFi, or `ugv02.local` (mDNS) not resolving — try its IP from the router |
+| `ugvsession drive` pre-flight reports rover unreachable | Rover off, not on WiFi, or `ugv02.local` (mDNS) not resolving — try its IP from the router |
 | No rover topics on the workstation | Launch not running; `echo $ROS_DOMAIN_ID` must be 0; ufw rule missing; `ros2 daemon stop` and retry |
 | `virtual_bumper` dies: "can not open gpiochip" | `/dev/gpiochip4` alias gone (unscoped udevadm trigger). `ssh -t <user>@ugv02.local 'sudo udevadm trigger --action=add --subsystem-match=gpio'` or reboot, then relaunch |
 | `/dev/rplidar` missing, container won't start | Replug LiDAR, or `sudo udevadm trigger --action=add --subsystem-match=tty` (never bare) |
 | Ultrasonics stuck at 2.0/4.0 m | Blinka/gpiozero conflict ([system_documentation §10.1](system_documentation.md#101-blinka-vs-gpiozero-gpio-conflict)) or wiring |
 | Health window shows UNDER-VOLTAGE NOW | Brain pack can't supply full load; plug in a 5 V/5 A supply, charge, or stop Nav2 |
 | GUI shows **Command timed out** | Stay on **Monitor**, release and wait for **Drive armed**. Give a fresh input. For repeated pauses, check the [recovery guide](operator_console.md#recover-from-a-pause). Opening **Session** to read the log disarms the drive. |
-| GUI reports **No manual socket** or missing relay | Check the launch mode. Update the rover package and the GUI together. Save the map before stopping any launch. |
+| GUI reports **No shared console socket** or missing relay | Check the launch mode. Update the rover package and the GUI together. Save the map before stopping any launch. |
 | ROS drive paused or **Other velocity source** | Inspect `/safety/drive_state`, stop competing publishers and follow the [recovery procedure](drive_controller.md#recover-from-a-stop). |
 | RViz: yellow fog / giant shapes | Odometry covariance drawing on; disable it (layouts ship with it off) |
 | RViz: TF extrapolation errors | Clock skew; `chronyc tracking` on both machines |
 | RViz map blank | Fixed Frame must be `map` (SLAM layout); SLAM needs a few seconds after launch |
 | Nav2 goal rejected / nothing happens | `ros2 lifecycle get /bt_navigator`; check the launch log for Nav2 errors |
 | Rover spins in recovery | Custom BT not loaded (`default_nav_to_pose_bt_xml` in nav2_params.yaml) |
-| Camera shows "stream not found, retrying" | A camera helper left behind after a launch can keep the IMX296 busy. Run `ugvsession check` to clear orphaned helpers. The same cleanup runs during `ugvsession gui drive`, standard terminal startup and `ugvsession stop`. The read-only viewer leaves the camera processes alone. |
+| Camera shows "stream not found, retrying" | A camera helper left behind after a launch can keep the IMX296 busy. Run `ugvsession check` to clear orphaned helpers. The same cleanup runs during `ugvsession drive`, standard terminal startup and `ugvsession stop`. The read-only viewer leaves the camera processes alone. |
 | Container missing after reboot | `docker compose up -d` in `~/ugv02-mapper/ugv_bot` (ugvsession does it) |

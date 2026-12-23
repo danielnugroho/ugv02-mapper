@@ -578,17 +578,17 @@ workstation. See the [operator guide](operator_console.md) for daily use.
 The console reads ROS telemetry and Pi health over SSH. It uses
 MediaMTX's RTSP stream over TCP
 at 320 × 240 and 15 fps. The standard launcher opens WebRTC in a browser.
-`ugvsession gui live` opens a read-only viewer of a running launch. It leaves the rover services unchanged.
+`ugvsession live` opens a read-only viewer of a running launch. It leaves the rover services unchanged.
 
-The [mission editor](operator_console.md#plan-and-test-a-mission) runs
-offline with `ugvsession gui missions`. Add `--live` to use the
-[managed mission mode](operator_console.md#run-a-managed-mission). The
-onboard supervisor enforces both per-mission policies and sends absolute
+Open **Missions** in `ugvsession sim` to [edit and test plans](operator_console.md#plan-and-test-a-mission)
+offline. For [onboard execution](operator_console.md#run-a-managed-mission),
+run `ugvsession drive`, open **Missions** and choose **Mission control**.
+The onboard supervisor enforces both per-mission policies and sends absolute
 goals through NavigateToPose. The terminal executor ignores policy comments.
 
-Live modes use the installed [drive controller](drive_controller.md).
-Both commands join the same session. `ugvsession gui drive` starts a new
-session in locked manual mode. [Change control](operator_console.md#switch-control-without-losing-the-map)
+The shared console uses the installed [drive controller](drive_controller.md).
+A new session starts in locked manual mode. Rejoining preserves the current
+mode and plan. [Change control](operator_console.md#switch-control-without-losing-the-map)
 inside the GUI to preserve the running SLAM map and paused mission.
 It uses the installed SSH relay and a local
 Unix socket. The same serial bridge handles terminal, mission and Nav2
@@ -615,14 +615,11 @@ second EKF + navsat_transform), frontier exploration, arc-backup recovery.
 
 ```bash
 # Workstation
-ugvsession gui          # offline console
-ugvsession gui missions # offline mission editor and preview
-ugvsession gui missions --live # shared console, initially mission control
-ugvsession gui drive    # pre-flight and manual GUI, initially locked
-ugvsession gui live     # read-only viewer of an existing launch
-ugvsession              # pre-flight + all windows (SLAM+Nav2)
-ugvsession core         # basic session
-ugvsession stop|status|check
+ugvsession sim          # offline driving and mission simulation
+ugvsession drive        # pre-flight, manual drive, mapping and missions
+ugvsession live         # read-only viewer for an existing launch
+ugvsession status       # read-only health and launch state
+ugvsession stop         # end the shared launch after saving the map
 
 # Rover host
 cd ~/ugv02-mapper && git pull                 # get new software

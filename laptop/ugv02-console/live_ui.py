@@ -127,14 +127,14 @@ class LiveView(View):
         self.label(1030,36,text,13,col,600,'center')
         self.icon('watch',1104,36,18,SOFT)
         self.label(1121,36,elapsed(self.f.seconds),15,TEXT,500,mono=True)
+        if self.a.mission_link and not ctrl:
+            return
         self.line(1217,20,1217,52,EDGE)
         if ctrl:
             over = self.hit('drive_stop',1239,15,181,42,'Stop without disarming. Space or Esc disarms.')
             self.rect(1239,15,181,42,8,'#ff8984' if over else '#ff706d')
             self.rect(1253,30,12,12,2,'#341416')
             self.label(1335,36,'Stop motion',15,'#281214',700,'center',track=-.25)
-        elif self.a.mission_link:
-            self.button(1239,15,181,42,'Missions','Mission editor','route')
         else:
             self.button(1239,15,181,42,'disconnect','Disconnect','cross',
                         tip='Close the viewers and return to the demo. The rover launch continues.')

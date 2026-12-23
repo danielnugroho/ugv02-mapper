@@ -26,25 +26,35 @@ also needs the [workstation SSH and FFmpeg setup](../../docs/laptop_setup.md#pyt
 Run the commands below from `laptop/ugv02-console`. Use `../ugvsession`
 if you have no `ugvsession` alias. You can still use the standard launcher on its own.
 
+## Daily commands
+
+```bash
+ugvsession sim      # offline simulator and mission editor
+ugvsession drive    # automatic pre-flight, manual driving and missions
+ugvsession live     # read-only viewer of an existing session
+ugvsession status   # read-only health and launch state
+ugvsession stop     # stop the ROS launch for everyone after saving the map
+```
+
+See [compatibility and terminal tools](../../docs/laptop_setup.md#compatibility-and-terminal-tools)
+for the previous commands. The launcher tests run offline from the repository
+root with `python3 -B -m unittest laptop/test_ugvsession.py`.
+
 ## Mission editor
 
-Use `ugvsession gui missions` or `python3 console.py --missions` to open the
-[offline editor and playback guide](../../docs/operator_console.md#plan-and-test-a-mission).
-Use `ugvsession gui` to open **Drive** in the simulator. Both commands work
-without SSH. Visual and Script views edit a single local text file. The file stores
-radio-loss and failure behaviour. Supervised radio and pause on failure
-are the defaults.
+Open **Missions** in `ugvsession sim` to [edit and preview a route](../../docs/operator_console.md#plan-and-test-a-mission).
+Visual and Script views edit one local text file. The file stores radio-loss and
+failure behaviour. Supervised radio and pause on failure are the defaults.
 
-Use `ugvsession gui missions --live` with the matching installed Pi build
-for [live execution](../../docs/operator_console.md#run-a-managed-mission).
-The equivalent console arguments after pre-flight are `--missions --live`.
-The always-visible strip controls the uploaded plan. Preview controls affect
+In `ugvsession drive`, select **Missions** to see the editor or follow the
+uploaded plan. Choose **Mission control** for [live execution](../../docs/operator_console.md#run-a-managed-mission).
+The bottom strip controls the uploaded plan. Preview controls affect only
 the local diagram. The legacy terminal executor ignores the policy comments.
 
 ## Switch control in the live console
 
-Both `ugvsession gui drive` and `ugvsession gui missions --live` use one
-session and select the initial mode only when starting a new launch. Use
+A new `ugvsession drive` session starts locked. Rejoining keeps the current
+mode and plan. Use
 **Take manual control** to stop, cancel navigation and open Monitor with
 drive locked. Arm deliberately and reposition. **Mission control** stops
 manual driving. You can now retry, finish a relative move, skip, restart
@@ -64,15 +74,15 @@ Upgrade the Pi and workstation to M3.5 together.
 
 `python3 console.py` opens the offline demo, `--live` opens a read-only monitor, and `--drive` opens the shared console.
 
-Run `ugvsession gui drive` from any directory. It runs the pre-flight check, starts the container if needed and starts a new session locked. To launch directly from this folder, run `ugvsession check` followed by `python3 console.py --drive`.
+Run `ugvsession drive` from any directory. It runs the pre-flight check, starts the container if needed and starts a new session locked. From this folder you can also use `../ugvsession drive`.
 
-The app attaches to an existing shared console session or starts the installed SLAM launch in manual mode if idle. It refuses to replace a regular launch. If the regular stack is already running, coordinate with other operators before stopping it with `ugvsession stop`. Save any required map before stopping a launch. Once the stack is idle, run `ugvsession gui drive`. One console can drive at a time. Additional viewers can use `ugvsession gui live`.
+The app attaches to an existing shared console session or starts the installed SLAM launch in manual mode if idle. It refuses to replace a regular launch. If the regular stack is already running, coordinate with other operators before stopping it with `ugvsession stop`. Save any required map before stopping a launch. Once the stack is idle, run `ugvsession drive`. One console can drive at a time. Additional viewers can use `ugvsession live`.
 
 1. Follow the [first drive procedure](../../docs/operator_console.md#first-manual-drive). Secure the chassis with the tracks off the ground. Keep a physical means of cutting motor power within reach. Check both the camera and the actual space around the rover.
 2. Focus **Monitor** and wait for the **Arm drive** button. Click it deliberately, then wait for **Drive armed**. Arming alone requests zero velocity.
 3. Hold one key or drag the stick. **Release sets a zero target and the wheels ramp down.** Allow room to slow down. Start with a short W press and check the ramp-down. Check Space before driving on the ground. Treat the camera as delayed and keep the rover in sight.
 4. **Space** or **Esc** stops and disarms. The red **Stop motion** button stops while keeping the controls armed.
-5. **Disconnect** or closing the window releases the link and leaves the manual ROS launch running. When done, use `ugvsession stop`. Running `ugvsession` without arguments opens the standard terminal tools.
+5. **Disconnect** or closing the window releases the link and leaves the shared ROS launch running. When done, use `ugvsession stop`. Running `ugvsession` without arguments opens the standard terminal tools.
 
 ### When the controls disarm
 
@@ -118,7 +128,7 @@ hardware. Keep an independent means of cutting motor power within reach.
 
 ## Open the read-only monitor
 
-With a rover launch running, use `ugvsession gui live` from any directory. You can also run the viewer directly from the console folder.
+With a rover launch running, use `ugvsession live` from any directory. You can also run the viewer directly from the console folder.
 
 ```bash
 python3 console.py --live
@@ -178,8 +188,7 @@ python3 -m zipapp laptop/ugv02-console -m console:main -c -o build/ugvconsole.py
 python3 build/ugvconsole.pyz
 ```
 
-The last command opens the simulator. The archive also accepts `--missions`, `--live` and
-`--drive`. The destination workstation still needs the Python and host
+The last command opens the simulator. The archive accepts `--missions` for the offline editor and `--live` for viewing. For direct control with the archive, run the compatibility pre-flight `ugvsession check` before `python3 build/ugvconsole.pyz --drive`. The destination workstation still needs the Python and host
 dependencies above. Rebuild the archive after source updates. Close the
 app while parked before replacing any copy in use.
 

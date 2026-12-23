@@ -10,10 +10,10 @@ session always requires fresh input from the connected console.
 
 | Mode | How to start | Accepted input |
 |---|---|---|
-| Manual | `ugvsession gui drive` includes pre-flight | One console over SSH. Starts locked. ROS drive traffic pauses motion. |
+| Manual | `ugvsession drive` includes pre-flight | One console over SSH. Starts locked. ROS drive traffic pauses motion. |
 | ROS | `ugvsession` for keyboard driving or `ugvsession --no-teleop` for missions and Nav2 | One active ROS velocity source. No manual console socket. |
-| Mission | `ugvsession gui missions --live` | One uploaded mission and its accepted Nav2 goal, supervised onboard. |
-| Monitor | `ugvsession gui live` | Read-only viewer of an existing launch. |
+| Mission | `ugvsession drive`, then **Missions** and **Mission control** | One uploaded mission and its accepted Nav2 goal, supervised onboard. |
+| Monitor | `ugvsession live` | Read-only viewer of an existing launch. |
 
 The [installed SSH relay](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_relay.py)
 starts the SLAM launch inside `ugv_brain` when idle. Both `drive_mode:=manual`

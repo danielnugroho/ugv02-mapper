@@ -207,3 +207,13 @@ no previous ROS setup).
 - Console protocol 2 requires the matching laptop and Pi packages.
   Isolated Jazzy checks cover a manual reverse during a live Nav2 goal,
   replan and completion, and a separate simulated obstacle detour.
+- Removed the duplicate Mission editor shortcut and its divider. The
+  **Missions** tab now receives clicks from Monitor, Sensors and Session.
+
+### 2026-12-24 — Five daily workstation commands
+
+- Use `ugvsession sim`, `drive`, `live`, `status` and `stop`. Drive runs
+  pre-flight automatically and opens the shared console. Open **Missions**
+  to plan or follow a run, then **Mission control** to run a plan.
+- Kept the [older shortcuts and terminal tools](laptop_setup.md#compatibility-and-terminal-tools)
+  and added offline launcher tests. Updated the guides and printable reference.

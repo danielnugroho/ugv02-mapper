@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch, Mock
 
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -106,6 +106,22 @@ class LiveMission(unittest.TestCase):
         self.status('aborted')
         self.assertTrue(self.e.work.isVisible())
         self.assertEqual(self.e.document,original)
+
+    def test_missions_tab_click_from_live_views(self):
+        w = self.w
+        for view in ('Monitor', 'Sensors', 'Session'):
+            with self.subTest(view=view):
+                w.action(view)
+                APP.processEvents()
+                # Click the painted tab itself. A duplicate shortcut used to
+                # overwrite its registered rectangle with the top-right one.
+                pos = (QPointF(369, 36)*w.scale + w.offset).toPoint()
+                QTest.mouseClick(w, Qt.MouseButton.LeftButton, pos=pos)
+                APP.processEvents()
+                self.assertEqual(w.live_view, 'Missions')
+                self.assertTrue(self.e.isVisible())
+                self.assertTrue(self.dock.isVisible())
+        self.assertTrue(all(p['action'] == 'heartbeat' for p in self.raw))
 
     def test_keyboard_pause_and_abort_across_tabs(self):
         self.status('running', plan=self.e.payload())

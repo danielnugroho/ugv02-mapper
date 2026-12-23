@@ -85,46 +85,41 @@ ros2 run ugv_bringup ugv_dashboard    # System monitoring
 
 ### Operate from a Workstation
 
-On any Ubuntu PC set up per [docs/laptop_setup.md](docs/laptop_setup.md),
-one command runs pre-flight checks and opens the rover launch, health
-monitor, dashboard, goals shell, teleop, RViz and camera:
+After [workstation setup](docs/laptop_setup.md#python-console-on-the-host),
+run one of these commands in a laptop terminal. From a checkout, substitute
+`./laptop/ugvsession` for `ugvsession`.
 
-```bash
-ugvsession            # SLAM + Nav2;  'ugvsession core' for the basic stack
-```
-
-See [docs/operations.md](docs/operations.md) for driving keys, mapping,
-Nav2 goals and shutdown.
+| Workstation command | What it does |
+|---|---|
+| `ugvsession sim` | Practise offline and test plans in **Missions**. No rover required. |
+| `ugvsession drive` | Run pre-flight and open one console for driving, mapping and missions. |
+| `ugvsession live` | Watch an existing session with read-only video and telemetry. |
+| `ugvsession status` | Read rover health and launch state without starting the container. |
+| `ugvsession stop` | Stop the shared ROS launch for everyone. Save the map first. The Pi stays on. |
 
 ### Python operator console
 
-The [console](laptop/ugv02-console/README.md) combines both dashboards,
-the camera, map and manual controls. With Python 3.10+ and PyQt6 on the
-workstation, try the simulator from the repository root. The default mode
-starts offline and needs no rover or ROS installation.
-
-```bash
-python3 laptop/ugv02-console/console.py
-```
-
-Run `ugvsession gui missions` for the [offline mission editor](docs/operator_console.md#plan-and-test-a-mission).
-Create or open text plans, validate steps and simulate the route and radio loss.
-Use `ugvsession gui` for the full simulator.
+The [console](laptop/ugv02-console/README.md) combines the dashboards,
+live camera, map and controls. With Python 3.10+ and PyQt6 installed,
+`ugvsession sim` opens the simulator. Select **Missions** to
+[edit a plan and simulate radio loss](docs/operator_console.md#plan-and-test-a-mission).
 
 ![Offline simulator showing the camera, map, stick, proximity, batteries and Pi health](docs/console-previews/drive.png)
 
-For a real rover, [update and rebuild the Pi package](docs/operations.md#7-updating-the-rover-software) with the matching controller. Follow the [workstation setup](docs/laptop_setup.md#python-console-on-the-host)
-and [operator guide](docs/operator_console.md). Use `ugvsession gui live` to
-observe a running launch. For manual control, `ugvsession gui drive`
-runs pre-flight and starts a new session locked. Use the standard launcher for
-terminal Nav2 goals and missions. After installing the matching rover build,
-`ugvsession gui missions --live` opens [managed mission control](docs/operator_console.md#run-a-managed-mission).
-Both commands share one live session. [Take manual control and return to a mission](docs/operator_console.md#switch-control-without-losing-the-map)
-without restarting SLAM. Rejoining leaves the current mode unchanged.
-Upload and start are separate actions. New plans default to supervised radio
-loss and pause for intervention on failure.
+For live driving, use a [matching Pi controller](docs/operations.md#7-updating-the-rover-software).
+`ugvsession drive` starts the container if needed. A new session opens
+locked. Rejoining keeps the current mode and plan. Use **Missions** to
+view the plan and **Mission control** to [run it](docs/operator_console.md#run-a-managed-mission).
+**Take manual control** lets you reposition without restarting SLAM.
+See the [operator guide](docs/operator_console.md) or [print the one-page reference](docs/UGV02-driving-reference.pdf).
+
+The original [terminal workflow](docs/operations.md#standard-terminal-session)
+and [older commands](docs/laptop_setup.md#compatibility-and-terminal-tools) remain available.
 
 ### Run a Mission
+
+The following command uses the terminal executor inside a standard ROS session.
+For the GUI, use the [managed mission guide](docs/operator_console.md#run-a-managed-mission).
 
 ```bash
 ros2 run ugv_bringup mission_executor \

@@ -2,7 +2,26 @@
 # =============================================================================
 # ugvsession - open the UGV02 operator workstation in one command
 # =============================================================================
-# The standard session opens these tools in separate windows:
+# Daily commands
+#   ugvsession sim       Practise offline and test plans in the Missions tab
+#   ugvsession drive     Run pre-flight, then open manual and mission controls
+#   ugvsession live      View an existing session without taking control
+#   ugvsession status    Read rover health and launch state without starting the container
+#   ugvsession stop      End the shared ROS launch. Save the map first.
+#
+# A new drive session starts locked. Rejoining keeps the current mode.
+# Use Mission control in the console to run a plan. Closing the GUI leaves ROS running.
+#
+# Compatibility commands
+#   ugvsession gui [sim]             same as sim
+#   ugvsession gui drive             same as drive
+#   ugvsession gui live              same as live
+#   ugvsession gui missions          open the offline editor directly
+#   ugvsession gui missions --live   open the shared console in Missions
+#   ugvsession check                 pre-flight only, may start the container
+#
+# Advanced terminal session
+#   ugvsession [start] [slam|core] [options]   open separate windows (default: slam)
 #   Rover launch      ros2 launch in the ugv_brain container (SLAM+Nav2 by default)
 #   Dashboard         ugv_dashboard (curses telemetry; runs on the rover)
 #   Rover health      power/undervoltage, temp, WiFi, clock, disk (rover host)
@@ -10,17 +29,6 @@
 #   Teleop            wasd_teleop running on the laptop (ugv-dev distrobox)
 #   RViz              laptop/ugv02_nav.rviz (or ugv02.rviz in core mode)
 #   Camera            WebRTC stream in the default browser
-#
-# Usage:
-#   ugvsession gui                            offline console
-#   ugvsession gui missions                   offline editor and route preview
-#   ugvsession gui missions --live            shared console, initially mission control
-#   ugvsession gui drive                      shared console, initially manual (locked)
-#   ugvsession gui live                       read-only GUI for an existing launch
-#   ugvsession [start] [slam|core] [options]   open everything (default: slam)
-#   ugvsession stop                            stop the ROS launch on the rover
-#   ugvsession status                          one-shot rover health + launch state
-#   ugvsession check                           pre-flight checks only
 #
 # Options for start:
 #   --no-teleop --no-rviz --no-camera --no-goals --no-dashboard --no-health
@@ -233,26 +241,26 @@ open_window() {  # open_window <title> <window-name> [args...]
 # Commands
 # ---------------------------------------------------------------------------
 gui() {
-    local live_missions=0
+    local mode=${1-sim} live_missions=0
     if [[ $# == 2 && $1 == missions && $2 == --live ]]; then
         live_missions=1
-    elif [[ $# -gt 1 || ( $# == 1 && $1 != drive && $1 != live && $1 != missions ) ]]; then
-        echo "Usage: ugvsession gui [missions [--live]|drive|live]" >&2
+    elif [[ $# -gt 1 || ( $mode != sim && $mode != drive && $mode != live && $mode != missions ) ]]; then
+        echo "Usage: ugvsession gui [sim|drive|live|missions [--live]]" >&2
         return 2
     fi
     local console="$HERE/ugv02-console/console.py"
     [[ -r $console ]] || { fail "Cannot find the operator console at $console"; return 1; }
-    if [[ $# == 0 ]]; then
+    if [[ $mode == sim ]]; then
         exec python3 "$console"
     fi
     if (( live_missions )); then
         check gui || { fail "Pre-flight failed - mission GUI not started."; return 1; }
         exec python3 "$console" --missions --live
     fi
-    if [[ $1 == drive ]]; then
-        check gui || { fail "Pre-flight failed - manual GUI not started."; return 1; }
+    if [[ $mode == drive ]]; then
+        check gui || { fail "Pre-flight failed - drive console not started."; return 1; }
     fi
-    exec python3 "$console" "--$1"
+    exec python3 "$console" "--$mode"
 }
 
 start() {
@@ -336,12 +344,15 @@ status() {
 
 case ${1:-start} in
     -h|--help|help) sed -n '2,$ { /^#/!q; s/^# \{0,1\}//; p; }' "$SELF" ;;
+    sim|drive|live)
+        if (( $# != 1 )); then echo "Usage: ugvsession $1" >&2; exit 2; fi
+        gui "$1" ;;
     gui)    shift; gui "$@" ;;
     start)  shift || true; start "$@" ;;
     slam|core|--*) start "$@" ;;
-    stop)   stop ;;
-    status) status ;;
-    check)  check ;;
+    stop|status|check)
+        if (( $# != 1 )); then echo "Usage: ugvsession $1" >&2; exit 2; fi
+        "$1" ;;
     window) shift; window "$@" ;;
     *) echo "unknown command: $1 (try --help)"; exit 2 ;;
 esac
