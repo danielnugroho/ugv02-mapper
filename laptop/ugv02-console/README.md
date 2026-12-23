@@ -39,20 +39,15 @@ if you have no `ugvsession` alias. You can still use the standard launcher on it
 
 The three modes are separate. `python3 console.py` opens the offline demo, `--live` opens a read-only monitor, and `--drive` opens **manual driving with the controls locked**.
 
-With the SSH agent unlocked, run the pre-flight check and resolve any rover faults before opening manual mode. The check starts the container if needed.
+Run `ugvsession gui drive` from any directory. It runs the pre-flight check, starts the container if needed and opens the console locked. To launch directly from this folder, run `ugvsession check` followed by `python3 console.py --drive`.
 
-```bash
-ugvsession check
-python3 console.py --drive
-```
-
-The app attaches to an existing compatible manual session or starts the installed SLAM launch in manual mode if idle. It refuses to replace a regular launch. If the regular stack is already running, coordinate with other operators before stopping it with `ugvsession stop`. Once the stack is idle, reopen with `--drive`. Save any required map before stopping a launch. A single console at a time owns the manual socket. Additional monitors can use `--live`.
+The app attaches to an existing compatible manual session or starts the installed SLAM launch in manual mode if idle. It refuses to replace a regular launch. If the regular stack is already running, coordinate with other operators before stopping it with `ugvsession stop`. Save any required map before stopping a launch. Once the stack is idle, run `ugvsession gui drive`. One console can drive at a time. Additional viewers can use `ugvsession gui live`.
 
 1. Follow the [first drive procedure](../../docs/operator_console.md#first-manual-drive). Secure the chassis with the tracks off the ground. Keep a physical means of cutting motor power within reach. Check both the camera and the actual space around the rover.
 2. Focus **Monitor** and wait for the **Arm drive** button. Click it deliberately, then wait for **Drive armed**. Arming alone requests zero velocity.
 3. Hold one key or drag the stick. **Release sets a zero target and the wheels ramp down.** Allow room to slow down. Start with a short W press and check the ramp-down. Check Space before driving on the ground. Treat the camera as delayed and keep the rover in sight.
 4. **Space** or **Esc** stops and disarms. The red **Stop motion** button stops while keeping the controls armed.
-5. **Disconnect** or closing the window releases the link and leaves the manual ROS launch running. When done, use `ugvsession stop`. A later normal `ugvsession` uses the original unmodified package, including its original teleop behaviour.
+5. **Disconnect** or closing the window releases the link and leaves the manual ROS launch running. When done, use `ugvsession stop`. Running `ugvsession` without arguments opens the standard terminal tools.
 
 ### When the controls disarm
 
@@ -98,7 +93,7 @@ hardware. Keep an independent means of cutting motor power within reach.
 
 ## Open the read-only monitor
 
-With a rover launch running, open the monitor from the console folder.
+With a rover launch running, use `ugvsession gui live` from any directory. You can also run the viewer directly from the console folder.
 
 ```bash
 python3 console.py --live

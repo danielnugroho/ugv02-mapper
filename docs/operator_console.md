@@ -16,27 +16,27 @@ Use **Monitor** to drive with the camera, map, proximity sensors and both batter
 
 ## Start a session
 
-In a workstation terminal, change into `laptop/ugv02-console` from the repository root. Run **one** of the commands below. If you have no `ugvsession` alias, use `../ugvsession` in this directory. Running the launcher without arguments opens the terminal tools.
+Switch on the Pi, then the chassis. Allow about a minute for the rover to join Wi-Fi. Run either GUI command from any directory in a workstation terminal. If `ugvsession` is unavailable, use `./laptop/ugvsession` from the repository root. Running the launcher without arguments opens the terminal tools.
 
 | Goal | Command | What happens |
 |---|---|---|
-| Drive and map | `python3 console.py --drive` | Starts the installed SLAM launch in manual mode if the stack is idle, or joins a compatible manual launch. Starts locked. |
-| Observe a running launch | `python3 console.py --live` | Reads camera and telemetry. No motor or goal controls. |
-| Practise offline | `python3 console.py` | Opens the simulator with sample data. Mission previews are simulated. |
+| Drive and map | `ugvsession gui drive` | Runs pre-flight, starts or joins a manual session and opens the console locked. |
+| Observe a running launch | `ugvsession gui live` | Opens the camera and telemetry viewer. Leaves Docker and ROS unchanged. |
+| Practise offline | `python3 laptop/ugv02-console/console.py` from the repository root | Opens the simulator with sample data. Mission previews are simulated. |
 
-If using the [single-file app](../laptop/ugv02-console/README.md#build-the-single-file-app), substitute `ugvconsole.pyz` for `console.py` in its directory. Live use requires Python 3.10+, PyQt6, OpenSSH, FFmpeg with H.264 decoding and access to the rover. The GUI runs on the workstation host. ROS 2 Jazzy runs inside the rover's `ugv_brain` container.
+If using the [single-file app](../laptop/ugv02-console/README.md#build-the-single-file-app), run `python3 ugvconsole.pyz --live` in its directory to observe, or run `ugvsession check` followed by `python3 ugvconsole.pyz --drive` for manual control. Live use requires Python 3.10+, PyQt6, OpenSSH, FFmpeg with H.264 decoding and access to the rover. The GUI runs on the workstation host. ROS 2 Jazzy runs inside the rover's `ugv_brain` container.
 
 The controller runs inside the installed rover package. Update both ends together. [Drive modes and safety checks](drive_controller.md) covers the onboard logic and ROS recovery.
 
 ### First manual drive
 
 1. Check the chassis and Pi supplies. For a first test after changes, secure the chassis with the tracks off the ground. Check the area in front of and behind the rover.
-2. In the same terminal, run `ugvsession status` to check SSH access and the current launch. Unlock the SSH agent locally if necessary. Run `ugvsession check` before starting a manual session. It can start the container.
-3. If a standard ROS launch is active, use `--live` to observe it. To switch to manual mode, park, save any map you need, coordinate with other operators and run `ugvsession stop` first. Stopping the launch clears unsaved SLAM state.
-4. Start `--drive`. Wait for live video, fresh safety readings and standstill. Focus **Monitor**, click **Arm drive** and wait for **Drive armed**. Arming alone requests zero motion.
+2. In a workstation terminal, run `ugvsession status` to check SSH access and the current launch. Unlock the SSH agent locally if necessary.
+3. If a standard ROS launch is active, use `ugvsession gui live` to observe it. To switch to manual mode, park, save any map you need, coordinate with other operators and run `ugvsession stop` first. Stopping the launch clears unsaved SLAM state.
+4. Run `ugvsession gui drive`. Pre-flight starts the container if needed. Wait for live video, fresh safety readings and standstill. Focus **Monitor**, click **Arm drive** and wait for **Drive armed**. Arming alone requests zero motion.
 5. Try a short **W** press. Check that the wheels ramp down on release. Test **Space** before driving on the ground.
 
-Only one console can drive. Use `--live` for additional viewers. The [onboard controller](drive_controller.md) in manual mode rejects other ROS velocity commands, including Nav2 and missions. Quit other teleop publishers even if idle. For autonomous driving, finish the manual session and start the standard stack with `ugvsession --no-teleop`.
+Only one console can drive. Use `ugvsession gui live` for additional viewers. The [onboard controller](drive_controller.md) in manual mode rejects other ROS velocity commands, including Nav2 and missions. Quit other teleop publishers even if idle. For autonomous driving, finish the manual session and start the standard stack with `ugvsession --no-teleop`.
 
 ## Drive and stop
 
@@ -85,7 +85,7 @@ Read the message under the stick first. **Session → Connection log** records t
 | **Other velocity source** | Quit terminal teleop and cancel any mission or Nav2 goal. The controller in manual mode treats even an idle velocity publisher as a conflict. |
 | **Low voltage** or **Throttled** in Rover health | Pi supply and clock warnings are advisory. They do not pause motion or require rearming. Check the Pi supply if they recur. |
 | **Chassis battery low**, **Pi thermal limit** or **Waiting for Pi health** | Motion is paused. Park and check the chassis battery, Pi temperature or health feed as indicated. |
-| **No manual socket** or missing `ugv_bringup.drive_relay` | Check `ugvsession status`. Save the map before stopping a different launch. [Update the Pi and rebuild](operations.md#7-updating-the-rover-software), then run the matching console with `--drive`. |
+| **No manual socket** or missing `ugv_bringup.drive_relay` | Check `ugvsession status`. Save the map before stopping a different launch. [Update the Pi and rebuild](operations.md#7-updating-the-rover-software), then run `ugvsession gui drive`. |
 
 The GUI normally renews control every 50 ms, including while idle. The **500 ms** clock starts when the rover issued the timestamp echoed by the last accepted command. It includes communication and processing in both directions. A delayed packet cannot extend its own deadline. The next motor tick at or after expiry commands zero. The **450 ms** check on local sensor readings is independent. A lost link can take time to detect, and physical stopping distance depends on the rover.
 
@@ -107,4 +107,4 @@ Use the map to follow SLAM pose and laser returns. The GUI displays the map whil
    ```
 
    In that shell, run `savemap` for the occupancy map and `savegraph` for the SLAM pose graph. Check both results. The aliases use fixed names under `/root/ros2_ws/maps/`. Back up previous files before reusing those names and copy saved maps out before recreating the container. Type `exit` to return to the workstation.
-3. Close the GUI. To leave the current map running, stop here. To end the shared launch, confirm other users are finished, run `ugvsession stop` on the workstation and verify with `ugvsession status`. The Pi remains powered on.
+3. Close the GUI. To leave the current map running, stop here. To end the shared launch, confirm other users are finished, run `ugvsession stop` on the workstation and verify with `ugvsession status`. The Pi remains powered on. For a full power-down, follow the [shutdown procedure](operations.md#9-shut-down).

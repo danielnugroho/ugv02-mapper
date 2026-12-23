@@ -13,22 +13,22 @@ workstation set up per [laptop_setup.md](laptop_setup.md).
    ([hardware_guide.md §3.1](hardware_guide.md#31-measurements-2026-11-29)).
 2. First test after any change or a long break: **tracks off the ground**.
 3. Switch on the Pi (brain pack), then the chassis.
-4. Wait ~1 minute, then on the workstation: `ugvsession check`.
+4. Wait about a minute for the Pi to boot. `ugvsession gui drive` includes the pre-flight check.
 
 ## 2. Start a session
 
 ### Python operator console
 
 On the workstation, follow the [console setup](laptop_setup.md#python-console-on-the-host)
-and open `laptop/ugv02-console` in a terminal. Choose **one** mode.
+and choose **one** mode. The two GUI commands work from any directory.
 Only live modes need the rover. Check the [operator guide](operator_console.md)
 before the first drive and keep the [printable reference](UGV02-driving-reference.pdf) handy.
 
 | Task | Workstation command |
 |---|---|
-| Observe a running launch | `python3 console.py --live` |
-| Drive and map from a single window | `python3 console.py --drive` |
-| Practise with simulated data | `python3 console.py` |
+| Observe a running launch | `ugvsession gui live` |
+| Drive and map from a single window | `ugvsession gui drive` |
+| Practise with simulated data | `python3 laptop/ugv02-console/console.py` from the repository root |
 
 Manual mode starts the installed SLAM launch with `drive_mode:=manual` or attaches
 to a compatible one. It refuses to replace a standard launch. For a change
@@ -169,10 +169,11 @@ ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic rebuild
 
 # 3. Restart the stack
 ugvsession stop
-# Choose ugvsession for terminals OR open the updated console with --drive.
+# Run ugvsession gui drive for manual driving or ugvsession for terminals.
 ```
 
-- Python/launch/config changes: pull + rebuild is enough.
+- Changes confined to the laptop launcher, console or guides only require a workstation update.
+- Rover Python, launch or configuration changes require a pull and rebuild.
 - `Dockerfile` changes (new apt/pip packages): on the rover
   `cd ~/ugv02-mapper/ugv_bot && docker compose build && docker compose up -d`
   (recreates the container — copy out maps first), then `rebuild`.
@@ -197,8 +198,8 @@ Any workstation on the LAN with the setup from
 1. Park and save any required map. In the GUI, press **Space**, verify
    standstill and close the window. In the terminal workflow, quit teleop
    with Ctrl+C and close RViz.
-2. `ugvsession stop` (or Ctrl+C in the launch window).
-3. `ssh -t <user>@ugv02.local sudo poweroff` — wait ~15 s for the Pi to halt.
+2. When all operators have finished, run `ugvsession stop`. Confirm that `ugvsession status` shows `launch: none`.
+3. Run `ssh -t ugv02.local sudo poweroff` from the laptop. If your rover username differs, use `ssh -t <user>@ugv02.local sudo poweroff`. Wait for the Pi to halt (about 15 seconds).
 4. Switch off the chassis, then the brain pack.
 5. Timed wake instead of poweroff: `piwake 3600` (shuts down and wakes after 1 h via the RTC; defined in the container's `.bashrc`, host setup in [UGV02_SOP.md](UGV02_SOP.md) §6.2).
 
@@ -220,5 +221,5 @@ Any workstation on the LAN with the setup from
 | RViz map blank | Fixed Frame must be `map` (SLAM layout); SLAM needs a few seconds after launch |
 | Nav2 goal rejected / nothing happens | `ros2 lifecycle get /bt_navigator`; check the launch log for Nav2 errors |
 | Rover spins in recovery | Custom BT not loaded (`default_nav_to_pose_bt_xml` in nav2_params.yaml) |
-| Camera page: "stream not found, retrying" | A previous launch ended uncleanly (e.g. its window was closed) and left its camera helper `mtxrpicam` holding the IMX296; the launch log shows `Camera.acquire() failed` / "Pipeline handler in use by another process" every 5 s. `ugvsession check`, `ugvsession stop` and every session start now kill it; mediamtx recovers on its next retry. Manually: `docker exec ugv_brain ps -o pid,ppid,args -C mtxrpicam` and kill the one whose parent is not `/root/mediamtx` |
+| Camera shows "stream not found, retrying" | A camera helper left behind after a launch can keep the IMX296 busy. Run `ugvsession check` to clear orphaned helpers. The same cleanup runs during `ugvsession gui drive`, standard terminal startup and `ugvsession stop`. The read-only viewer leaves the camera processes alone. |
 | Container missing after reboot | `docker compose up -d` in `~/ugv02-mapper/ugv_bot` (ugvsession does it) |

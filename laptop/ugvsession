@@ -2,7 +2,7 @@
 # =============================================================================
 # ugvsession - open the UGV02 operator workstation in one command
 # =============================================================================
-# Opens (each in its own window):
+# The standard session opens these tools in separate windows:
 #   Rover launch      ros2 launch in the ugv_brain container (SLAM+Nav2 by default)
 #   Dashboard         ugv_dashboard (curses telemetry; runs on the rover)
 #   Rover health      power/undervoltage, temp, WiFi, clock, disk (rover host)
@@ -12,6 +12,8 @@
 #   Camera            WebRTC stream in the default browser
 #
 # Usage:
+#   ugvsession gui drive                      pre-flight and manual GUI (starts locked)
+#   ugvsession gui live                       read-only GUI for an existing launch
 #   ugvsession [start] [slam|core] [options]   open everything (default: slam)
 #   ugvsession stop                            stop the ROS launch on the rover
 #   ugvsession status                          one-shot rover health + launch state
@@ -26,8 +28,8 @@
 #   UGV_HOST (ugv02.local)  UGV_USER ($USER)  UGV_REPO (ugv02-mapper, in rover ~)
 #   UGV_BOX (ugv-dev)       UGV_TERM (ptyxis if installed, else gnome-terminal)
 #
-# Requires on the workstation: ssh key access to the rover, the ugv-dev
-# distrobox (docs/laptop_setup.md), and Ptyxis or GNOME Terminal.
+# Both workflows need SSH access. The GUI uses Python 3, PyQt6 and FFmpeg
+# on the host. Terminal teleop and RViz use ugv-dev (docs/laptop_setup.md).
 # =============================================================================
 set -uo pipefail
 
@@ -123,8 +125,10 @@ check() {
         warn "Pi had under-voltage earlier this boot (throttled=$thr)"
     else ok "Pi power OK"; fi
 
-    if distrobox list 2>/dev/null | grep -q "| $UGV_BOX "; then ok "distrobox $UGV_BOX present"; else
-        warn "distrobox $UGV_BOX not found - teleop/RViz need it (docs/laptop_setup.md)"; fi
+    if [[ ${1:-} != gui ]]; then
+        if distrobox list 2>/dev/null | grep -q "| $UGV_BOX "; then ok "distrobox $UGV_BOX present"; else
+            warn "distrobox $UGV_BOX not found - teleop/RViz need it (docs/laptop_setup.md)"; fi
+    fi
 
     local run; run=$(running_launch)
     if [[ -n $run ]]; then ok "rover launch running: $run"; else echo "${c_dim}  --   no rover launch running${c_off}"; fi
@@ -225,6 +229,20 @@ open_window() {  # open_window <title> <window-name> [args...]
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
+gui() {
+    if [[ $# != 1 || ( $1 != drive && $1 != live ) ]]; then
+        echo "Usage: ugvsession gui {drive|live}" >&2
+        return 2
+    fi
+    local console="$HERE/ugv02-console/console.py"
+    [[ -r $console ]] || { fail "Cannot find the operator console at $console"; return 1; }
+    # The read-only viewer must never start Docker or clean up camera processes.
+    if [[ $1 == drive ]]; then
+        check gui || { fail "Pre-flight failed - manual GUI not started."; return 1; }
+    fi
+    exec python3 "$console" "--$1"
+}
+
 start() {
     local mode=slam teleop=1 rviz=1 camera=1 goals=1 dash=1 health=1 htop=0 power=0
     for a in "$@"; do
@@ -305,7 +323,8 @@ status() {
 }
 
 case ${1:-start} in
-    -h|--help|help) sed -n '2,32p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+    -h|--help|help) sed -n '2,$ { /^#/!q; s/^# \{0,1\}//; p; }' "$SELF" ;;
+    gui)    shift; gui "$@" ;;
     start)  shift || true; start "$@" ;;
     slam|core|--*) start "$@" ;;
     stop)   stop ;;

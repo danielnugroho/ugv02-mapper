@@ -116,11 +116,14 @@ distrobox enter ugv-dev -- bash -ic ugvdrive
 
 ## 6. Operator session (all windows in one command)
 
-`laptop/ugvsession` runs pre-flight checks and then opens the full operator
-workstation. Add `alias ugvsession="$HOME/Dev/UGV02/laptop/ugvsession"` on the
-**host** (not inside the box) and run:
+Run `ugvsession` on the **workstation host**. If you have no launcher on
+your path, set `alias ugvsession="$HOME/Dev/UGV02/laptop/ugvsession"`, adjusting
+the path to your checkout. The two GUI commands each open one console.
+Running `ugvsession` without arguments opens the full terminal session.
 
 ```bash
+ugvsession gui drive    # pre-flight and manual console, initially locked
+ugvsession gui live     # read-only viewer for a running launch
 ugvsession              # SLAM + Nav2 session (ugv_slam_launch.py)
 ugvsession core         # basic session (ugv_core_lidar.launch.py)
 ugvsession stop         # stop the ROS launch on the rover
@@ -178,8 +181,8 @@ If the key is locked, unlock it in the workstation's SSH agent. Use that
 same terminal to launch the GUI. The target defaults to `ugv02.local`
 with the workstation username. Export `UGV_HOST` or `UGV_USER` if needed.
 
-Use `python3 console.py --live` to observe a running launch. For manual
-driving, follow the [first drive procedure](operator_console.md#first-manual-drive).
+Use `ugvsession gui live` to observe a running launch. For manual
+driving, use `ugvsession gui drive` and follow the [first drive procedure](operator_console.md#first-manual-drive).
 Use `../ugvsession` wherever the guide says `ugvsession` if you skipped the
 alias in §3. A warning that the Distrobox is missing concerns terminal
 teleop and RViz. The GUI uses ROS on the rover.

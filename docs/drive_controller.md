@@ -10,9 +10,9 @@ session always requires fresh input from the connected console.
 
 | Mode | How to start | Accepted input |
 |---|---|---|
-| Manual | On the workstation, run `ugvsession check` and then `python3 laptop/ugv02-console/console.py --drive` from the repository root | One console over SSH. Starts locked. ROS drive traffic pauses motion. |
+| Manual | `ugvsession gui drive` includes pre-flight | One console over SSH. Starts locked. ROS drive traffic pauses motion. |
 | ROS | `ugvsession` for keyboard driving or `ugvsession --no-teleop` for missions and Nav2 | One active ROS velocity source. No manual console socket. |
-| Monitor | `python3 laptop/ugv02-console/console.py --live` | Read-only viewer of either launch. |
+| Monitor | `ugvsession gui live` | Read-only viewer of either launch. |
 
 The installed SSH relay can start `ros2 launch ugv_bringup ugv_slam_launch.py drive_mode:=manual`
 when idle. It runs inside `ugv_brain`. It accepts a session identity and

@@ -578,10 +578,11 @@ workstation. See the [operator guide](operator_console.md) for daily use.
 The console reads ROS telemetry and Pi health over SSH. It uses
 MediaMTX's RTSP stream over TCP
 at 320 × 240 and 15 fps. The standard launcher opens WebRTC in a browser.
-The console's `--live` mode has no drive authority.
+`ugvsession gui live` opens a read-only viewer of a running launch. It leaves the rover services unchanged.
 
 Both modes use the installed [drive controller](drive_controller.md).
-The console's `--drive` option uses the installed SSH relay and a local
+The `ugvsession gui drive` command runs pre-flight and opens the console locked.
+It uses the installed SSH relay and a local
 Unix socket. The same serial bridge handles terminal, mission and Nav2
 inputs in ROS mode. It enforces exclusive control, a 500 ms command
 deadline, 450 ms sensor checks, the chassis battery and Pi thermal
@@ -606,6 +607,8 @@ second EKF + navsat_transform), frontier exploration, arc-backup recovery.
 
 ```bash
 # Workstation
+ugvsession gui drive    # pre-flight and manual GUI, initially locked
+ugvsession gui live     # read-only viewer of an existing launch
 ugvsession              # pre-flight + all windows (SLAM+Nav2)
 ugvsession core         # basic session
 ugvsession stop|status|check

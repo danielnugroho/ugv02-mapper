@@ -170,3 +170,9 @@ no previous ROS setup).
 - Kept Pi low-voltage, frequency cap and throttling warnings visible on
   the dashboard without interrupting drive. The chassis battery, active
   temperature limit and missing health data still trigger protective stops.
+
+### 2026-12-23 — GUI launcher shortcuts
+
+- Added `ugvsession gui drive` with pre-flight and `ugvsession gui live` for
+  read-only monitoring. Both open a single console window on the workstation.
+  Updated the [A4 quick guide](UGV02-driving-reference.pdf) with both commands and the shutdown sequence.
