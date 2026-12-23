@@ -83,7 +83,8 @@ Read the message under the stick first. **Session → Connection log** records t
 | **Waiting for standstill** or a named sensor | Let the wheels stop. If the message persists, inspect **Sensors** and check that the named feed is updating. |
 | **Front blocked** or **Rear blocked** | The drive is locked. Check the obstruction and clearance readings. Rear blockage prevents reverse and both pivots. Rearm only when you have a clear direction. |
 | **Other velocity source** | Quit terminal teleop and cancel any mission or Nav2 goal. The controller in manual mode treats even an idle velocity publisher as a conflict. |
-| **Chassis battery low** or **Pi power or thermal warning** | Park and check the two power systems and Pi health before continuing. |
+| **Low voltage** or **Throttled** in Rover health | Pi supply and clock warnings are advisory. They do not pause motion or require rearming. Check the Pi supply if they recur. |
+| **Chassis battery low**, **Pi thermal limit** or **Waiting for Pi health** | Motion is paused. Park and check the chassis battery, Pi temperature or health feed as indicated. |
 | **No manual socket** or missing `ugv_bringup.drive_relay` | Check `ugvsession status`. Save the map before stopping a different launch. [Update the Pi and rebuild](operations.md#7-updating-the-rover-software), then run the matching console with `--drive`. |
 
 The GUI normally renews control every 50 ms, including while idle. The **500 ms** clock starts when the rover issued the timestamp echoed by the last accepted command. It includes communication and processing in both directions. A delayed packet cannot extend its own deadline. The next motor tick at or after expiry commands zero. The **450 ms** check on local sensor readings is independent. A lost link can take time to detect, and physical stopping distance depends on the rover.

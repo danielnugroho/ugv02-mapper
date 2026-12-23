@@ -52,9 +52,12 @@ are incompatible.
 - **Freshness and power.** Missing or invalid required readings, readings
   older than 450 ms, or chassis voltage below 9.75 V inhibit motion. A
   separate local thread reads the Pi firmware through `/dev/vcio` four
-  times per second. Active low-voltage, frequency cap or thermal/throttling
-  flags inhibit movement. Historical bits alone do not. A failed read or
-  a result older than two seconds also inhibits movement.
+  times per second. Pi low voltage, frequency capping and throttling are
+  dashboard warnings only. Even together (`0x50005`), they do not pause
+  or disarm either drive mode. There is no software cutoff on the USB-C
+  input. The active temperature limit (bit 3), a failed Pi health read or
+  a result older than two seconds still inhibits motion. Historical flags
+  alone have no effect on driving.
 - **Motor output.** The bridge checks permission at 20 Hz. Normal release
   uses the calibrated ramps. A protective stop clears the target and ramps
   immediately on the next motor write. The serial bridge retains the

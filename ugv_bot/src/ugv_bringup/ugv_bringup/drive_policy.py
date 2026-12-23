@@ -106,8 +106,10 @@ class Gate:
         power = self.get('power', now)
         if power is None:
             return 'Waiting for Pi health'
-        if int(power) & 15:
-            return 'Pi power or thermal warning'
+        # get_throttled bits 0–2 are dashboard warnings. Only the explicit
+        # active temperature limit (bit 3) is a firmware reason to pause.
+        if int(power) & 0x8:
+            return 'Pi thermal limit'
         return ''
 
     def blocked(self, key):

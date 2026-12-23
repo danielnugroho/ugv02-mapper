@@ -320,9 +320,35 @@ class RosDriveTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Gate(TUNING, 'both')
 
-    def test_active_power_flags_but_not_history_in_both_modes(self):
+    def test_pi_warnings_do_not_interrupt_or_renew_drive(self):
         for mode in ('manual', 'ros'):
-            for flags in (1, 2, 4, 8, 0x50005, None):
+            with self.subTest(mode=mode):
+                g = self.g = Gate(TUNING, mode)
+                update(g, 1.)
+                g.sample('power', 0x50005, 1.01)
+                self.assertTrue(g.status(1.01)['ready'])
+                if mode == 'manual':
+                    for t, key in [(1.02, 'ARM'), (1.03, 'W')]:
+                        g.receive([g.status(t)['ticket'],key],t)
+                else:
+                    self.request(1.03)
+                deadline = g.until
+                for i, flags in enumerate((1, 2, 4, 7, 0x50000, 0x50005, 0xF0000, 0)):
+                    now = 1.04 + i*.02
+                    g.sample('power', flags, now)
+                    self.assertEqual(g.check(now), (.30, 0.))
+                    self.assertTrue(g.armed and not g.paused)
+                    self.assertEqual(g.until, deadline)
+                update(g, 1.40)
+                g.sample('power', 0x50005, 1.51)
+                self.assertEqual(g.check(deadline), ZERO)
+                self.assertEqual(g.reason, 'Command timed out')
+                g.sample('power', 0, 1.55)
+                self.assertTrue(g.paused)
+
+    def test_thermal_limit_and_missing_health_still_pause(self):
+        for mode in ('manual', 'ros'):
+            for flags in (8, 0x5000D, None):
                 self.g = Gate(TUNING, mode)
                 update(self.g, 1.)
                 self.g.sample('power', 0x50000, 1.01)
@@ -335,6 +361,7 @@ class RosDriveTest(unittest.TestCase):
                 self.g.sample('power', flags, 1.05)
                 self.assertEqual(self.g.check(1.06), ZERO)
                 self.assertTrue(self.g.paused)
+                self.assertEqual(self.g.reason, 'Waiting for Pi health' if flags is None else 'Pi thermal limit')
 
     def test_freshness_limits_are_independent(self):
         self.request(1.01)

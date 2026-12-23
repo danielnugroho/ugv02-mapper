@@ -65,7 +65,9 @@ Within a manual session, **Drive locked** means you need to click **Arm drive** 
 
 There is no idle disarm timer. Expanding the camera or map releases the current direction and keeps the controls armed. Use the expand button again to return. Esc always disarms.
 
-**Armed · paused** means the wheels have been commanded to stop and the controls remain armed. Brief video jitter and late dashboard updates do not cancel a valid drive command. A failed camera stream, an interruption to the drive link, expired control messages, missing safety readings on the rover, a power warning or competing velocity traffic can pause motion. The message below the stick gives the current reason. The **Session** connection log records pauses and disarms.
+**Armed · paused** means the wheels have been commanded to stop and the controls remain armed. Brief video jitter and late dashboard updates do not cancel a valid drive command. A failed camera stream, an interruption to the drive link, expired control messages, missing safety readings on the rover, low chassis battery, an active Pi thermal limit or competing velocity traffic can pause motion. The message below the stick gives the current reason. The **Session** connection log records pauses and disarms.
+
+Pi low-voltage, frequency cap and throttling warnings appear in **Rover health**. They do not pause motion or require rearming.
 
 The GUI attempts to reconnect to the same running bridge after a dropped connection. Once the problem clears, the GUI and bridge confirm neutral and standstill. Release the old control and press a direction or drag the stick again. There is no automatic replay of movement. Switching windows during an outage still disarms. A new window or a restarted bridge always starts locked.
 

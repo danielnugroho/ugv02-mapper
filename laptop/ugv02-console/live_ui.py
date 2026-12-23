@@ -141,9 +141,11 @@ class LiveView(View):
         flags = self.host.get('flags')
         if flags is None:
             return 'Unknown', DIM
+        if flags & 0x8:
+            return 'Thermal limit', RED
         if flags & 1:
             return 'Low voltage', RED
-        if flags & 15:
+        if flags & 0x6:
             return 'Throttled', RED
         if flags:
             return 'Past flags', AMBER

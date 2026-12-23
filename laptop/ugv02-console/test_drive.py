@@ -224,5 +224,20 @@ class LocalControls(unittest.TestCase):
         self.arm()
         self.c.tick(time.monotonic())
         self.assertEqual(self.out[-1], 'IDLE')
-        self.status(paused=True,ready=False,why='Pi power or thermal warning')
-        self.assertEqual(self.c.hold_reason,'Pi power or thermal warning')
+        self.status(paused=True,ready=False,why='Pi thermal limit')
+        self.assertEqual(self.c.hold_reason,'Pi thermal limit')
+
+    def test_pi_warnings_visible_while_holding_direction(self):
+        from live_ui import LiveView
+        self.arm()
+        QTest.keyPress(self.w,Qt.Key.Key_W)
+        for flags, label in ((0x50005,'Low voltage'), (2,'Throttled'), (4,'Throttled'),
+                             (0x50000,'Past flags'), (0,'Power OK')):
+            now = time.monotonic()
+            self.w.live.values['host'] = (now, {'flags': flags, 'rail': 4.68})
+            self.assertEqual(LiveView(None,self.w).power_state()[0], label)
+            self.c.tick(now)
+            self.assertTrue(self.c.armed)
+            self.assertFalse(self.c.hold_reason)
+            self.assertEqual(self.out[-1], 'W')
+        QTest.keyRelease(self.w,Qt.Key.Key_W)

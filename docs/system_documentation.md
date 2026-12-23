@@ -584,8 +584,9 @@ Both modes use the installed [drive controller](drive_controller.md).
 The console's `--drive` option uses the installed SSH relay and a local
 Unix socket. The same serial bridge handles terminal, mission and Nav2
 inputs in ROS mode. It enforces exclusive control, a 500 ms command
-deadline, 450 ms sensor checks, Pi power checks, the original ramps
-and the one-sided pivot. The terminal's 0.6 s key repeat timeout is
+deadline, 450 ms sensor checks, the chassis battery and Pi thermal
+checks, the original ramps and the one-sided pivot. Pi voltage and
+throttling warnings are advisory. The terminal's 0.6 s key repeat timeout is
 independent. See [manual recovery](operator_console.md#recover-from-a-pause)
 and [ROS recovery](drive_controller.md#recover-from-a-stop).
 

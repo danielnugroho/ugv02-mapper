@@ -167,3 +167,6 @@ no previous ROS setup).
 - Preserved the existing calibration. Compared 4,451 simulated UART frames
   against the previous bridge and exercised both modes in an isolated ROS
   Jazzy environment with simulated sensors and a serial recorder.
+- Kept Pi low-voltage, frequency cap and throttling warnings visible on
+  the dashboard without interrupting drive. The chassis battery, active
+  temperature limit and missing health data still trigger protective stops.

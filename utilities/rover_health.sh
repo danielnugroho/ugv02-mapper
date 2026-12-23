@@ -42,7 +42,7 @@ else
     flag 19 "soft temperature limit has occurred"
 fi
 
-# Pi 5 PMIC: 5V input rail. Below ~4.75 V the Pi starts flagging under-voltage.
+# Pi 5 PMIC input voltage for display. Firmware reports its own flags above.
 ext5v=$(vcgencmd pmic_read_adc EXT5V_V 2>/dev/null | sed -n 's/.*=\([0-9.]*\)V.*/\1/p')
 [[ -n "$ext5v" ]] && printf '        5V input %.2f V\n' "$ext5v"
 
