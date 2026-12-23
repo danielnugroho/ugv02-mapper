@@ -194,3 +194,16 @@ no previous ROS setup).
 - Kept the existing drive checks, calibrated speed selection and Nav2
   configuration. Tested in an isolated Jazzy container with synthetic
   telemetry and in-memory motors. Physical trials are pending.
+
+### 2026-12-24 — M3.5 manual and mission handover
+
+- Both live control commands share one operator connection and launch.
+  [Switch control](operator_console.md#switch-control-without-losing-the-map)
+  without restarting SLAM. A takeover stops movement, waits for navigation
+  cancellation and fresh wheel standstill, then leaves manual drive locked.
+- The rover excludes manual repositioning from relative progress. Returning
+  to mission control requires an explicit decision. The original manual
+  profiles, command deadlines, motor ramps and Nav2 tuning are unchanged.
+- Console protocol 2 requires the matching laptop and Pi packages.
+  Isolated Jazzy checks cover a manual reverse during a live Nav2 goal,
+  replan and completion, and a separate simulated obstacle detour.

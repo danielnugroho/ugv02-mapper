@@ -105,7 +105,9 @@ class LiveView(View):
         elif self.a.mission_link:
             self.button(666,18,133,36,'disconnect','Disconnect','cross')
             self.icon('route',827,36,18,MINT)
-            self.label(845,36,'Mission',14,MINT,600)
+            status = self.a.mission_link.status
+            label = 'Switching' if status.get('switching') else 'Mission' if status else 'Connecting'
+            self.label(845,36,label,14,MINT,600)
         else:
             self.icon('shield',856,36,18,SOFT)
             self.label(873,36,'Read only',14,SOFT,600)

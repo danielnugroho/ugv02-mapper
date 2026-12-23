@@ -8,7 +8,7 @@ from paint import AMBER, MINT, RED
 
 
 class MissionDock(QWidget):
-    HEIGHT = 84
+    HEIGHT = 90
 
     def __init__(self, window, link):
         super().__init__(window)
@@ -18,6 +18,10 @@ class MissionDock(QWidget):
         self.setStyleSheet(STYLE + '''
             QWidget#missionDock {background:#192129; border-top:1px solid #4d6577;}
             QPushButton#abort:enabled {background:#602d32; color:#ffbdbd; border-color:#b05455;}
+            QPushButton#manual:enabled, QPushButton#mission:enabled {
+                color:#a3d8ff; background:#193448; border-color:#487699;
+            }
+            QPushButton#manual:hover, QPushButton#mission:hover {background:#29506c;}
             QPushButton#pause:enabled {background:#ffc16d; color:#181d22;}
         ''')
         layout = QVBoxLayout(self)
@@ -38,26 +42,42 @@ class MissionDock(QWidget):
         self.note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         strip.addWidget(self.note, 1)
         self.buttons = {}
-        for action, text in [('stage','Upload'), ('start','Start mission'), ('continue','Continue'),
+        for action, text in [('manual','Take manual control'), ('mission','Mission control'),
+                             ('restart','Restart mission'), ('retry','Repeat step'), ('stage','Upload'), ('start','Start mission'), ('continue','Continue'),
                              ('skip','Skip step'), ('resume','Resume'), ('pause','Pause'), ('abort','Abort')]:
             b = button(text, lambda a=action: self.request(a),
                        'primary' if action in ('start', 'resume') else action)
             self.buttons[action] = b
-            strip.addWidget(b)
+            (top if action in ('manual','mission') else strip).addWidget(b)
+        self.buttons['manual'].setToolTip('Stop the mission, cancel navigation and open Monitor with drive locked.')
+        self.buttons['mission'].setToolTip('Stop manual driving and open Missions. Motion requires confirmation.')
         self.setCursor(Qt.CursorShape.ArrowCursor)
         QApplication.instance().installEventFilter(self)
         self.refresh()
 
     def eventFilter(self, obj, event):
-        if (event.type() == QEvent.Type.KeyPress and self.isVisible() and self.link.active
-                and QApplication.activeWindow() is self.ui and event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Escape)):
+        if (event.type() != QEvent.Type.KeyPress or not self.isVisible()
+                or QApplication.activeWindow() is not self.ui
+                or event.key() not in (Qt.Key.Key_Space, Qt.Key.Key_Escape)):
+            return False
+        ctrl = self.ui.controller
+        if ctrl:
+            if not (ctrl.armed or ctrl.pending):
+                return False
+            if not event.isAutoRepeat():
+                ctrl.stop('Space pressed' if event.key() == Qt.Key.Key_Space else 'Esc pressed')
+                self.ui.pressed = self.ui.focus_id = ''
+            return True
+        if self.link.active:
             if not event.isAutoRepeat() and self.link.status['state'] in ('running','waiting','stopping'):
                 self.request('pause')
             return True
         return False
 
     def confirm_exit(self):
-        if not self.link.active:
+        if self.ui.controller:
+            self.ui.controller.stop('Disconnecting')
+        if not self.link.active or self.link.status.get('state') == 'paused':
             return True
         independent = self.link.plan['radio'] == 'independent'
         msg = ('The rover can keep driving without the console.' if independent else
@@ -73,18 +93,43 @@ class MissionDock(QWidget):
         s = link.status
         if not link.online:
             return
+        if s.get('switching') or (link.requested and action not in ('pause','abort')):
+            return
+        if action in ('manual', 'mission'):
+            if action == s.get('mode'):
+                return
+            if self.ui.controller:
+                self.ui.controller.stop('Switching to mission control')
+            if link.send(action):
+                self.refresh()
+            else:
+                self.note.setText('Control change unconfirmed. Check the rover.')
+            return
+        if s.get('mode') != 'mission':
+            return
         plan = editor.payload() if action == 'stage' else None
         if action == 'stage':
             editor.pause()
             if not plan or link.active:
                 return
-        if action in ('start','resume','skip','continue'):
+        if action in ('start','resume','skip','continue','restart','retry'):
             if action == 'start' and (not self.ui.editing or editor.payload() != link.plan):
                 return
             mission = link.plan
-            step = mission['steps'][s['step']-1]
-            warning = f"Step {s['step']}  ·  {step[0]}  {', '.join(map(str,step[1:]))}"
-            if action == 'skip':
+            number = 1 if action == 'restart' else s['step']
+            step = mission['steps'][number-1]
+            warning = f"Step {number}  ·  {step[0]}  {', '.join(map(str,step[1:]))}"
+            if action == 'restart':
+                warning += '\nBegin pass 1 at the current pose. The map stays live.'
+            elif action == 'retry':
+                warning += '\nRepeat the full movement from the current pose.'
+            elif action == 'resume' and s.get('deferred'):
+                warning += '\nThis step has finished. Advance to the next step.'
+            elif action == 'resume' and s.get('relative') is not None:
+                warning += f"\nFinish {self.remaining(s, step)} from the current pose."
+            elif action == 'resume' and step[0] == 'G':
+                warning += '\nAsk Nav2 to replan to the same map goal from here.'
+            elif action == 'skip':
                 warning += '\nSkip this step and continue from the current position?'
             if mission['radio'] == 'independent':
                 warning += '\nIndependent mode can keep moving if radio contact is lost.'
@@ -95,7 +140,7 @@ class MissionDock(QWidget):
             if mission['steps'][-1] == ['R', 0]:
                 warning += '\nThis plan repeats indefinitely.'
             if not self.ask('Allow physical rover motion?',
-                            f"{action.title()} the uploaded mission on {self.ui.host}?\n"
+                            f"{self.buttons[action].text()} on {self.ui.host}?\n"
                             f"Radio loss = {mission['radio']}    Failure = {mission['failure']}\n"
                             +warning+'\nCheck the area and keep the physical power cutoff accessible.'):
                 return
@@ -105,15 +150,33 @@ class MissionDock(QWidget):
         if not link.send(action, plan):
             self.note.setText('Request not sent. Check the rover connection.')
 
+    @staticmethod
+    def remaining(status, step):
+        value = status['relative']
+        if step[0] == 'T':
+            return f"{value:.1f}° {'left' if step[1] < 0 else 'right'}"
+        return f"{value:.2f} m {'backward' if step[1] < 0 else 'forward'}"
+
     def refresh(self):
         link, editor = self.link, self.ui.editor
         s = link.status
         state, plan = s.get('state', 'idle'), link.plan
         online = link.online
+        mode = s.get('mode')
+        switching = s.get('switching') or link.requested
+        manual = mode == 'manual'
+        mission = mode == 'mission' and not switching
+        paused = mission and state == 'paused'
+        relative = paused and not s.get('deferred') and plan['steps'][s['step']-1][0] in ('D','T')
         editor.observe(link)
         ready = online and not s.get('inhibit')
         draft = editor.payload() if self.ui.editing else None
-        self.title.setText('ROVER    /    '+(state.upper() if online else 'LINK UNCONFIRMED'))
+        title = 'MANUAL' if manual else 'MISSION    /    '+state.upper()
+        if manual and link.active:
+            title += '    /    MISSION PAUSED'
+        if switching:
+            title = 'SWITCHING TO '+switching.upper()
+        self.title.setText(title if online else 'LINK UNCONFIRMED')
         self.title.setStyleSheet('font-size:14px; font-weight:700; color:'+(
             RED if not online else AMBER if state in ('paused','stopping','waiting') else MINT))
         detail = ''
@@ -124,17 +187,31 @@ class MissionDock(QWidget):
                       f"{COMMANDS[step[0]][0]}  {', '.join(f'{x:g}' for x in step[1:])}"
                       f"    /    {plan['radio'].title()}    /    Failure = {plan['failure']}")
             if s.get('remaining') is not None:
-                detail += f"    /    Nav2 {s['remaining']:.2f} m left"
+                detail = f"Nav2 {s['remaining']:.2f} m left    /    " + detail
+            if s.get('relative') is not None and state == 'paused' and not s.get('deferred'):
+                detail = (f"Step {s['step']}/{count}    /    {self.remaining(s, step)} remaining"
+                          f"    /    Pass {s['lap']}    /    {plan['radio'].title()}")
         self.detail.setText(detail)
+        self.detail.setToolTip(detail)
         note = (link.error or s.get('inhibit') or s.get('reason') or s.get('last_failure')
                 or ('Review the uploaded plan.' if plan else 'Upload a plan in Missions. Upload does not start motion.'))
         if not online:
             note = (link.error or 'Connecting to the onboard supervisor…')
-            if link.active:
+            if manual or switching:
+                note = 'Control unconfirmed. Check the rover before continuing.'
+            elif link.active:
                 note = 'Motion unconfirmed. '+('Independent mission may continue.' if plan['radio']=='independent'
                                                else 'Awaiting supervised stop status.')
         elif s.get('cancelling'):
             note = 'Motion inhibited. Waiting for Nav2 to confirm cancellation.'
+        elif switching:
+            note = ('Waiting for fresh wheel standstill.' if s.get('switching') else
+                    'Waiting for the rover to confirm the change. Check that motion stops.')
+        elif manual:
+            note = link.error or ('Reposition in Monitor. Return to mission control when ready.' if link.active
+                                  else 'Drive in Monitor. Select Mission control to upload or run a plan.')
+        elif paused and not (s.get('inhibit') or link.error) and s.get('reason') == 'Manual takeover':
+            note = 'Choose how to continue from this pose.'
         elif plan and not link.active and self.ui.editing and plan != draft:
             note = 'Draft differs from rover.  '+note
         elif state == 'running' and not s.get('last_failure'):
@@ -142,14 +219,40 @@ class MissionDock(QWidget):
         self.note.setText(note)
         self.note.setToolTip(note + ('\n'+s['last_failure'] if s.get('last_failure') else ''))
         self.note.setStyleSheet('color:'+(AMBER if link.error or not online or s.get('inhibit') else '#dae4eb'))
-        enabled = dict(stage=online and bool(draft) and not link.active,
+        resume = 'Resume'
+        if paused:
+            if s.get('deferred'):
+                resume = 'Advance'
+            elif s.get('relative') is not None:
+                resume = 'Finish remaining'
+            elif step[0] == 'G':
+                resume = 'Retry goal'
+        self.buttons['resume'].setText(resume)
+        enabled = dict(manual=mission, mission=manual, stage=bool(draft) and not link.active,
                        start=ready and state == 'ready' and draft == plan and bool(draft),
-                       pause=online and state in ('running','waiting','stopping'),
-                       resume=ready and state == 'paused', skip=ready and state == 'paused' and not s.get('deferred'),
-                       abort=online and link.active, **{'continue':online and state == 'waiting'})
+                       pause=state in ('running','waiting','stopping'),
+                       resume=ready and paused, skip=ready and paused and not s.get('deferred'),
+                       retry=ready and relative, restart=ready and paused,
+                       abort=link.active, **{'continue':state == 'waiting'})
+        visible = {'mission'} if manual else {'manual'}
+        if mission:
+            if not link.active:
+                visible.update(('stage','start'))
+            else:
+                visible.add('abort')
+                if paused:
+                    visible.update(('restart','resume'))
+                    if relative:
+                        visible.add('retry')
+                    if not s.get('deferred'):
+                        visible.add('skip')
+                else:
+                    visible.add('pause')
+                    if state == 'waiting':
+                        visible.add('continue')
+        if link.requested == 'manual' and not s.get('switching') and link.active:
+            visible.update(('pause','abort'))
         for name, b in self.buttons.items():
-            b.setEnabled(enabled[name])
-            b.setVisible(name in ('abort','pause') or
-                         (name in ('stage','start') and not link.active) or
-                         (name in ('resume','skip') and state == 'paused') or
-                         (name == 'continue' and state == 'waiting'))
+            pending_stop = link.requested == 'manual' and not s.get('switching') and name in ('pause','abort')
+            b.setEnabled(bool(online and (not switching or pending_stop) and name in visible and enabled[name]))
+            b.setVisible(name in visible)

@@ -187,7 +187,7 @@ def generate_launch_description():
         # --- Launch arguments ---
         DeclareLaunchArgument(
             'drive_mode', default_value='ros', choices=['ros', 'manual', 'mission'],
-            description='Select ROS, manual console or supervised mission inputs.'),
+            description='ROS or shared console with manual or mission control initially selected.'),
         lidar_serial_port_arg,
         lidar_angle_offset_arg,
         slam_precise_motion_check_arg,

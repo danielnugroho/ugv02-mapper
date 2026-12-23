@@ -124,7 +124,7 @@ Running `ugvsession` without arguments opens the full terminal session.
 ```bash
 ugvsession gui          # offline console
 ugvsession gui missions # offline mission editor and preview
-ugvsession gui missions --live # dedicated mission console
+ugvsession gui missions --live # shared console, initially mission control
 ugvsession gui drive    # pre-flight and manual console, initially locked
 ugvsession gui live     # read-only viewer for a running launch
 ugvsession              # SLAM + Nav2 session (ugv_slam_launch.py)
@@ -178,7 +178,7 @@ ffmpeg -version
 ../ugvsession status
 ```
 
-For manual drive, [update the Pi checkout and rebuild](operations.md#7-updating-the-rover-software) before using the matching console. The [installed controller](drive_controller.md) owns all motor commands. The GUI reads telemetry and sends manual input over SSH. The camera uses
+For shared manual and mission control, [update the Pi checkout and rebuild](operations.md#7-updating-the-rover-software) before using the matching console. The [installed controller](drive_controller.md) owns all motor commands. The GUI reads telemetry and sends manual input over SSH. The camera uses
 RTSP over TCP and needs FFmpeg with H.264 decoding and `-fps_mode`.
 If the key is locked, unlock it in the workstation's SSH agent. Use that
 same terminal to launch the GUI. The target defaults to `ugv02.local`

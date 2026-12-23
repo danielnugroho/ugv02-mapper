@@ -38,7 +38,7 @@ class LiveMission(unittest.TestCase):
 
     def status(self, state, **extras):
         self.ticket += 1
-        packet = dict(ticket=self.ticket, epoch=self.ticket, revision='empty' if state=='idle' else 'rev', version=1,
+        packet = dict(ticket=self.ticket, epoch=self.ticket, revision='empty' if state=='idle' else 'rev', version=2, mode='mission', switching='',
                       error='', state=state, step=1, lap=1, reason='', last_failure='', inhibit='')
         packet.update(extras)
         self.link.accept(packet)
@@ -134,7 +134,74 @@ class LiveMission(unittest.TestCase):
         self.status('stopping', plan=self.e.payload(), cancelling=True)
         self.assertTrue(self.dock.buttons['abort'].isEnabled())
         self.assertFalse(self.dock.buttons['resume'].isEnabled())
-        self.w.resize(960,654)
+        self.w.resize(960,660)
         APP.processEvents()
         self.assertFalse(self.w.grab().isNull())
         self.assertLessEqual(self.e.geometry().bottom(),self.dock.geometry().top())
+
+    def manual_status(self, armed=False):
+        self.status('paused', mode='manual', relative=.62,
+                    drive=dict(ticket=self.ticket+1, ready=True, paused=False, armed=armed))
+
+    def test_takeover_keeps_readers_and_excludes_manual_keys_during_switch(self):
+        w, d = self.w, self.dock
+        readers = (w.live, w.camera, self.link.proc)
+        self.status('running', plan=dict(radio='independent', failure='skip', steps=[['D',1.]]))
+        d.buttons['manual'].click()
+        self.assertEqual(self.raw[-1]['action'], 'manual')
+        self.status('stopping', switching='manual', cancelling=True)
+        self.assertIn('Nav2', d.note.text())
+        self.assertIsNone(w.controller)
+        self.assertFalse(any(b.isEnabled() for b in d.buttons.values()))
+        self.manual_status()
+        self.assertEqual(w.live_view,'Monitor')
+        self.assertFalse(w.controller.armed)
+        self.assertFalse(d.buttons['resume'].isEnabled())
+        self.assertIn('0.62 m',d.detail.text())
+        w.camera.state = 'live'
+        w.action('arm_drive')
+        self.assertEqual(self.raw[-1]['intent'],'ARM')
+        self.manual_status(armed=True)
+        QTest.keyPress(w, Qt.Key.Key_W)
+        self.assertEqual(self.raw[-1]['intent'],'W')
+        QTest.keyClick(w, Qt.Key.Key_Space)
+        self.assertEqual(self.raw[-1]['intent'],'STOP')
+        self.assertFalse(w.controller.armed)
+        QTest.keyRelease(w, Qt.Key.Key_W)
+        self.manual_status()
+        d.buttons['mission'].click()
+        self.assertEqual(self.raw[-1]['action'],'mission')
+        self.status('paused', mode='manual', switching='mission')
+        self.assertIsNone(w.controller)
+        self.status('paused', relative=.62)
+        self.assertEqual(w.live_view,'Missions')
+        self.assertEqual((w.live,w.camera,self.link.proc),readers)
+        self.assertEqual(d.buttons['resume'].text(),'Finish remaining')
+        self.assertTrue(d.buttons['retry'].isEnabled())
+        self.assertTrue(d.buttons['restart'].isEnabled())
+        self.assertNotIn('resume',[m['action'] for m in self.raw])
+        for action in ('resume','retry','skip','restart'):
+            with patch.object(d,'ask',return_value=False):
+                before=len(self.raw)
+                d.buttons[action].click()
+                self.assertEqual(len(self.raw),before)
+            with patch.object(d,'ask',return_value=True):
+                d.buttons[action].click()
+                self.assertEqual(self.raw[-1]['action'],action)
+
+    def test_session_join_respects_owner_without_implicit_switch(self):
+        self.status('paused',plan=dict(radio='supervised', failure='pause',steps=[['D',1.]]))
+        self.manual_status()
+        self.assertTrue(self.w.controller)
+        self.assertTrue(all(p['action']=='heartbeat' for p in self.raw))
+        self.assertEqual(self.w.live_view,'Missions')
+        self.assertFalse(self.dock.buttons['resume'].isEnabled())
+        self.assertTrue(self.dock.buttons['mission'].isEnabled())
+        self.w.action('Monitor')
+        self.w.action('Missions')
+        self.assertFalse(any(p['action']=='mission' for p in self.raw))
+
+    def test_old_protocol_cannot_unlock_drive(self):
+        with self.assertRaises(ValueError):
+            self.status('idle',version=1,plan=None)
+        self.assertIsNone(self.w.controller)

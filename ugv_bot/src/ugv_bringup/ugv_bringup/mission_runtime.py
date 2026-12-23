@@ -1,4 +1,4 @@
-"""ROS adapter for the dedicated mission mode of the serial bridge.
+"""ROS adapter for the shared console modes of the serial bridge.
 
 The bridge's existing single-threaded executor owns all transitions. There
 are no sleeps, spin-until-complete calls or blocking action waits here.
@@ -34,11 +34,12 @@ class MissionRuntime:
         self.odom = node.create_subscription(Odometry, c.TOPIC_ODOM_FILTERED, self.on_odom, 1)
         self.client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
         self.foreign = set()
+        self.motion_actions = set()
         self.action_status = [
             node.create_subscription(GoalStatusArray, action+'/_action/status',
                                      self.watch_goals(action), qos_profile_action_status_default)
-            for action in ('navigate_to_pose', 'navigate_through_poses')]
-        self.supervisor = Supervisor(self)
+            for action in ('navigate_to_pose', 'navigate_through_poses', 'follow_path', 'backup', 'spin')]
+        self.supervisor = Supervisor(self, 'manual' if self.gate.manual else 'mission')
         self.transport = MissionSocket(self.supervisor)
 
     def watch_goals(self, action):
@@ -46,6 +47,14 @@ class MissionRuntime:
             active = {bytes(s.goal_info.goal_id.uuid) for s in msg.status_list
                       if s.status in (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING,
                                       GoalStatus.STATUS_CANCELING)}
+            if action in ('follow_path', 'backup', 'spin'):
+                # A navigator may report a terminal result while its child
+                # action is still cancelling. Wait for both before handover.
+                if active:
+                    self.motion_actions.add(action)
+                else:
+                    self.motion_actions.discard(action)
+                return
             if action == 'navigate_to_pose':
                 if self.handle:
                     active.discard(bytes(self.handle.goal_id.uuid))
@@ -87,7 +96,7 @@ class MissionRuntime:
 
     @property
     def nav_busy(self):
-        return self.sending or self.handle is not None or bool(self.nav_error)
+        return self.sending or self.handle is not None or bool(self.nav_error or self.motion_actions)
 
     def still(self, now):
         return not self.gate.ramp_direction and self.gate.get('moving', now) is False
@@ -139,8 +148,13 @@ class MissionRuntime:
 
     def velocity(self, source, msg, stamp, now, age, writers):
         """Accept only the installed Nav2 servers during an accepted goal."""
+        if self.gate.manual:
+            # Keep the original manual conflict rule for all ROS writers,
+            # including idle teleop publishers sending zeros.
+            self.gate.ros_command(source, msg.linear.x, msg.angular.z, stamp, now, age, writers)
+            return
         s = self.supervisor
-        permitted = (s.state == 'running' and s.nav_sent and self.handle is not None
+        permitted = (s.mode == 'mission' and not s.switching and s.state == 'running' and s.nav_sent and self.handle is not None
                      and not self.cancelling and not self.nav_error)
         names = {'drive/nav2':'controller_server', 'drive/behavior':'behavior_server'}
         valid = False
@@ -233,6 +247,8 @@ class MissionRuntime:
                 self.uncertain(exc)
 
     def update(self, now):
+        if self.gate.manual and (self.foreign or self.motion_actions):
+            self.gate.conflict(now)
         self.transport.poll(now)
         self.supervisor.tick(now)
         self.transport.report(now)

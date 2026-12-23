@@ -571,7 +571,7 @@ teleop), `.bashrc` distro switch, `ROS_DOMAIN_ID=0`, ufw rule, SSH key to the
 rover, clone of this repo at `~/Dev/UGV02`, `laptop/ugvsession` to open the
 session. Several workstations can be connected at once. Only one may drive.
 
-### Optional operator console (23 December 2026)
+### Optional operator console (24 December 2026)
 
 The [PyQt6 console](../laptop/ugv02-console/README.md) runs on the
 workstation. See the [operator guide](operator_console.md) for daily use.
@@ -587,7 +587,9 @@ onboard supervisor enforces both per-mission policies and sends absolute
 goals through NavigateToPose. The terminal executor ignores policy comments.
 
 Live modes use the installed [drive controller](drive_controller.md).
-The `ugvsession gui drive` command runs pre-flight and opens the console locked.
+Both commands join the same session. `ugvsession gui drive` starts a new
+session in locked manual mode. [Change control](operator_console.md#switch-control-without-losing-the-map)
+inside the GUI to preserve the running SLAM map and paused mission.
 It uses the installed SSH relay and a local
 Unix socket. The same serial bridge handles terminal, mission and Nav2
 inputs in ROS mode. It enforces exclusive control, a 500 ms command
@@ -615,7 +617,7 @@ second EKF + navsat_transform), frontier exploration, arc-backup recovery.
 # Workstation
 ugvsession gui          # offline console
 ugvsession gui missions # offline mission editor and preview
-ugvsession gui missions --live # dedicated mission console
+ugvsession gui missions --live # shared console, initially mission control
 ugvsession gui drive    # pre-flight and manual GUI, initially locked
 ugvsession gui live     # read-only viewer of an existing launch
 ugvsession              # pre-flight + all windows (SLAM+Nav2)

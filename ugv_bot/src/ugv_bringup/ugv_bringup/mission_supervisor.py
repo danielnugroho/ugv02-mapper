@@ -43,8 +43,10 @@ def validate(plan):
 
 
 class Supervisor:
-    def __init__(self, io):
+    def __init__(self, io, mode="mission"):
         self.io = io
+        self.mode, self.switching = mode, ''
+        self.relative = None
         self.plan = None
         self.state, self.reason, self.last_failure = 'idle', '', ''
         self.revision = secrets.token_hex(12)
@@ -69,6 +71,8 @@ class Supervisor:
         self.state, self.reason = state, reason
 
     def stage(self, plan):
+        if self.mode != 'mission' or self.switching:
+            raise ValueError('Select mission control before uploading')
         if self.active or self.io.nav_busy:
             raise ValueError('Finish or abort the active mission first')
         self.plan = validate(plan)
@@ -77,6 +81,7 @@ class Supervisor:
         self.lap = 1
         self.last_failure = ''
         self.deferred = None
+        self.reset_step()
         self.transition('ready')
 
     def heartbeat(self, issued):
@@ -92,7 +97,44 @@ class Supervisor:
                      (self.state == 'stopping' and self.after in ('next','skip')))):
             self.stop('paused', 'Supervision lost. Reconnect and resume.', now)
 
+    def distance_left(self):
+        op, value = self.row
+        target = abs(value) if self.relative is None else self.relative
+        if self.origin is None:
+            return target
+        x, y, yaw = self.io.pose
+        if op == 'D':
+            moved = math.hypot(x-self.origin[0], y-self.origin[1])
+        else:
+            moved = abs(math.degrees(math.remainder(yaw-self.origin[2], 2*math.pi)))
+        return max(0., target-moved)
+
+    def handover(self, target, now):
+        if self.switching or target == self.mode or now >= self.link_until:
+            raise ValueError('Control change unavailable')
+        self.switching = target
+        if self.active and self.mode == 'mission':
+            # Freeze once, before any manual odometry can enter this step.
+            # Keep the original plan immutable for retry, repeat and restart.
+            if self.row[0] in ('D', 'T') and not self.deferred:
+                self.relative = self.distance_left()
+                self.origin = None
+            if self.state == 'stopping' and self.after == 'aborted':
+                self.stop('aborted', self.reason, now)
+            else:
+                self.stop('paused', self.reason or 'Manual takeover', now)
+        else:
+            self.io.brake()
+            self.io.cancel()
+            self.settle = now + c.SETTLE_TIME
+            self.epoch += 1
+
     def request(self, action, now):
+        if action in ('manual', 'mission'):
+            self.handover(action, now)
+            return
+        if self.mode != 'mission' or self.switching:
+            raise ValueError('Mission control unavailable')
         if action == 'abort' and self.active:
             self.stop('aborted', 'Operator abort', now)
             return
@@ -105,7 +147,12 @@ class Supervisor:
         if self.state == 'waiting' and action == 'continue':
             self.stop('next', '', now)
             return
-        if (self.state, action) not in (('ready','start'), ('paused','resume'), ('paused','skip')):
+        if action == 'retry' and (self.state != 'paused' or self.deferred or self.row[0] not in ('D','T')):
+            raise ValueError('No relative step to repeat')
+        if action == 'skip' and self.deferred:
+            raise ValueError('Step already finished')
+        if not ((self.state == 'ready' and action == 'start') or
+                (self.state == 'paused' and action in ('resume','skip','retry','restart'))):
             raise ValueError('Action unavailable in current state')
         why = self.io.ready(any(s[0] == 'G' for s in self.plan['steps']), now)
         if why:
@@ -121,12 +168,17 @@ class Supervisor:
             self.deferred = None
             self.stop('skip', 'Operator skipped step', now)
             return
-        if action == 'start':
+        if action in ('start','restart'):
+            self.index = self.skipped = 0
+            self.lap = 1
+            self.last_failure = ''
+            self.after = self.deferred = None
             self.speed = c.SPEED_FORWARD
             self.reset_step()
-        elif self.retry:
-            # Retry the remaining distance/angle from the original pose. Never
-            # repeat a whole relative movement after its first part succeeded.
+        elif action == 'retry':
+            self.reset_step()
+        elif self.retry or self.row[0] == 'G' or self.relative is not None:
+            # A new Nav2 attempt or rebased motion gets a full attempt timeout.
             self.elapsed = 0.
             self.retry = False
         self.transition('running')
@@ -134,7 +186,7 @@ class Supervisor:
         self.settle = now + c.SETTLE_TIME
 
     def reset_step(self):
-        self.origin = self.started = None
+        self.relative = self.origin = self.started = None
         self.nav_sent = self.retry = False
         self.elapsed = 0.
 
@@ -179,6 +231,16 @@ class Supervisor:
 
     def tick(self, now):
         self.check_link(now)
+        if self.switching:
+            # An accepted change only ever ends locked, even if the peer
+            # disappeared during cancellation. Neither input can drive here.
+            if self.io.nav_busy or not self.io.still(now) or now < self.settle:
+                return
+            self.mode, self.switching = self.switching, ''
+            self.transition(self.after if self.state == 'stopping' else self.state, self.reason)
+            return
+        if self.mode != 'mission':
+            return
         if self.state == 'stopping':
             if self.after in ('next','skip'):
                 fault = self.io.fault(False, now)
@@ -235,15 +297,12 @@ class Supervisor:
             if self.elapsed >= c.COMMAND_TIMEOUT:
                 self.fail('Motion timeout', now)
                 return
-            x, y, yaw = self.io.pose
+            remaining = self.distance_left()
             if op == 'D':
-                remaining = abs(v)-math.hypot(x-self.origin[0], y-self.origin[1])
                 if remaining > c.DRIVE_TOLERANCE:
                     self.io.drive(*mission_motion.straight(remaining, v < 0, self.speed), now)
                     return
             else:
-                delta = math.remainder(yaw-self.origin[2], 2*math.pi)
-                remaining = abs(v)-abs(math.degrees(delta))
                 if remaining > c.TURN_TOLERANCE_DEG:
                     self.io.drive(*mission_motion.turn(remaining, 1. if v < 0 else -1.), now)
                     return
@@ -251,10 +310,13 @@ class Supervisor:
 
     def status(self, now):
         plan = self.plan
-        return dict(state=self.state, reason=self.reason, revision=self.revision,
+        relative = (self.distance_left() if self.state == 'paused' and not self.deferred
+                    and self.row[0] in ('D','T') else None)
+        return dict(mode=self.mode, switching=self.switching, relative=relative,
+                    state=self.state, reason=self.reason, revision=self.revision,
                     epoch=self.epoch, step=self.index+1 if plan else 0, lap=self.lap,
                     last_failure=self.last_failure, skipped=self.skipped,
                     deferred=bool(self.deferred), cancelling=self.state == 'stopping' and self.io.nav_busy,
                     inhibit=self.io.ready(bool(plan and any(s[0]=='G' for s in plan['steps'])), now)
-                    if self.state in ('ready','paused','idle') else '',
+                    if self.mode == 'mission' and not self.switching and self.state in ('ready','paused','idle') else '',
                     remaining=self.io.remaining if self.nav_sent else None)

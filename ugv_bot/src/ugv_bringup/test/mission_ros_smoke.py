@@ -69,6 +69,8 @@ def main():
     def attach():
         process = subprocess.Popen([sys.executable, '-Bu', '-m', 'ugv_bringup.mission_relay'],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        process.stdin.write(json.dumps(dict(version=2, action='hello', owner='a'*32, resume=False)).encode()+b"\n")
+        process.stdin.flush()
         os.set_blocking(process.stdout.fileno(), False)
         return process
 
@@ -78,7 +80,7 @@ def main():
     publish = False
 
     def send(action, **fields):
-        peer.stdin.write(json.dumps(dict(action=action, version=1, ticket=status['ticket'],
+        peer.stdin.write(json.dumps(dict(action=action, version=2, ticket=status['ticket'],
                                   revision=status['revision'], epoch=status['epoch'], **fields)).encode()+b"\n")
         peer.stdin.flush()
 
@@ -136,14 +138,26 @@ def main():
         assert math.isclose(first.pose.orientation.z, -math.sqrt(.5))
         publish = True
         until(lambda: bridge.ramped_linear > 0. and status['state']=='running')
-        send('pause')
-        until(lambda: len(cancels)==1)
+        send('manual')
+        until(lambda: len(cancels)==1 and status.get('switching')=='manual')
         assert not bridge.gate.armed and bridge.ramped_linear == 0.
         publish = False
+        assert not runtime.gate.manual
         pending[0].set_result('cancel')
-        until(lambda: status['state']=='paused' and not status['inhibit'])
+        until(lambda: status['mode']=='manual' and status['drive']['ready'])
+        assert not status['drive']['armed'] and status['state']=='paused'
+        send('drive', intent='ARM')
+        until(lambda: status['drive']['armed'])
+        send('drive', intent='W')
+        until(lambda: bridge.ramped_linear > 0.)
+        send('mission')
+        until(lambda: status.get('switching')=='mission')
+        assert bridge.ramped_linear == 0. and not runtime.gate.armed
+        until(lambda: status['mode']=='mission' and not status['inhibit'])
+        assert status['state']=='paused' and len(goals)==1
         send('resume')
         until(lambda: len(goals)==2)
+        assert goals[0].pose == goals[1].pose
         pending[1].set_result('success')
         until(lambda: bridge.ramped_linear > 0. and bridge.gate.owner == 'drive/mission')
         position = .51
@@ -169,7 +183,7 @@ def main():
             assert status['plan']['radio']==radio
             send('abort')
             until(lambda: status['state']=='aborted')
-        print('PASS Jazzy · staged idle, Nav2 goal/velocity, pause, terminal cancellation, '
+        print('PASS Jazzy · staged idle, Nav2 goal/velocity, takeover, terminal cancellation, manual drive, return, '
               'resume, EKF step, failed goal held, explicit abort, both relay reconnect modes, fake UART only')
     finally:
         if peer:

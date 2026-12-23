@@ -5,17 +5,18 @@ import json
 import socket
 import time
 
-from .manual_input import ROOT
+from .manual_input import ManualInput, ROOT
 from .mission_supervisor import RADIO_TIMEOUT
 
 SOCKET = ROOT / 'mission.sock'
 MAX_PACKET = 65536
-VERSION = 1
+VERSION = 2
 
 
 class MissionSocket:
     def __init__(self, supervisor, path=SOCKET):
         self.supervisor, self.path = supervisor, path
+        self.manual = ManualInput(supervisor.io.gate)
         self.peer = self.sent_plan = None
         self.last = self.sent = 0.
         self.tickets = deque(maxlen=16)
@@ -42,6 +43,7 @@ class MissionSocket:
         if self.peer:
             self.peer.close()
             self.peer = None
+            self.manual.drop()
             self.supervisor.lost(now)
         self.tickets.clear()
         self.sent_plan = None
@@ -51,13 +53,32 @@ class MissionSocket:
     def receive(self, msg, now):
         s = self.supervisor
         if not isinstance(msg, dict) or msg.get('version') != VERSION:
-            raise ValueError('Mission protocol mismatch')
+            raise ValueError('Console protocol mismatch. Update laptop and rover together.')
+        if self.manual.owner is None:
+            if msg.get('action') != 'hello':
+                raise ValueError('Expected console identity')
+            self.manual.attach(msg.get('owner'), msg.get('resume'))
+            return
         ticket = msg.get('ticket')
+        # Ignore delayed link echoes from the old mode or plan. They carry
+        # no authority and must not hide the result of a newer request.
+        if msg.get('action') == 'heartbeat':
+            if (type(ticket) is int and ticket in self.tickets and msg.get('revision') == s.revision
+                    and 0 <= now-ticket/1e6 < RADIO_TIMEOUT):
+                s.check_link(now)
+                s.heartbeat(ticket/1e6)
+            return
         if type(ticket) is not int or ticket not in self.tickets:
             raise ValueError('Expired operator request')
         action = msg.get('action')
         if msg.get('revision') != s.revision:
             raise ValueError('Plan changed. Review the current mission.')
+        if action == 'drive':
+            if s.mode != 'manual' or s.switching or msg.get('epoch') != s.epoch:
+                raise ValueError('Manual input unavailable')
+            self.manual.gate.receive([ticket, msg.get('intent')], now)
+            self.error = ''
+            return
         # Pause and abort can only reduce authority for this particular run.
         if action in ('pause', 'abort'):
             s.request(action, now)
@@ -67,9 +88,9 @@ class MissionSocket:
             raise ValueError('Expired operator request')
         s.check_link(now)
         s.heartbeat(ticket/1e6)
-        if action == 'heartbeat':
-            return
-        if msg.get('epoch') != s.epoch:
+        # A takeover can brake across step boundaries in the same run.
+        # Pre-handover tickets are discarded on completion.
+        if action != 'manual' and msg.get('epoch') != s.epoch:
             raise ValueError('State changed. Review the current step.')
         if action == 'stage':
             s.stage(msg.get('plan'))
@@ -87,7 +108,7 @@ class MissionSocket:
             if self.peer:
                 with client:
                     try:
-                        client.send(b'{"error":"Another mission console is connected"}')
+                        client.send(b'{"error":"Another operator console is connected"}')
                     except OSError:
                         pass
             else:
@@ -108,6 +129,9 @@ class MissionSocket:
                     self.receive(json.loads(raw), now)
                 except (ValueError, TypeError, RecursionError, OverflowError) as exc:
                     self.error = str(exc)[:120]
+                    if self.manual.owner is None:
+                        self.peer.send(json.dumps(dict(error=self.error)).encode())
+                        return self.drop(now)
             else:
                 return self.drop(now)
             if now-self.last >= 3.:
@@ -116,10 +140,19 @@ class MissionSocket:
             self.drop(now)
 
     def report(self, now):
-        if not self.peer or now-self.sent < .09:
-            return
         s = self.supervisor
+        manual = s.mode == 'manual'
+        if self.manual.gate.manual != manual:
+            self.tickets.clear()
+            self.manual.select(manual)
+            self.sent = 0.
+        if not self.peer or self.manual.owner is None:
+            return
+        if not manual and not s.switching and now-self.sent < .09:
+            return
         status = s.status(now)
+        if manual and not s.switching:
+            status['drive'] = self.manual.gate.status(now)
         ticket = int(now*1e6)
         status.update(version=VERSION, ticket=ticket, error=self.error)
         if self.sent_plan != s.revision:

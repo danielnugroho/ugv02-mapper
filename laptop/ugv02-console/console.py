@@ -16,7 +16,6 @@ from video import Camera
 from ui import View, WIDTH
 from live import Feed
 from live_ui import LiveView
-from drive_client import DriveLink
 
 
 class Console(QWidget):
@@ -456,6 +455,8 @@ class Console(QWidget):
         self.update()
 
     def connect_live(self, manual=False, start=False):
+        if manual:
+            return self.connect_missions(start=start, manual=True)
         self.edit_mission(False)
         self.rover.halt()
         self.rover.observing = True
@@ -470,26 +471,23 @@ class Console(QWidget):
         self.live = Feed(self.host, self)
         self.live.tick(self.camera)
         self.camera.open()
-        if manual:
-            self.controller = DriveLink(self)
-            self.controller.open(start=start)
-            self.setWindowTitle('UGV02   ·   Live manual drive')
-        else:
-            self.setWindowTitle('UGV02   ·   Live monitor   /   Read only')
+        self.setWindowTitle('UGV02   ·   Live monitor   /   Read only')
         self.update()
 
-    def connect_missions(self, start=False):
+    def connect_missions(self, start=False, manual=False):
         from mission_client import MissionLink
         from mission_dock import MissionDock
         self.connect_live()
-        self.mission_link = MissionLink(self)
+        self.mission_link = MissionLink(self, manual)
         self.live_action('Missions')
+        if manual:
+            self.live_action('Monitor')
         self.dock = MissionDock(self, self.mission_link)
         self.setMinimumSize(960, 570+self.dock.HEIGHT)
         self.layout_editor()
         self.layout_dock()
         self.dock.show()
-        self.setWindowTitle('UGV02   ·   Live mission control')
+        self.setWindowTitle('UGV02   ·   Live drive and missions')
         self.mission_link.open(start=start)
 
     def close_missions(self):
@@ -522,15 +520,7 @@ class Console(QWidget):
             if key=='drive_stop':
                 self.controller.hold('Stop motion')
                 return
-            if key in ('disconnect','reconnect'):
-                self.controller.close()
-                self.controller = None
-                if key=='reconnect':
-                    self.live.close()
-                    self.camera.close()
-                    self.connect_live(manual=True)
-                    return
-            elif (self.controller.armed or self.controller.pending) and key in (
+            if (self.controller.armed or self.controller.pending) and key in (
                     'Missions', 'Sensors', 'Session', 'details', 'health_detail'):
                 tab = {'details':'Sensors', 'health_detail':'Session'}.get(key, key)
                 self.controller.stop('Switched to '+tab)
@@ -583,9 +573,6 @@ class Console(QWidget):
         self.close_missions()
         self.edit_mission(False)
         self.timer.stop()
-        if self.controller:
-            self.controller.close()
-            self.controller = None
         if self.live is not None:
             self.live.close()
             self.live = None

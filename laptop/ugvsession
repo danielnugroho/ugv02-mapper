@@ -14,8 +14,8 @@
 # Usage:
 #   ugvsession gui                            offline console
 #   ugvsession gui missions                   offline editor and route preview
-#   ugvsession gui missions --live            dedicated onboard mission session
-#   ugvsession gui drive                      pre-flight and manual GUI (starts locked)
+#   ugvsession gui missions --live            shared console, initially mission control
+#   ugvsession gui drive                      shared console, initially manual (locked)
 #   ugvsession gui live                       read-only GUI for an existing launch
 #   ugvsession [start] [slam|core] [options]   open everything (default: slam)
 #   ugvsession stop                            stop the ROS launch on the rover

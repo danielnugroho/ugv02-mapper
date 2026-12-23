@@ -35,7 +35,11 @@ def main():
     uart = NS(in_waiting=0, write=frames.append, close=lambda: None)
     with patch.dict(sys.modules, serial=NS(Serial=lambda *a, **kw: uart, SerialException=OSError)):
         from ugv_bringup import serial_bridge
-    rclpy.init(args=['--ros-args','--params-file','config/rover_params.yaml','-p','drive_mode:=mission','-p','publish_tf:=false'])
+    handover = '--handover' in sys.argv
+    # Exercise the original detour independently of the return-to-goal
+    # scenario. The latter uses a straight leg in open space.
+    goal = .9 if handover else 3.3
+    rclpy.init(args=['--ros-args','--params-file','config/rover_params.yaml','-p','drive_mode:=manual','-p','publish_tf:=false'])
     power = NS(sample=(0., None), stop=threading.Event())
     with patch.object(serial_bridge, 'PowerMonitor', return_value=power):
         bridge = serial_bridge.UGVSerialBridge()
@@ -79,12 +83,15 @@ def main():
         processes.append(subprocess.Popen(args))
     peer = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     peer.connect(str(SOCKET))
+    peer.send(json.dumps(dict(version=2, action='hello', owner='b'*32, resume=False)).encode())
     peer.setblocking(False)
     x = y = yaw = 0.
     last = start = time.monotonic()
     seen, previous, path_offset = set(), '', 0.
+    takeover_x = returned_x = None
+    resumed = False
     try:
-        while time.monotonic()-start < 36.:
+        while time.monotonic()-start < 43.:
             now = time.monotonic()
             dt, last = now-last, now
             power.sample = (now, 0)
@@ -130,22 +137,50 @@ def main():
             if previous != message or int(now-start) != int(now-start-.11):
                 print(message, 'at', round(x, 2), round(y, 2), round(yaw,2), 'planned detour', round(path_offset, 2))
                 previous = message
-            request = dict(action='heartbeat', version=1, ticket=status['ticket'],
+            request = dict(action='heartbeat', version=2, ticket=status['ticket'],
                            revision=status['revision'], epoch=status['epoch'])
-            if state == 'idle':
+            if status['switching']:
+                assert not g.armed and not g.ramp_direction
+            elif status['mode'] == 'manual':
+                if state == 'idle':
+                    assert not g.armed
+                    request.update(action='mission')
+                else:
+                    assert state == 'paused' and not bridge.mission.nav_busy
+                    if status['drive']['ready']:
+                        if not g.armed:
+                            request.update(action='drive', intent='ARM')
+                        elif x > takeover_x - .08:
+                            request.update(action='drive', intent='S')
+                        else:
+                            returned_x = x
+                            request.update(action='mission')
+            elif handover and state == 'running' and takeover_x is None and x >= .24:
+                takeover_x = x
+                request.update(action='manual')
+            elif state == 'paused':
+                assert returned_x is not None and not g.armed and status['step'] == 1 and not resumed
+                if not status['inhibit']:
+                    request.update(action='resume')
+                    resumed = True
+            elif state == 'idle':
                 request.update(action='stage', plan=dict(radio='supervised', failure='pause',
-                                                       steps=[['G',3.3,0.],['D',.25],['W',0.]]))
+                                                       steps=[['G',goal,0.],['D',.25],['W',0.]]))
             if state == 'ready' and not status['inhibit'] and now-start > 5.:
                 request.update(action='start')
             if state == 'waiting':
                 request.update(action='continue')
             if state == 'completed':
-                assert seen == {'drive/nav2','drive/mission'} and path_offset > .25, seen
-                assert not g.armed and x > 3.
-                print('PASS real Jazzy Nav2 planned around the mapped obstacle, reached goal, '
-                      'handed over to D, waited for Continue and stopped.')
+                assert not g.armed and x > goal-.3
+                if handover:
+                    assert resumed and returned_x <= takeover_x-.08
+                    assert seen == {'drive/nav2','drive/mission','b'*32}, seen
+                    print('PASS Nav2 cancelled, reversed manually, replanned to the original goal and finished.')
+                else:
+                    assert seen == {'drive/nav2','drive/mission'} and path_offset > .25, seen
+                    print('PASS Nav2 planned around the obstacle, reached goal, ran D, waited and stopped.')
                 return
-            assert state not in ('paused','aborted'), status
+            assert state != 'aborted', status
             peer.send(json.dumps(request).encode())
         raise AssertionError(('Timeout', seen, previous, x, y))
     finally:

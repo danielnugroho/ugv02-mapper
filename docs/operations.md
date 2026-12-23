@@ -32,10 +32,11 @@ before the first drive and keep the [printable reference](UGV02-driving-referenc
 | [Run a managed mission](operator_console.md#run-a-managed-mission) | `ugvsession gui missions --live` |
 | [Edit and test a local mission](operator_console.md#plan-and-test-a-mission) | `ugvsession gui missions` |
 
-Manual mode starts the installed SLAM launch with `drive_mode:=manual` or attaches
-to a compatible one. It refuses to replace a standard launch. For a change
-of mode, park and save any required map before `ugvsession stop`. Do not
-start a second teleop. Use the standard session below for terminal Nav2 goals or terminal missions.
+The two control commands run the same SLAM launch and set the initial
+mode when idle. [Switch between manual and mission control](operator_console.md#switch-control-without-losing-the-map)
+in the console without stopping SLAM. A separate terminal launch is required
+for terminal Nav2 goals and missions. Park and save any required map before
+`ugvsession stop` when changing launches. Avoid running a second teleop.
 
 ### Standard terminal session
 

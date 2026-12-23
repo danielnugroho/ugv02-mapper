@@ -1,4 +1,4 @@
-"""Attach stdin/stdout to the mission launch. SSH loss never owns its lifetime."""
+"""Attach stdin/stdout to the shared console launch. SSH loss never owns its lifetime."""
 import json
 import os
 import select
@@ -37,7 +37,11 @@ def relay(sock):
 
 if __name__ == '__main__':
     try:
-        with connect(sys.argv[1:] == ['--start'], SOCKET, 'mission') as connection:
+        args = sys.argv[1:]
+        if any(arg not in ('--start', '--manual') for arg in args):
+            raise ValueError('Invalid console relay options')
+        mode = 'manual' if '--manual' in args else 'mission'
+        with connect('--start' in args, SOCKET, mode) as connection:
             relay(connection)
     except Exception as exc:
         print(json.dumps({'error': str(exc)}), flush=True)

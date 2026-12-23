@@ -6,7 +6,7 @@ and [drive policy](../ugv_bot/src/ugv_bringup/ugv_bringup/drive_policy.py).
 The console can be closed during a standard ROS session. The manual
 session always requires fresh input from the connected console.
 
-## Choose one mode
+## Choose a starting mode
 
 | Mode | How to start | Accepted input |
 |---|---|---|
@@ -15,18 +15,18 @@ session always requires fresh input from the connected console.
 | Mission | `ugvsession gui missions --live` | One uploaded mission and its accepted Nav2 goal, supervised onboard. |
 | Monitor | `ugvsession gui live` | Read-only viewer of an existing launch. |
 
-The installed SSH relay can start `ros2 launch ugv_bringup ugv_slam_launch.py drive_mode:=manual`
-when idle. It runs inside `ugv_brain`. It accepts a session identity and
-operator requests. No drive code or launch description is transferred from
-the laptop. The telemetry readers remain separate. A reconnect can only
-attach to an existing manual session. The stock launch defaults to
-`drive_mode:=ros`.
+The [installed SSH relay](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_relay.py)
+starts the SLAM launch inside `ugv_brain` when idle. Both `drive_mode:=manual`
+and `drive_mode:=mission` enable the same controller. They choose the initial
+input. The console reconnects to the existing mode. One socket accepts one
+operator identity and requests for both modes. Telemetry and video travel
+separately. The stock launch defaults to `drive_mode:=ros`.
 
-Park, confirm standstill and [save your map](operator_console.md#save-and-finish)
-before `ugvsession stop` and a mode change. Upgrade the Pi and laptop
-together using the [update procedure](operations.md#7-updating-the-rover-software).
-Rebuild a packaged console too. Old manual bundles and the new controller
-are incompatible.
+[Switching control](operator_console.md#switch-control-without-losing-the-map)
+requires no launch change. Park and [save your map](operator_console.md#save-and-finish)
+before stopping a launch to use terminal ROS or upgrade an older build.
+Protocol version 2 requires [updating both ends](operations.md#7-updating-the-rover-software).
+Rebuild any packaged console too.
 
 ## What the Pi checks
 
@@ -87,19 +87,29 @@ keyboard node to send zero before requesting a new direction. If the source
 has died, verify standstill and no active goals before restarting an idle
 teleop or the launch.
 
-This controller stops motion. It does not cancel a running ROS action.
+In standard ROS mode, stopping the motors leaves cancellation to the action client.
 Verify the old mission or goal has ended before allowing new movement.
 
 ## Managed execution
 
-The dedicated `drive_mode:=mission` launch adds a
+Both live console entry points enable the
 [supervisor](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_supervisor.py)
-to the serial bridge timer. It uses the same drive gate, velocity ramps,
+on the serial bridge timer. It uses the same drive gate, velocity ramps,
 motor mixer and constants. One installed SSH relay connects to the local
-mission socket. The console sends a numeric plan and echoes rover-issued
+console socket. The console sends a direction or a numeric plan and echoes rover-issued
 timestamps. Requests carry the plan revision and state sequence. The Pi
 checks the plan, operator input, deadlines, EKF, standstill, drive faults
 and Nav2 availability locally.
+
+A handover immediately revokes drive input, clears the ramp and cancels
+navigation. The supervisor waits for a terminal result, any observed active
+Nav2 motion actions to finish, the settle interval and a new stationary
+wheel reading. It discards old input tickets before admitting the new mode.
+A disconnect during an accepted handover leaves the rover stopped. A new
+manual owner must arm explicitly. Mission motion requires an explicit
+operator decision. The supervisor freezes relative progress and takes a
+new odometry origin after manual driving. Restarting resets the pass, step
+and speed without resetting SLAM.
 
 Relative steps use the same speed selection as the terminal executor.
 The [ROS adapter](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_runtime.py)
@@ -145,11 +155,18 @@ install setup. From the package source directory run these commands.
 ```bash
 export UGV_ISOLATED_TEST=1 ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 python3 -B test/mission_ros_smoke.py
+python3 -B test/mission_nav2_smoke.py --handover
 python3 -B test/mission_nav2_smoke.py
 ```
 
 The first uses a test action server and the real SSH relay over pipes.
-The second runs the configured Nav2 servers on a synthetic map with a
-static obstacle, nominal movement and synthetic sensor input. Both record
+The Nav2 checks exercise a takeover and replan on a straight leg and a
+separate obstacle detour on a synthetic map with nominal movement. All record
 serial output in memory. They do not measure physical braking, tyre slip
 or the rover’s actual turning radius.
+
+A separate stress test started the synthetic obstacle run near x = 0.15 m,
+y = −0.001 m and yaw = 0.01 rad. The simulated rover circled and exceeded
+the test time limit on both M3 and M3.5. The nominal motor model cannot
+predict physical turning behaviour. Check the planned route and the actual
+motion after repositioning. Take manual control again if progress is poor.

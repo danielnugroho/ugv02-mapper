@@ -116,9 +116,11 @@ Use `ugvsession gui` for the full simulator.
 For a real rover, [update and rebuild the Pi package](docs/operations.md#7-updating-the-rover-software) with the matching controller. Follow the [workstation setup](docs/laptop_setup.md#python-console-on-the-host)
 and [operator guide](docs/operator_console.md). Use `ugvsession gui live` to
 observe a running launch. For manual control, `ugvsession gui drive`
-runs the pre-flight check and opens the console locked. Use the standard launcher for
+runs pre-flight and starts a new session locked. Use the standard launcher for
 terminal Nav2 goals and missions. After installing the matching rover build,
 `ugvsession gui missions --live` opens [managed mission control](docs/operator_console.md#run-a-managed-mission).
+Both commands share one live session. [Take manual control and return to a mission](docs/operator_console.md#switch-control-without-losing-the-map)
+without restarting SLAM. Rejoining leaves the current mode unchanged.
 Upload and start are separate actions. New plans default to supervised radio
 loss and pause for intervention on failure.
 

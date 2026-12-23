@@ -2,25 +2,32 @@
 import json
 import shlex
 import time
+import uuid
 
 from PyQt6.QtCore import QObject, QProcess
+from drive_client import DriveLink
 from live import ssh_options
 from mission import FAILURES, POLICIES, parse
 
 ACTIVE = ('running', 'waiting', 'paused', 'stopping')
-VERSION = 1
+VERSION = 2
 
 
 class MissionLink(QObject):
-    def __init__(self, window):
+    def __init__(self, window, manual=False):
         super().__init__(window)
         self.ui = window
+        self.initial_manual = manual
+        self.owner = uuid.uuid4().hex
+        self.drive = DriveLink(window, self)
+        self.requested = ''
         self.proc = self.plan = None
         self.status = {}
         self.error = ''
         self.buf = bytearray()
         self.last = self.retry = self.opened = 0.
         self.closed = False
+        self.last_echo = 0.
 
     @property
     def active(self):
@@ -45,6 +52,8 @@ class MissionLink(QObject):
                    '&& exec python3 -u -m ugv_bringup.mission_relay')
         if start:
             command += ' --start'
+            if self.initial_manual:
+                command += ' --manual'
         args.append(shlex.join(['docker','exec','-i','ugv_brain','bash','-c',command]))
         proc = self.proc = QProcess(self)
         proc.readyReadStandardOutput.connect(lambda: self.read(proc))
@@ -52,12 +61,16 @@ class MissionLink(QObject):
         proc.finished.connect(lambda *_: self.end(proc))
         proc.errorOccurred.connect(lambda *_: self.end(proc))
         proc.start('ssh', args)
+        hello = dict(version=VERSION, action='hello', owner=self.owner, resume=self.drive.armed)
+        proc.write((json.dumps(hello)+'\n').encode())
 
     def end(self, proc):
         if self.proc is proc:
             self.proc = None
+            self.drive.lost()
+            self.requested = ''
             self.retry = time.monotonic()+1.5
-            self.error = self.error or 'Mission link closed'
+            self.error = self.error or 'Control link closed'
             proc.deleteLater()
 
     def stderr(self, proc):
@@ -74,6 +87,9 @@ class MissionLink(QObject):
             self.open()  # only reattach, never start a new launch or resume a run
 
     def close(self):
+        if self.ui.controller:
+            self.drive.stop('Control disconnected')
+            self.ui.controller = None
         self.closed = True
         if self.proc:
             proc = self.proc
@@ -83,7 +99,7 @@ class MissionLink(QObject):
                 proc.waitForFinished(300)
 
     def read(self, proc):
-        if proc is not self.proc:
+        if self.closed or proc is not self.proc:
             return
         self.buf.extend(bytes(proc.readAllStandardOutput()))
         while b'\n' in self.buf:
@@ -93,7 +109,7 @@ class MissionLink(QObject):
             try:
                 self.accept(json.loads(line))
             except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
-                self.error = 'Invalid mission status. Check console and rover versions.'
+                self.error = 'Check versions. Both laptop and Pi need the shared controller.'
                 self.last = 0.
                 proc.kill()
                 return
@@ -110,6 +126,17 @@ class MissionLink(QObject):
             raise ValueError('Invalid mission status')
         if self.last and packet['ticket'] <= self.status['ticket']:
             return
+        mode, switching = packet['mode'], packet['switching']
+        if mode not in ('manual', 'mission') or switching not in ('', 'manual', 'mission'):
+            raise ValueError('Invalid drive mode')
+        manual = mode == 'manual' and not switching
+        if manual:
+            d = packet['drive']
+            if (d['ticket'] != packet['ticket'] or any(type(d[k]) is not bool
+                    for k in ('armed','paused','ready')) or packet['state'] in ('running','waiting','stopping')):
+                raise ValueError('Invalid manual status')
+        if packet.get('relative') is not None and type(packet['relative']) not in (int,float):
+            raise ValueError('Invalid remaining motion')
         plan = self.plan
         if not self.last or packet['revision'] != self.status['revision']:
             plan = packet['plan']
@@ -134,9 +161,25 @@ class MissionLink(QObject):
                              + (packet['reason'] or packet['last_failure']))
         self.status, self.error = packet, str(packet['error'])
         self.last = time.monotonic()
-        self.send('heartbeat')
+        if manual:
+            self.ui.controller = self.drive
+            self.drive.accept(d)
+        elif self.ui.controller:
+            self.drive.deselect()
+            self.ui.controller = None
+        if self.requested and not switching and (self.requested == mode or self.error):
+            if self.requested == mode:
+                self.ui.live_action('Monitor' if manual else 'Missions')
+                if manual:
+                    self.ui.setFocus()
+            self.requested = ''
+        # Manual intent already keeps the relay alive. Avoid doubling the
+        # upstream packet rate during a drive, especially on a weak link.
+        if not manual or self.last-max(self.drive.sent, self.last_echo) > .5:
+            self.send('heartbeat')
+            self.last_echo = self.last
 
-    def send(self, action, plan=None):
+    def send(self, action, plan=None, intent=None):
         if not self.online:
             return False
         s = self.status
@@ -144,8 +187,14 @@ class MissionLink(QObject):
                    epoch=s['epoch'], action=action)
         if plan is not None:
             msg['plan'] = plan
+        if intent is not None:
+            msg['intent'] = intent
         raw = (json.dumps(msg, allow_nan=False, separators=(',', ':'))+'\n').encode()
         if len(raw) > 65536 or self.proc.bytesToWrite() > 65536:
             self.error = 'Mission channel congested'
             return False
-        return self.proc.write(raw) == len(raw)
+        if self.proc.write(raw) != len(raw):
+            return False
+        if action in ('manual', 'mission'):
+            self.requested = action
+        return True

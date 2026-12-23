@@ -66,7 +66,6 @@ import time
 # DEFAULT_DIST_SCALE was previously a local constant at line 56.
 # Topic and frame constants prevent typo-induced silent failures.
 from ugv_bringup.drive_policy import Gate
-from ugv_bringup.manual_input import ManualInput
 from ugv_bringup.pi_health import PowerMonitor
 from ugv_bringup.utils import constants
 from ugv_bringup.utils.math_helpers import euler_to_quaternion
@@ -186,7 +185,6 @@ class UGVSerialBridge(Node):
             self.get_logger().error(f'Could not open serial port: {e}')
             raise
 
-        self.manual = ManualInput(self.gate) if self.gate.manual else None
         self.power = PowerMonitor()
         self.get_logger().info(f'Unified drive controller: {mode}, waiting for local safety data')
 
@@ -263,7 +261,7 @@ class UGVSerialBridge(Node):
 
         # --- TIMER ---
         # 20Hz Control Loop (Reads serial + Publishes TF + Writes serial)
-        if mode == 'mission':
+        if mode in ('mission', 'manual'):
             from ugv_bringup.mission_runtime import MissionRuntime
             self.mission = MissionRuntime(self)
         self.timer = self.create_timer(0.05, self.control_loop)
@@ -531,8 +529,6 @@ class UGVSerialBridge(Node):
 
     def send_motor_command(self):
         # No other timer, transport or caller can keep an expired target alive.
-        if self.manual:
-            self.manual.update()
         if self.mission:
             self.mission.update(time.monotonic())
         now = time.monotonic()
@@ -566,8 +562,6 @@ class UGVSerialBridge(Node):
             self.ser.close()
             if self.mission:
                 self.mission.close()
-            if self.manual:
-                self.manual.close()
 
     def _write_target(self):
         # Final direction check, before the original rate limiter and mixer.

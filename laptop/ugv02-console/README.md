@@ -41,6 +41,16 @@ The equivalent console arguments after pre-flight are `--missions --live`.
 The always-visible strip controls the uploaded plan. Preview controls affect
 the local diagram. The legacy terminal executor ignores the policy comments.
 
+## Switch control in the live console
+
+Both `ugvsession gui drive` and `ugvsession gui missions --live` use one
+session and select the initial mode only when starting a new launch. Use
+**Take manual control** to stop, cancel navigation and open Monitor with
+drive locked. Arm deliberately and reposition. **Mission control** stops
+manual driving. You can now retry, finish a relative move, skip, restart
+or abort without losing the map. See the [handover guide](../../docs/operator_console.md#switch-control-without-losing-the-map).
+Upgrade the Pi and workstation to M3.5 together.
+
 ## Changes on 23 December
 
 | Area | Current behaviour |
@@ -52,11 +62,11 @@ the local diagram. The legacy terminal executor ignores the policy comments.
 
 ## Manual driving on the real rover
 
-The three modes are separate. `python3 console.py` opens the offline demo, `--live` opens a read-only monitor, and `--drive` opens **manual driving with the controls locked**.
+`python3 console.py` opens the offline demo, `--live` opens a read-only monitor, and `--drive` opens the shared console.
 
-Run `ugvsession gui drive` from any directory. It runs the pre-flight check, starts the container if needed and opens the console locked. To launch directly from this folder, run `ugvsession check` followed by `python3 console.py --drive`.
+Run `ugvsession gui drive` from any directory. It runs the pre-flight check, starts the container if needed and starts a new session locked. To launch directly from this folder, run `ugvsession check` followed by `python3 console.py --drive`.
 
-The app attaches to an existing compatible manual session or starts the installed SLAM launch in manual mode if idle. It refuses to replace a regular launch. If the regular stack is already running, coordinate with other operators before stopping it with `ugvsession stop`. Save any required map before stopping a launch. Once the stack is idle, run `ugvsession gui drive`. One console can drive at a time. Additional viewers can use `ugvsession gui live`.
+The app attaches to an existing shared console session or starts the installed SLAM launch in manual mode if idle. It refuses to replace a regular launch. If the regular stack is already running, coordinate with other operators before stopping it with `ugvsession stop`. Save any required map before stopping a launch. Once the stack is idle, run `ugvsession gui drive`. One console can drive at a time. Additional viewers can use `ugvsession gui live`.
 
 1. Follow the [first drive procedure](../../docs/operator_console.md#first-manual-drive). Secure the chassis with the tracks off the ground. Keep a physical means of cutting motor power within reach. Check both the camera and the actual space around the rover.
 2. Focus **Monitor** and wait for the **Arm drive** button. Click it deliberately, then wait for **Drive armed**. Arming alone requests zero velocity.
@@ -66,7 +76,7 @@ The app attaches to an existing compatible manual session or starts the installe
 
 ### When the controls disarm
 
-Within a manual session, **Drive locked** means you need to click **Arm drive** again. Only these events disarm the controls.
+Within a manual session, **Drive locked** means you need to click **Arm drive** again. Switching to mission control disarms manual drive. The following events also disarm it.
 
 - Switching away from the console window, including minimising it.
 - Opening **Missions**, **Sensors** or **Session**, including through a detail view.
@@ -116,7 +126,7 @@ python3 console.py --live
 
 Omit `--live` for the offline simulator. Its **Live monitor** button switches to the rover. **Disconnect** closes the camera and telemetry readers and returns to simulation.
 
-**The monitor is read-only.** It has no ROS command publisher or goal action client. Use the separate manual launch for real movement. Closing this window leaves ROS and the camera server running. When everyone is finished with the rover, `ugvsession stop` stops the shared launch. It leaves the Pi powered on.
+**The monitor is read-only.** It has no ROS command publisher or goal action client. Use the shared console for real movement. Closing this window leaves ROS and the camera server running. When everyone is finished with the rover, `ugvsession stop` stops the shared launch. It leaves the Pi powered on.
 
 ### What the tabs show
 
@@ -199,18 +209,18 @@ The [standard launcher](../../laptop/ugvsession) remains available separately.
 
 | Standard window | Integrated console |
 |---|---|
-| Launch and log | `--drive` starts or attaches to the compatible manual launch. **Session** lists the active nodes and connection events. Use `ugvsession stop` to end the launch. |
+| Launch and log | `--drive` starts or attaches to the shared console launch. **Session** lists the active nodes and connection events. Use `ugvsession stop` to end the launch. |
 | ROS dashboard and Pi health | **Monitor** summarises proximity, power and health. **Sensors** and **Session** show details. Park before opening either tab. |
 | WASD teleop | Hold a direction on **Monitor** in manual mode. Other velocity publishers inhibit this mode. |
 | RViz | The GUI overlays laser hits and pose on the map. Use RViz for costmaps and detailed diagnostics. |
-| Goals and missions | Use a dedicated live mission session for onboard execution. The manual drive window only previews missions. Save maps and pose graphs from the container shell. |
+| Goals and missions | Use **Mission control** for onboard execution. **Take manual control** pauses the plan. Save maps and pose graphs from the container shell. |
 | Camera | The GUI embeds RTSP over TCP. The standard browser uses WebRTC. |
 
 ## Files and checks
 
 - [Operator guide](../../docs/operator_console.md) covers the daily operating procedure and troubleshooting.
 - `console.py` handles startup, keys, pointer and window events. `ui.py`, `live_ui.py`, `instruments.py` and `paint.py` draw the interface.
-- `drive_client.py` sends requests to the installed [relay](../../ugv_bot/src/ugv_bringup/ugv_bringup/drive_relay.py). The rover's [drive policy](../../ugv_bot/src/ugv_bringup/ugv_bringup/drive_policy.py) applies to both manual and ROS motion.
+- `drive_client.py` sends manual requests through `mission_client.py` to the installed [relay](../../ugv_bot/src/ugv_bringup/ugv_bringup/mission_relay.py). The rover's [drive policy](../../ugv_bot/src/ugv_bringup/ugv_bringup/drive_policy.py) applies to both manual and ROS motion.
 - `live.py`, `ros_reader.py` and `host_reader.py` provide live data. `video.py` manages the FFmpeg child process.
 - `mission_client.py` and `mission_dock.py` handle the supervisor connection and live controls.
 - `mission.py` reads and validates the text format. `mission_preview.py` models nominal motion, waits and playback. `mission_ui.py` and `mission_map.py` implement the editor and route canvas. The offline tests compare the bundled examples and preview constants with the checkout.

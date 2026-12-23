@@ -9,7 +9,7 @@ from PyQt6.QtCore import QEvent, Qt, QPointF
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtTest import QTest
 from model import PROFILES
-from drive_client import DriveLink
+from mission_client import MissionLink
 from console import Console
 
 APP = QApplication.instance() or QApplication([])
@@ -24,10 +24,16 @@ class LocalControls(unittest.TestCase):
         APP.processEvents()
         self.out=[]
         self.obj=Mock()
-        with patch('live.Reader.open'), patch('video.Camera.open',lambda c:setattr(c,'state','connecting')), patch('drive_client.DriveLink.open'):
+        with patch('live.Reader.open'), patch('video.Camera.open',lambda c:setattr(c,'state','connecting')), patch.object(MissionLink,'open'):
             self.w.connect_live(manual=True)
+        self.link = self.w.mission_link
+        self.obj.bytesToWrite.return_value = 0
+        self.link.proc = self.obj
+        self.link.accept(dict(version=2, mode='manual', switching='', state='idle', plan=None,
+                              revision='unit', epoch=0, step=0, lap=1, reason='', inhibit='',
+                              ticket=12, error='', last_failure='', drive=dict(ticket=12, ready=True,
+                                                                             armed=False, paused=False)))
         self.c=self.w.controller
-        self.c.proc=self.obj
         self.c.send=lambda intent:self.out.append(intent) or True
         self.c.last=self.c.sent=self.w.camera.last=t=time.monotonic()
         self.w.camera.state='live'
@@ -40,7 +46,7 @@ class LocalControls(unittest.TestCase):
         APP.processEvents()
 
     def tearDown(self):
-        self.c.proc=None
+        self.link.proc=None
         self.w.close()
         APP.processEvents()
 
@@ -189,13 +195,13 @@ class LocalControls(unittest.TestCase):
     def test_radio_loss_and_reconnect(self):
         self.arm()
         QTest.keyPress(self.w,Qt.Key.Key_A)
-        self.c.ended(self.obj)
+        self.link.end(self.obj)
         self.assertTrue(self.c.armed)
         self.assertFalse(self.c.key)
-        with patch.object(self.c,'open') as reconnect:
-            self.c.tick(self.c.retry+.1)
-            reconnect.assert_called_once_with(start=False)
-        self.c.proc = self.obj
+        with patch.object(self.link,'open') as reconnect:
+            self.link.tick(self.link.retry+.1)
+            reconnect.assert_called_once_with()
+        self.link.proc = self.obj
         self.status(paused=True,ready=False,why='Link closed')
         self.c.tick(time.monotonic())
         self.assertNotIn('NEUTRAL',self.out)
@@ -210,9 +216,9 @@ class LocalControls(unittest.TestCase):
 
     def test_focus_lost_while_offline_never_rearms(self):
         self.arm()
-        self.c.ended(self.obj)
+        self.link.end(self.obj)
         APP.sendEvent(self.w,QEvent(QEvent.Type.WindowDeactivate))
-        self.c.proc = self.obj
+        self.link.proc = self.obj
         self.status(paused=True,why='Link closed')
         self.assertFalse(self.c.armed)
         self.assertEqual(self.out,['ARM','STOP'])
@@ -232,15 +238,16 @@ class LocalControls(unittest.TestCase):
 
     def test_no_uploaded_controller_or_laptop_power_gate(self):
         import json
-        from drive_client import DriveLink
-        transport = DriveLink(self.w)
-        with patch('drive_client.QProcess') as process:
+        transport = MissionLink(self.w, manual=True)
+        with patch('mission_client.QProcess') as process:
             transport.open(start=True)
             args = process.return_value.start.call_args.args[1]
-            self.assertIn('ugv_bringup.drive_relay', args[-1])
+            self.assertIn('ugv_bringup.mission_relay --start --manual', args[-1])
             self.assertNotIn('python3 -u -c', args[-1])
             data = json.loads(process.return_value.write.call_args.args[0])
-            self.assertEqual(set(data), {'protocol','owner','resume','start'})
+            self.assertEqual(set(data), {'version','owner','resume','action'})
+            self.assertEqual(data['action'], 'hello')
+            self.assertFalse(data['resume'])
         self.w.live.expire('host')
         self.arm()
         self.c.tick(time.monotonic())

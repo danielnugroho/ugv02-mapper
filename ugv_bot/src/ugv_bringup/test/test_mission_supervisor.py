@@ -4,6 +4,9 @@ import unittest
 from collections import deque
 from types import SimpleNamespace
 
+from ugv_bringup.drive_policy import Gate
+from ugv_bringup.manual_input import ManualInput
+from ugv_bringup.utils import constants as c
 from ugv_bringup.mission_supervisor import Supervisor, validate
 from ugv_bringup.mission_transport import MissionSocket
 
@@ -195,8 +198,8 @@ class Sequencing(unittest.TestCase):
         self.assertEqual(self.s.skipped,1)
 
     def test_no_replayed_start_or_stale_heartbeat(self):
-        ch = SimpleNamespace(supervisor=self.s, tickets=deque([10000000]), error='')
-        msg = dict(version=1,ticket=10000000,revision=self.s.revision,epoch=self.s.epoch,
+        ch = SimpleNamespace(supervisor=self.s, manual=SimpleNamespace(owner='unit'), tickets=deque([10000000]), error='')
+        msg = dict(version=2,ticket=10000000,revision=self.s.revision,epoch=self.s.epoch,
                    action='stage',plan=plan([['D',1.]]))
         MissionSocket.receive(ch,msg,self.now)
         with self.assertRaises(ValueError):
@@ -207,8 +210,9 @@ class Sequencing(unittest.TestCase):
             MissionSocket.receive(ch,msg,self.now)
         self.tick(.3,False)
         msg.update(action='heartbeat')
-        with self.assertRaises(ValueError):
-            MissionSocket.receive(ch,msg,self.now+1.)
+        deadline = self.s.link_until
+        MissionSocket.receive(ch,msg,self.now+1.)
+        self.assertEqual(self.s.link_until, deadline)
         self.tick(.8,False)
         self.assertEqual(self.s.state,'stopping')
         self.assertEqual(self.io.target,(0.,0.))
@@ -225,3 +229,248 @@ class Sequencing(unittest.TestCase):
         self.tick()
         self.assertEqual(self.s.state,'waiting')
         self.assertFalse(self.io.nav_busy)
+
+    def switch(self, mode):
+        self.s.request(mode,self.now)
+        self.assertEqual(self.s.switching,mode)
+        self.assertEqual(self.io.target,(0.,0.))
+        self.tick()
+        self.assertEqual(self.s.mode,mode)
+        self.assertFalse(self.s.switching)
+
+    def test_idle_and_staged_no_motion_or_automatic_run(self):
+        self.tick()
+        self.switch('manual')
+        with self.assertRaises(ValueError):
+            self.s.stage(plan([['D',1.]]))
+        self.switch('mission')
+        self.s.stage(plan([['D',1.]]))
+        revision = self.s.revision
+        self.switch('manual')
+        self.switch('mission')
+        self.assertEqual(self.s.state,'ready')
+        self.assertEqual(self.s.revision,revision)
+        self.assertEqual(self.io.target,(0.,0.))
+
+    def test_takeover_waits_for_terminal_goal_and_standstill_despite_radio_loss(self):
+        self.start([['G',1.,2.,-45]],'independent','skip')
+        self.s.request('manual',self.now)
+        self.assertTrue(self.io.cancelled)
+        self.s.lost(self.now)
+        self.tick(5.,False)
+        self.assertEqual(self.s.mode,'mission')
+        self.io.nav_busy = self.io.stationary = False
+        self.tick(.3,False)
+        for action in ('start','skip','restart','resume','mission','manual'):
+            with self.assertRaises(ValueError):
+                self.s.request(action,self.now)
+        self.io.stationary = True
+        self.tick(.3,False)
+        self.assertEqual((self.s.mode,self.s.state),('manual','paused'))
+        self.tick()
+        with self.assertRaises(ValueError):
+            self.s.request('resume',self.now)
+        self.io.pose = (2.,-4.,1.)
+        self.switch('mission')
+        self.tick(30.)
+        self.assertFalse(self.io.nav_busy)
+        self.s.request('resume',self.now)
+        self.tick()
+        self.assertEqual(self.io.goal,(1.,2.,-45))
+        self.assertTrue(self.io.nav_busy)
+
+    def test_manual_reverse_odometry_excluded_across_two_takeovers(self):
+        self.start([['D',-2.]])
+        self.io.pose = (-.8,0.,0.)
+        self.switch('manual')
+        self.assertAlmostEqual(self.s.status(self.now)['relative'],1.2)
+        self.io.pose = (3.,-1.,0.)
+        self.tick(70.)
+        self.switch('mission')
+        self.s.request('resume',self.now)
+        self.tick()
+        self.assertEqual(self.io.target,(-.30,0.))
+        self.io.pose = (2.,-1.,0.)
+        self.tick()
+        self.assertEqual(self.s.state,'running')
+        self.switch('manual')
+        self.assertAlmostEqual(self.s.relative,.2)
+        self.io.pose = (-2.,10.,0.)
+        self.switch('mission')
+        self.s.request('resume',self.now)
+        self.tick()
+        self.io.pose = (-2.2,10.,0.)
+        self.tick()
+        self.tick()
+        self.assertEqual(self.s.state,'completed')
+
+    def test_turn_takeover_wrap_and_full_retry(self):
+        for action in ('resume','retry'):
+            self.setUp()
+            self.io.pose = (0.,0.,math.radians(170))
+            self.start([['T',-90]])
+            self.io.pose = (0.,0.,math.radians(-160))
+            self.switch('manual')
+            self.assertAlmostEqual(self.s.relative,60.)
+            self.io.pose = (5.,4.,0.)
+            self.switch('mission')
+            self.s.request(action,self.now)
+            self.tick()
+            self.assertGreater(self.io.target[1],0.)
+            self.io.pose = (5.,4.,math.radians(60))
+            self.tick()
+            self.assertEqual(self.s.state,'stopping' if action=='resume' else 'running')
+            self.assertEqual(self.s.row,['T',-90])
+
+    def test_manual_pause_time_and_wait_are_preserved(self):
+        self.start([['P',5.],['W',0.]])
+        self.tick(2.)
+        self.switch('manual')
+        self.tick(15.)
+        self.switch('mission')
+        self.s.request('resume', self.now)
+        self.tick()
+        self.tick(2.)
+        self.assertEqual(self.s.state,'running')
+        self.tick(1.)
+        self.tick()
+        self.tick()
+        self.assertEqual(self.s.state,'waiting')
+        self.switch('manual')
+        self.switch('mission')
+        self.s.request('resume',self.now)
+        self.tick()
+        self.assertEqual(self.s.state,'waiting')
+        self.s.request('continue',self.now)
+        self.tick()
+        self.assertEqual(self.s.state,'completed')
+
+    def test_speed_skip_and_restart_from_step_one(self):
+        self.start([['S',.17],['D',1.],['W',0.]])
+        self.tick()
+        self.tick()
+        self.assertEqual(self.io.target,(.17,0.))
+        self.switch('manual')
+        self.switch('mission')
+        self.assertEqual(self.s.speed,.17)
+        self.s.request('skip',self.now)
+        self.tick()
+        self.tick()
+        self.assertEqual((self.s.skipped,self.s.state),(1,'waiting'))
+        self.switch('manual')
+        self.switch('mission')
+        self.s.request('restart',self.now)
+        self.assertEqual((self.s.index,self.s.lap,self.s.speed,self.s.skipped),(0,1,.30,0))
+        self.assertFalse(self.s.last_failure)
+
+    def test_takeover_during_settle_cannot_repeat_finished_goal(self):
+        self.start([['G',1.,2.],['W',0.]])
+        self.io.result,self.io.nav_busy = 'success',False
+        self.tick()
+        self.switch('manual')
+        self.switch('mission')
+        self.assertTrue(self.s.deferred)
+        for action in ('skip','retry'):
+            with self.assertRaises(ValueError):
+                self.s.request(action,self.now)
+        self.s.request('resume',self.now)
+        self.tick()
+        self.tick()
+        self.assertFalse(self.io.nav_busy)
+        self.assertEqual(self.s.state,'waiting')
+
+    def test_takeover_during_abort_stays_aborted(self):
+        self.start([['D',1.]])
+        self.s.request('abort',self.now)
+        self.switch('manual')
+        self.switch('mission')
+        self.assertEqual(self.s.state,'aborted')
+        with self.assertRaises(ValueError):
+            self.s.request('resume',self.now)
+
+
+class ConsoleOwnership(unittest.TestCase):
+    def setUp(self):
+        self.io = FakeIO()
+        self.gate = self.io.gate = Gate(c,'manual')
+        self.s = Supervisor(self.io,'manual')
+        self.now = 10.
+        self.io.brake = self.brake
+        self.io.still = lambda now: self.gate.get("moving", now) is False
+        self.sock = object.__new__(MissionSocket)
+        self.sock.manual = ManualInput(self.gate)
+        self.sock.supervisor = self.s
+        self.sock.peer = None
+        self.sock.sent = 0.
+        self.sock.tickets = deque()
+        self.sock.manual.attach('a'*32, False)
+        self.tick()
+
+    def brake(self):
+        self.gate.lock('')
+        self.gate.owner = None
+        self.gate.inputs.pop('moving',None)
+
+    def tick(self, dt=.05, moving=False):
+        self.now += dt
+        for key, value in dict(moving=moving, power=0, chassis=12., laser_front=True,
+                               laser_rear=True, sonar_front=True, front=1., rear=1.,
+                               left_sonar=1., right_sonar=1.).items():
+            self.gate.sample(key,value,self.now)
+        self.s.tick(self.now)
+        self.sock.report(self.now)
+        ticket = int(self.now*1e6)
+        if self.gate.manual and not self.s.switching:
+            self.gate.status(self.now)
+        self.sock.tickets.append(ticket)
+        self.packet = dict(version=2,ticket=ticket,revision=self.s.revision,epoch=self.s.epoch)
+
+    def send(self, action='drive', **kwargs):
+        self.sock.receive(dict(self.packet, action=action, **kwargs), self.now)
+
+    def test_delay_and_owner_change_cannot_restore_drive(self):
+        self.send(intent='ARM')
+        self.tick()
+        self.send(intent='W')
+        self.assertEqual(self.gate.check(self.now),(.30,0.))
+        old = dict(self.packet,action='drive',intent='W')
+        self.send('mission')
+        self.assertFalse(self.gate.armed)
+        self.tick(.3,moving=True)
+        self.assertEqual(self.s.switching,'mission')
+        with self.assertRaises(ValueError):
+            self.send(intent='ARM')
+        self.tick()
+        self.assertFalse(self.gate.manual)
+        with self.assertRaises(ValueError):
+            self.send(intent='W')
+        self.send('manual')
+        self.tick(.3)
+        self.assertTrue(self.gate.manual)
+        self.assertFalse(self.gate.armed)
+        with self.assertRaises(ValueError):
+            self.sock.receive(old,self.now)
+        self.send(intent='ARM')
+        self.tick()
+        self.send(intent='W')
+        self.sock.manual.drop()
+        self.assertTrue(self.gate.paused)
+        self.sock.manual.attach('b'*32,True)
+        self.assertFalse(self.gate.armed)
+        self.assertEqual(self.gate.check(self.now),(0.,0.))
+
+    def test_disconnect_in_handover_never_transfers_consent(self):
+        self.send(intent='ARM')
+        self.tick()
+        self.send(intent='A')
+        self.send('mission')
+        self.sock.manual.drop()
+        self.s.lost(self.now)
+        self.tick(.3)
+        self.assertFalse(self.gate.manual or self.gate.armed)
+        self.sock.manual.attach('a'*32,True)
+        self.send('manual')
+        self.tick(.3)
+        self.assertFalse(self.gate.armed)
+        self.send(intent='W')
+        self.assertEqual(self.gate.check(self.now),(0.,0.))

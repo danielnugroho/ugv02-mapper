@@ -1,98 +1,34 @@
 """Manual console. Keep operator consent separate from permission to move."""
-import json
-import shlex
 import time
-import uuid
-from PyQt6.QtCore import QObject, QProcess
+from PyQt6.QtCore import QObject
 
-from live import ssh_options
 from model import PROFILES  # Only the six key names travel to the rover.
 
 
 class DriveLink(QObject):
-    def __init__(self, window):
-        super().__init__(window)
+    def __init__(self, window, link):
+        super().__init__(link)
+        self.link = link
         self.ui = window
         self.link_timeout = .5  # UI fallback until the controller reports its lease.
-        self.owner = uuid.uuid4().hex
-        self.proc = None
         self.state = {}
         self.key = self.problem = self.hold_reason = ''
         self.armed = self.neutral_sent = False
         self.pending = self.last = self.sent = 0.
-        self.retry = self.opened = 0.
-        self.linked = self.closed = False
-        self.buf = bytearray()
         self.reported_ready = False
 
-    def open(self, start=False):
-        self.problem = ''
-        self.last = self.sent = self.pending = 0.
-        self.retry = 0.
-        self.opened = time.monotonic()
+    def lost(self):
+        self.hold('Drive link lost', brake=False)
         self.state = {}
-        self.buf.clear()
-        try:
-            args = ssh_options(self.ui.host)
-        except ValueError as exc:
-            self.problem = str(exc)
-            return
-        args.append(shlex.join(['docker', 'exec', '-i', 'ugv_brain', 'bash', '-c',
-                'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash '
-                '&& exec python3 -u -m ugv_bringup.drive_relay']))
-        proc = self.proc = QProcess(self)
-        proc.readyReadStandardOutput.connect(lambda: self.read(proc))
-        proc.readyReadStandardError.connect(lambda: self.stderr(proc))
-        proc.finished.connect(lambda *_: self.ended(proc))
-        proc.errorOccurred.connect(lambda *_: self.ended(proc))
-        proc.start('ssh',args)
-        init = dict(protocol=1, start=start, owner=self.owner, resume=self.armed)
-        proc.write((json.dumps(init)+'\n').encode())
+        self.last = self.pending = 0.
+        self.neutral_sent = False
 
-    def stderr(self,proc):
-        if proc is self.proc:
-            lines = bytes(proc.readAllStandardError()).decode(errors='replace').strip().splitlines()
-            if lines:
-                self.problem = lines[-1][:150]
-
-    def ended(self,proc):
-        if proc is self.proc:
-            self.proc = None
-            self.state = {}
-            self.last = self.pending = 0.
-            self.neutral_sent = False
-            self.problem = self.problem or 'Drive link closed'
-            self.hold('Drive link lost', brake=False)
-            if self.linked and not self.closed:
-                self.retry = time.monotonic() + 1.5
-            proc.deleteLater()
-
-    def read(self,proc):
-        if proc is not self.proc:
-            return
-        self.buf.extend(bytes(proc.readAllStandardOutput()))
-        while b'\n' in self.buf:
-            line,_,self.buf=self.buf.partition(b'\n')
-            if not line.startswith(b'{'):
-                continue
-            try:
-                state = json.loads(line)
-                if 'error' in state:
-                    self.problem = str(state['error'])
-                    self.ui.live.log('Control',self.problem)
-                    self.hold('Control unavailable', brake=False)
-                    return
-                if (type(state['ticket']) is not int or type(state['armed']) is not bool
-                        or type(state['paused']) is not bool or type(state['ready']) is not bool):
-                    raise ValueError
-            except (KeyError,TypeError,ValueError):
-                self.hold('Invalid drive status')
-                continue
-            self.accept(state)
-        if len(self.buf)>4096:
-            self.buf.clear()
-            self.hold('Invalid drive data')
-        self.ui.update()
+    def deselect(self):
+        self.stop('Changing control', notify=False)
+        self.problem = ''
+        self.state = {}
+        self.last = 0.
+        self.reported_ready = False
 
     def accept(self, state):
         now = time.monotonic()
@@ -101,7 +37,6 @@ class DriveLink(QObject):
         if self.armed and self.last and now-self.last >= self.link_timeout:
             self.hold('Drive link delayed')
         self.last = now
-        self.linked = True
         self.state = state
         if 0 < state.get('lease', 0) <= 1:
             self.link_timeout = state['lease']
@@ -142,7 +77,9 @@ class DriveLink(QObject):
         # Display-only ROS traffic and normal frame jitter do not gate the
         # controls. The bridge independently verifies local safety sensors.
         a = self.ui
-        if not self.proc or not self.last or time.monotonic()-self.last >= self.link_timeout:
+        if self.link.requested:
+            return 'Changing control'
+        if not self.link.online or not self.last or time.monotonic()-self.last >= self.link_timeout:
             return 'Waiting for drive link'
         if not self.state.get('ready'):
             return self.state.get('inhibit') or 'Waiting for rover'
@@ -156,13 +93,12 @@ class DriveLink(QObject):
         return self.focus_issue() or self.unavailable() or self.hold_reason
 
     def send(self, intent):
-        if not self.proc:
+        if not self.link.online:
             return False
-        data = (json.dumps([self.state.get('ticket',-1),intent])+'\n').encode()
-        if self.proc.bytesToWrite() > 512 and intent not in ('STOP', 'BRAKE'):
+        if self.link.proc.bytesToWrite() > 512 and intent not in ('STOP', 'BRAKE'):
             return False
         self.sent = time.monotonic()
-        return self.proc.write(data)==len(data)
+        return self.link.send('drive', intent=intent)
 
     def log(self, reason):
         if self.ui.live:
@@ -191,7 +127,7 @@ class DriveLink(QObject):
         self.hold_reason = ''
         self.problem = reason
         self.clear_input()
-        if notify and self.proc and self.last:
+        if notify and self.last:
             self.send('STOP')
         if active:
             self.log('Disarmed · '+reason)
@@ -204,7 +140,7 @@ class DriveLink(QObject):
             self.hold_reason = reason
             self.neutral_sent = False
             self.log('Motion paused · '+reason)
-            if brake and self.proc and self.last:
+            if brake and self.last:
                 self.send('BRAKE')
 
     def move(self, key):
@@ -225,17 +161,9 @@ class DriveLink(QObject):
                 self.hold('Link unavailable')
 
     def tick(self, now):
-        if self.closed:
-            return
         if (self.armed or self.pending) and self.focus_issue():
             self.stop(self.focus_issue())
-        if not self.proc:
-            if self.retry and now >= self.retry:
-                self.open(start=False)
-            return
-        if (self.last and now-self.last > 4.) or (not self.last and now-self.opened > 22.):
-            self.hold('Drive link lost')
-            self.proc.kill()
+        if not self.link.proc:
             return
         if self.pending and now-self.pending > 1.:
             self.pending = 0.
@@ -259,20 +187,3 @@ class DriveLink(QObject):
             self.reported_ready = True
             self.ui.live.log('Control','Manual link ready. Drive is locked.')
             print('UGV02 manual link ready. Drive is locked until the operator arms it.',flush=True)
-        if now-self.sent > 1.:
-            self.proc.write(b'.\n')
-            self.sent = now
-
-    def close(self):
-        self.closed = True
-        self.stop('Control disconnected')
-        p, self.proc = self.proc, None
-        if p:
-            p.closeWriteChannel()
-            if not p.waitForFinished(350):
-                p.terminate()
-                if not p.waitForFinished(200):
-                    p.kill()
-                    p.waitForFinished(250)
-            p.deleteLater()
-        self.deleteLater()
