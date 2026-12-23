@@ -46,7 +46,7 @@ ugvsession check
 python3 console.py --drive
 ```
 
-The app attaches to an existing compatible manual session or starts a temporary manual version of the installed SLAM launch if idle. It refuses to replace a regular launch. If the regular stack is already running, coordinate with other operators before stopping it with `ugvsession stop`. Once the stack is idle, reopen with `--drive`. Save any required map before stopping a launch. A single console at a time owns the manual socket. Additional monitors can use `--live`.
+The app attaches to an existing compatible manual session or starts the installed SLAM launch in manual mode if idle. It refuses to replace a regular launch. If the regular stack is already running, coordinate with other operators before stopping it with `ugvsession stop`. Once the stack is idle, reopen with `--drive`. Save any required map before stopping a launch. A single console at a time owns the manual socket. Additional monitors can use `--live`.
 
 1. Follow the [first drive procedure](../../docs/operator_console.md#first-manual-drive). Secure the chassis with the tracks off the ground. Keep a physical means of cutting motor power within reach. Check both the camera and the actual space around the rover.
 2. Focus **Monitor** and wait for the **Arm drive** button. Click it deliberately, then wait for **Drive armed**. Arming alone requests zero velocity.
@@ -83,13 +83,16 @@ The original serial bridge handles all normal transitions at 20 Hz, with the ins
 
 The terminal waits up to 0.6 s for another character because it cannot see a key release. The GUI sees the release directly. It maintains a held direction independently of keyboard repeat and requests zero on release. **Space**, **Esc**, **Stop motion**, a lock or a lost link bypass normal deceleration and clear the ramp on the next motor tick once the stop is detected. The rover continues checking clearance as the wheels ramp down.
 
-### What changes in a manual session
+### Onboard drive controller
 
-- `drive_relay.py` prepares a private directory in `/tmp/ugv02-manual-console` inside `ugv_brain`. It copies the installed SLAM launch description, changes only the bridge entry point and clearance topic routing, and leaves the normal package and both Git checkouts unchanged. Startup logs go to `/root/ros2_ws/console-drive-launch-*.log`. No boot-time service is installed.
-- `manual_bridge.py` subclasses the original serial bridge. The control path is a dedicated SSH connection to a container-local Unix socket. The bridge accepts one client and the six profiles above. Nav2, missions and other ROS `/cmd_vel` publishers cannot drive in this mode. Their velocity traffic instead inhibits manual control. **Observed /cmd_vel** shows those external messages, separate from the private stick requests.
-- The bridge reads LiDAR and ultrasonic flags separately and combines them with the independent distance readings. Forward and arcs require front clearance, reversing requires rear clearance, and a pivot requires both. The right antenna return remains visible. This mode leaves the existing laser exclusions unchanged and adds no side masking.
-- The GUI and bridge share a **500 ms command timeout** in `drive_policy.py`. The rover counts from the latest accepted rover-issued timestamp. If renewals stop, the next motor tick at or after expiry resets the target and ramp state to zero. The controls stay armed and require a fresh input after recovery. Expired movement packets cannot extend the deadline. The separate 450 ms limit for local safety sensor readings is unchanged.
-- **This is a software stop.** It depends on a functioning Pi, motor loop, serial connection and ESP32. It cannot guarantee a stop if the bridge or hardware itself freezes. No independent hardware emergency stop was added. Automated checks on the live rover left the drive locked. The operator tested the manual controls separately.
+The [controller](../../docs/drive_controller.md) lives in the Pi's installed
+`ugv_bringup` package. Update and rebuild the Pi before starting manual
+mode with this console. The SSH connection starts the installed relay,
+which accepts data only. The console sends key and stick requests. The
+bridge checks power, command age, sensor freshness, directional clearance
+and competing inputs in both modes. The GUI handles focus, key release,
+operator stops and video availability. All stops depend on functioning
+hardware. Keep an independent means of cutting motor power within reach.
 
 ## Open the read-only monitor
 
@@ -106,7 +109,7 @@ Omit `--live` for the offline simulator. Its **Live monitor** button switches to
 ### What the tabs show
 
 - **Monitor** displays the RTSP camera, SLAM occupancy grid, laser hits projected with TF, measured odometry, map yaw, proximity, two batteries and host health. The heading dial uses ROS yaw, with zero along positive X. It is separate from magnetic heading. The map's offset is the difference between displayed XY coordinates in the map and odometry frames. It does not measure ground-truth position error.
-- **Sensors** shows detailed distances, chassis counters, IMU readings and feed ages. No recent velocity request is shown as a dash. The front and rear flags are shared by two publishers in this checkout. An observed block is held briefly so a second clear message cannot erase it immediately. A reported clear flag cannot certify clearance. Side warnings use 0.35 m as a display cue. They do not change the rover's control logic.
+- **Sensors** shows detailed distances, chassis counters, IMU readings and feed ages. No recent velocity request is shown as a dash. The Pi publishes combined clearance flags and the controller status. The observed ROS request is separate from the manual console input. Side warnings use 0.35 m as a display cue. They do not change the rover's control logic.
 - **Session** shows connection state, Pi diagnostics, detected ROS nodes and reconnect events. Detection of a node does not establish its lifecycle state. Time in the header is elapsed viewer time. In read-only mode, **Reconnect feeds** restarts the readers and camera. In manual mode it also reconnects to the existing bridge, with driving locked. It cannot start or upgrade a stopped bridge.
 
 ### Live data path
@@ -130,9 +133,9 @@ On 23 December 2026, a live comparison on the operator laptop matched identical 
 
 ### Controls and feeds
 
-On 23 December 2026, 48 offline tests passed on the operator workstation. With fresh sensor data, the simulated bridge accepted a command at age 499 ms and paused at 500 ms. A separate local relay test verified link loss, reconnection, standstill and the need for a new input. Live checks verified the camera, map, scan, pose, wheels, sonar, battery and Pi readings. The operator reported smoother driving after the timeout change. Physical stopping distance was not measured.
+On 23 December 2026, the offline suite checked both the rover policy and the console. With fresh sensor data, the simulated bridge accepted a command at age 499 ms and paused at 500 ms. A separate local relay test verified link loss, reconnection, standstill and the need for a new input. Live checks verified the camera, map, scan, pose, wheels, sonar, battery and Pi readings. The operator reported smoother driving after the timeout change. Physical stopping distance was not measured.
 
-From `laptop/ugv02-console`, run the offline tests without a display or a rover.
+Run [both suites](../../docs/drive_controller.md#offline-checks) for controller changes. From `laptop/ugv02-console`, run the GUI tests without a display or a rover.
 
 ```bash
 QT_QPA_PLATFORM=offscreen python3 -B -m unittest -v
@@ -180,7 +183,7 @@ Q and E request a one-sided pivot. The [serial bridge](../../ugv_bot/src/ugv_bri
 
 ## Standard launcher and GUI
 
-The console was checked against [ugv02-mapper at 662799e](https://github.com/danielnugroho/ugv02-mapper/tree/662799e73a73d42ec173e64b7b27b3772864abee). The [standard launcher](../../laptop/ugvsession) remains available separately.
+The [standard launcher](../../laptop/ugvsession) remains available separately.
 
 | Standard window | Integrated console |
 |---|---|
@@ -195,7 +198,7 @@ The console was checked against [ugv02-mapper at 662799e](https://github.com/dan
 
 - [Operator guide](../../docs/operator_console.md) covers the daily operating procedure and troubleshooting.
 - `console.py` handles startup, keys, pointer and window events. `ui.py`, `live_ui.py`, `instruments.py` and `paint.py` draw the interface.
-- `drive_client.py` and `drive_relay.py` carry operator input. `drive_policy.py` defines command expiry and clearance checks. `manual_bridge.py` connects them to the installed serial bridge.
+- `drive_client.py` sends requests to the installed [relay](../../ugv_bot/src/ugv_bringup/ugv_bringup/drive_relay.py). The rover's [drive policy](../../ugv_bot/src/ugv_bringup/ugv_bringup/drive_policy.py) applies to both manual and ROS motion.
 - `live.py`, `ros_reader.py` and `host_reader.py` provide live data. `video.py` manages the FFmpeg child process.
 - `model.py` simulates the demo. `workshop.png` is an AI-generated sample still. [CAMERA.md](CAMERA.md) records its origin.
-- Run the [offline checks](#controls-and-feeds) before changing the drive path. When updating a manual bridge, park, save the map, stop the old launch, then reopen the updated app with `--drive`.
+- Run the [offline checks](#controls-and-feeds) before changing the drive path. Park, save the map and stop the old launch before updating the rover controller and the console together.

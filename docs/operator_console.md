@@ -20,11 +20,13 @@ In a workstation terminal, change into `laptop/ugv02-console` from the repositor
 
 | Goal | Command | What happens |
 |---|---|---|
-| Drive and map | `python3 console.py --drive` | Starts a temporary manual SLAM launch if the stack is idle, or joins a compatible manual launch. Starts locked. |
+| Drive and map | `python3 console.py --drive` | Starts the installed SLAM launch in manual mode if the stack is idle, or joins a compatible manual launch. Starts locked. |
 | Observe a running launch | `python3 console.py --live` | Reads camera and telemetry. No motor or goal controls. |
 | Practise offline | `python3 console.py` | Opens the simulator with sample data. Mission previews are simulated. |
 
 If using the [single-file app](../laptop/ugv02-console/README.md#build-the-single-file-app), substitute `ugvconsole.pyz` for `console.py` in its directory. Live use requires Python 3.10+, PyQt6, OpenSSH, FFmpeg with H.264 decoding and access to the rover. The GUI runs on the workstation host. ROS 2 Jazzy runs inside the rover's `ugv_brain` container.
+
+The controller runs inside the installed rover package. Update both ends together. [Drive modes and safety checks](drive_controller.md) covers the onboard logic and ROS recovery.
 
 ### First manual drive
 
@@ -34,7 +36,7 @@ If using the [single-file app](../laptop/ugv02-console/README.md#build-the-singl
 4. Start `--drive`. Wait for live video, fresh safety readings and standstill. Focus **Monitor**, click **Arm drive** and wait for **Drive armed**. Arming alone requests zero motion.
 5. Try a short **W** press. Check that the wheels ramp down on release. Test **Space** before driving on the ground.
 
-Only one console can drive. Use `--live` for additional viewers. The manual bridge rejects other ROS velocity commands, including Nav2 and missions. Quit other teleop publishers even if idle. For autonomous driving, finish the manual session and start the standard stack with `ugvsession --no-teleop`.
+Only one console can drive. Use `--live` for additional viewers. The [onboard controller](drive_controller.md) in manual mode rejects other ROS velocity commands, including Nav2 and missions. Quit other teleop publishers even if idle. For autonomous driving, finish the manual session and start the standard stack with `ugvsession --no-teleop`.
 
 ## Drive and stop
 
@@ -80,9 +82,9 @@ Read the message under the stick first. **Session → Connection log** records t
 | **Waiting for camera** | Check the stream. Brief frame jitter leaves the drive armed. A failed stream pauses motion. The viewer retries automatically, or use **Retry camera**. |
 | **Waiting for standstill** or a named sensor | Let the wheels stop. If the message persists, inspect **Sensors** and check that the named feed is updating. |
 | **Front blocked** or **Rear blocked** | The drive is locked. Check the obstruction and clearance readings. Rear blockage prevents reverse and both pivots. Rearm only when you have a clear direction. |
-| **Other velocity source** | Quit terminal teleop and cancel any mission or Nav2 goal. The manual bridge treats even an idle velocity publisher as a conflict. |
+| **Other velocity source** | Quit terminal teleop and cancel any mission or Nav2 goal. The controller in manual mode treats even an idle velocity publisher as a conflict. |
 | **Chassis battery low** or **Pi power or thermal warning** | Park and check the two power systems and Pi health before continuing. |
-| **Manual bridge version differs** | Save any required map, stop the old launch and reopen the updated console with `--drive`. **Reconnect feeds** cannot replace the running bridge. |
+| **No manual socket** or missing `ugv_bringup.drive_relay` | Check `ugvsession status`. Save the map before stopping a different launch. [Update the Pi and rebuild](operations.md#7-updating-the-rover-software), then run the matching console with `--drive`. |
 
 The GUI normally renews control every 50 ms, including while idle. The **500 ms** clock starts when the rover issued the timestamp echoed by the last accepted command. It includes communication and processing in both directions. A delayed packet cannot extend its own deadline. The next motor tick at or after expiry commands zero. The **450 ms** check on local sensor readings is independent. A lost link can take time to detect, and physical stopping distance depends on the rover.
 

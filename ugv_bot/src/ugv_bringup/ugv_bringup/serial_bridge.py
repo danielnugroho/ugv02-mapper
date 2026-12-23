@@ -38,8 +38,8 @@ All cmd_vel commands are rate-limited before reaching the motors. Instead
 of jumping instantly from 0 to target speed, the velocity ramps at a
 bounded rate (ACCEL_LIMIT_LINEAR / ACCEL_LIMIT_ANGULAR from constants.py).
 This reduces motor current spikes, improves SLAM scan matching, and
-prevents wheel slip. The ramp is fast enough (~200ms for 0->0.3 m/s)
-that teleop feels responsive.
+prevents wheel slip. Only a protective stop bypasses the normal ramp.
+Both ROS and the console use the same safety checks and motor writer.
 
 Author: Daniel Nugroho
 Date: February 2026
@@ -50,7 +50,7 @@ from rclpy.node import Node
 from geometry_msgs.msg import Twist, TransformStamped, Quaternion
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
-from std_msgs.msg import String, Bool
+from std_msgs.msg import String, Bool, Float32
 from tf2_ros import TransformBroadcaster
 
 import serial
@@ -65,6 +65,10 @@ import time
 # Now imported from shared math_helpers to eliminate duplication.
 # DEFAULT_DIST_SCALE was previously a local constant at line 56.
 # Topic and frame constants prevent typo-induced silent failures.
+from ugv_bringup.drive_policy import Gate
+from ugv_bringup.manual_input import ManualInput
+from ugv_bringup.pi_health import PowerMonitor
+from ugv_bringup.utils import constants
 from ugv_bringup.utils.math_helpers import euler_to_quaternion
 from ugv_bringup.utils.constants import (
     DEFAULT_DIST_SCALE,             # Was hardcoded 0.001 at module level
@@ -77,9 +81,17 @@ from ugv_bringup.utils.constants import (
     TOPIC_ODOM_FILTERED,            # '/odometry/filtered'
     FRAME_ODOM,                     # 'odom'
     FRAME_BASE_LINK,                # 'base_link'
-    ACCEL_LIMIT_LINEAR,             # 1.5 m/s^2 - velocity ramp rate
-    ACCEL_LIMIT_ANGULAR,            # 3.0 rad/s^2 - velocity ramp rate
+    ACCEL_LIMIT_LINEAR,
+    ACCEL_LIMIT_ANGULAR,
 )
+
+
+def message_age(info):
+    """DDS source time includes queue/network delay. Use monotonic time thereafter."""
+    stamp = info.get('source_timestamp', 0)
+    age = (time.time_ns() - stamp) / 1e9
+    # A remote keyboard may lead the Pi slightly. Reject unsynchronised clocks.
+    return stamp, max(age, 0.) if stamp > 0 and age >= -.1 else -1.
 
 
 class UGVSerialBridge(Node):
@@ -157,13 +169,23 @@ class UGVSerialBridge(Node):
         else:
             self.get_logger().info('Heading correction: DISABLED')
 
+        mode = self.declare_parameter('drive_mode', 'ros').value
+        self.gate = Gate(constants, mode)
+        self.last_reason = ''
+        self.power_sample = None
+
         # --- SERIAL CONNECTION ---
         try:
-            self.ser = serial.Serial(self.port, self.baud, timeout=0.05)
+            self.ser = serial.Serial(self.port, self.baud, timeout=0.05,
+                                     write_timeout=.08, exclusive=True)
             self.get_logger().info(f'Connected to ESP32 on {self.port} @ {self.baud}')
         except serial.SerialException as e:
             self.get_logger().error(f'Could not open serial port: {e}')
-            self.ser = None
+            raise
+
+        self.manual = ManualInput(self.gate) if self.gate.manual else None
+        self.power = PowerMonitor()
+        self.get_logger().info(f'Unified drive controller: {mode}, waiting for local safety data')
 
         # --- PUBLISHERS ---
         self.pub_telem = self.create_publisher(String, TOPIC_TELEMETRY, 10)
@@ -177,10 +199,23 @@ class UGVSerialBridge(Node):
             self.tf_broadcaster = None
 
         # --- SUBSCRIBERS ---
-        self.sub_cmd = self.create_subscription(Twist, TOPIC_CMD_VEL, self.cmd_callback, 10)
-        self.sub_safe_f = self.create_subscription(Bool, TOPIC_SAFETY_FRONT, self.cb_safe_front, 10)
-        self.sub_safe_r = self.create_subscription(Bool, TOPIC_SAFETY_REAR, self.cb_safe_rear, 10)
-        
+        # The only public clearance flags are the result of sensor fusion.
+        self.pub_f = self.create_publisher(Bool, TOPIC_SAFETY_FRONT, 1)
+        self.pub_r = self.create_publisher(Bool, TOPIC_SAFETY_REAR, 1)
+        self.pub_state = self.create_publisher(String, 'safety/drive_state', 1)
+        for name, topic, cls in (
+            ('laser_front', 'safety/laser/front_clear', Bool),
+            ('laser_rear', 'safety/laser/rear_clear', Bool),
+            ('sonar_front', 'safety/sonar/front_clear', Bool),
+            ('front', constants.TOPIC_SAFETY_LIDAR_FRONT, Float32),
+            ('rear', constants.TOPIC_SAFETY_LIDAR_REAR, Float32),
+            ('left_sonar', constants.TOPIC_SAFETY_DIST_LEFT, Float32),
+            ('right_sonar', constants.TOPIC_SAFETY_DIST_RIGHT, Float32),
+        ):
+            self.create_subscription(cls, topic, self.sensor_callback(name), 1)
+        for topic in (TOPIC_CMD_VEL, 'drive/mission', 'drive/nav2', 'drive/behavior'):
+            self.create_subscription(Twist, topic, self.velocity_callback(topic), 1)
+
         # Subscribe to EKF-filtered odometry for heading correction
         # This gives us the fused yaw rate (more accurate than raw wheel odom)
         if self.heading_correction_enabled:
@@ -200,8 +235,8 @@ class UGVSerialBridge(Node):
         # Command State
         self.target_linear = 0.0
         self.target_angular = 0.0
-        self.front_clear = True
-        self.rear_clear = True
+        self.front_clear = False
+        self.rear_clear = False
         
         # Heading correction state
         # The actual yaw rate as reported by the EKF
@@ -227,16 +262,19 @@ class UGVSerialBridge(Node):
         # 20Hz Control Loop (Reads serial + Publishes TF + Writes serial)
         self.timer = self.create_timer(0.05, self.control_loop)
 
-    def cmd_callback(self, msg):
-        self.target_linear = msg.linear.x
-        self.target_angular = msg.angular.z
+    def sensor_callback(self, name):
+        def read(msg, info):
+            _, age = message_age(info)
+            self.gate.sample(name, msg.data, time.monotonic(), age)
+        return read
 
-    def cb_safe_front(self, msg): 
-        self.front_clear = msg.data
-        
-    def cb_safe_rear(self, msg): 
-        self.rear_clear = msg.data
-    
+    def velocity_callback(self, topic):
+        def receive(msg, info):
+            stamp, age = message_age(info)
+            self.gate.ros_command(topic, msg.linear.x, msg.angular.z, stamp,
+                                  time.monotonic(), age, self.count_publishers(topic))
+        return receive
+
     def ekf_odom_callback(self, msg):
         """
         Receive the EKF-filtered odometry to get the actual yaw rate.
@@ -254,6 +292,15 @@ class UGVSerialBridge(Node):
     def control_loop(self):
         if not self.ser: 
             return
+
+        # The monitor runs independently. Re-reading a cached result must
+        # never advance its freshness deadline.
+        sample = self.power.sample
+        if sample != self.power_sample:
+            self.power_sample = sample
+            stamp, flags = sample
+            now = time.monotonic()
+            self.gate.sample('power', flags, now, now - stamp)
 
         # 1. READ SERIAL (Robust Line Reader)
         if self.ser.in_waiting > 0:
@@ -277,6 +324,21 @@ class UGVSerialBridge(Node):
             data = json.loads(json_str)
         except json.JSONDecodeError:
             return
+
+        if data.get('T') == 1001:
+            now = time.monotonic()
+            try:
+                volts, left, right = (float(data[k]) for k in ('v', 'L', 'R'))
+                if not all(math.isfinite(x) for x in (volts, left, right)):
+                    raise ValueError
+                if 'odl' not in data or 'odr' not in data:
+                    raise ValueError
+            except (KeyError, TypeError, ValueError, OverflowError):
+                self.gate.sample('chassis', None, now)
+                self.gate.sample('moving', None, now)
+                return
+            self.gate.sample('chassis', volts / 100. if volts > 100 else volts, now)
+            self.gate.sample('moving', abs(left) >= .01 or abs(right) >= .01, now)
 
         # Extract Odom (Accumulated Distance)
         # Note: We apply the dist_scale here.
@@ -438,12 +500,48 @@ class UGVSerialBridge(Node):
         
         return correction
 
+    def stop_wheels(self):
+        self.target_linear = self.target_angular = 0.
+        self.ramped_linear = self.ramped_angular = 0.
+
     def send_motor_command(self):
-        # =====================================================================
-        # STEP 1: SAFETY LOGIC
-        # =====================================================================
-        # Start with what the caller (teleop, mission_executor, Nav2) wants.
-        # Safety overrides take priority over everything.
+        # No other timer, transport or caller can keep an expired target alive.
+        if self.manual:
+            self.manual.update()
+        now = time.monotonic()
+        g = self.gate
+        self.target_linear, self.target_angular = g.check(now)
+        self.front_clear, self.rear_clear = g.front_ok, g.rear_ok
+        if not g.armed or g.paused:
+            self.stop_wheels()
+        self._write_target()
+        g.track_ramp(self.ramped_linear, self.ramped_angular)
+        self.pub_f.publish(Bool(data=self.front_clear))
+        self.pub_r.publish(Bool(data=self.rear_clear))
+        reason = g.reason or g.fault(now)
+        if reason != self.last_reason:
+            self.last_reason = reason
+            self.get_logger().info('Drive: ' + (reason or 'ready'))
+        self.pub_state.publish(String(data=json.dumps({
+            'mode': 'manual' if g.manual else 'ros',
+            'source': 'console' if g.manual else g.owner,
+            'armed': g.armed, 'paused': g.paused, 'reason': reason,
+        })))
+
+    def shutdown(self):
+        self.stop_wheels()
+        self.power.stop.set()
+        try:
+            for _ in range(3):
+                self._write_target()
+                time.sleep(.02)
+        finally:
+            self.ser.close()
+            if self.manual:
+                self.manual.close()
+
+    def _write_target(self):
+        # Final direction check, before the original rate limiter and mixer.
         lin = self.target_linear
         ang = self.target_angular
 
@@ -465,19 +563,14 @@ class UGVSerialBridge(Node):
         #   if target > current: current += min(target - current, max_step)
         #   if target < current: current -= min(current - target, max_step)
         #
-        # The ramp applies to the SAFETY-FILTERED targets (lin, ang), not
-        # the raw cmd_vel. This means:
-        #   - If safety blocks motion (lin forced to 0), the ramp decelerates
-        #     to zero smoothly instead of slamming to a halt.
-        #   - If safety clears while ramped velocity is still decelerating,
-        #     it starts ramping back up immediately.
-        #
+        # The gate clears both ramps on a protective stop. Normal key
+        # transitions and deliberate release keep the calibrated ramps.
         # dt is fixed at 0.05s (20 Hz timer). We use the constant rather than
         # measuring wall-clock dt to avoid jitter from timer scheduling.
         dt = 0.05  # seconds (matches self.timer period)
 
         # --- Linear velocity ramp ---
-        max_linear_step = ACCEL_LIMIT_LINEAR * dt   # e.g. 1.5 * 0.05 = 0.075 m/s
+        max_linear_step = ACCEL_LIMIT_LINEAR * dt
         linear_diff = lin - self.ramped_linear
         if abs(linear_diff) <= max_linear_step:
             # Close enough to target -- snap to it (avoids asymptotic creep)
@@ -490,7 +583,7 @@ class UGVSerialBridge(Node):
             self.ramped_linear -= max_linear_step
 
         # --- Angular velocity ramp ---
-        max_angular_step = ACCEL_LIMIT_ANGULAR * dt  # e.g. 3.0 * 0.05 = 0.15 rad/s
+        max_angular_step = ACCEL_LIMIT_ANGULAR * dt
         angular_diff = ang - self.ramped_angular
         if abs(angular_diff) <= max_angular_step:
             self.ramped_angular = ang
@@ -567,6 +660,17 @@ class UGVSerialBridge(Node):
             self.ramped_angular = ang
 
         # =====================================================================
+        # A rate-limited reversal can create a pivot even when neither
+        # requested direction was a pivot. Check the mixed direction too.
+        if ang and abs(ang) >= abs(lin) and not (self.front_clear and self.rear_clear):
+            reason = 'Front blocked' if not self.front_clear else 'Rear blocked'
+            if self.gate.manual:
+                self.gate.lock(reason)
+            else:
+                self.gate.pause(reason, time.monotonic())
+            self.stop_wheels()
+            lin = ang = 0.
+
         # STEP 4: DIFFERENTIAL DRIVE MIXING
         # =====================================================================
         left_speed = lin - ang
@@ -581,15 +685,21 @@ class UGVSerialBridge(Node):
         try:
             cmd_str = json.dumps(cmd) + '\n'
             self.ser.write(cmd_str.encode('utf-8'))
-        except Exception:
-            pass
+        except (OSError, serial.SerialException) as exc:
+            self.stop_wheels()
+            self.gate.pause('Motor link error', time.monotonic())
+            self.get_logger().error(f'ESP32 write failed: {exc}', throttle_duration_sec=1.)
+
 
 def main(args=None):
     rclpy.init(args=args)
     node = UGVSerialBridge()
-    rclpy.spin(node)
-    node.destroy_node()
-    rclpy.shutdown()
+    try:
+        rclpy.spin(node)
+    finally:
+        node.shutdown()
+        node.destroy_node()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

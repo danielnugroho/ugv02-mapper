@@ -42,7 +42,6 @@ def main():
     tf = Buffer()
     listener = TransformListener(tf, node)
     pending = {}
-    flags = {'front': {}, 'rear': {}}
     last_scan = None
     last_map = None
     last_graph = -10
@@ -71,13 +70,17 @@ def main():
         return cb
 
     def clearance(name):
-        def cb(m, info):
-            gid = info.get('publisher_gid') if isinstance(info, dict) else getattr(info, 'publisher_gid', None)
-            bucket = bytes(gid) if gid is not None else b''
-            flags[name][bucket] = (time.monotonic(), m.data)
-            if not m.data:
-                flags[name]['recent_block'] = (time.monotonic(), False)
+        def cb(m):
+            put(name + '_flags', [1, m.data])
         return cb
+
+    def drive_state(m):
+        try:
+            data = json.loads(m.data)
+            if isinstance(data, dict):
+                put('drive_state', data)
+        except ValueError:
+            pass
 
     def distance(name):
         def cb(m):
@@ -109,7 +112,9 @@ def main():
     sub('/odom', Odometry, odom('wheel'))
     sub('/imu/healthy', Bool, lambda m: put('imu_ok', m.data))
     sub('/imu/data', Imu, lambda m: put('imu', [m.angular_velocity.z, m.linear_acceleration.z]))
-    sub('/cmd_vel', Twist, lambda m: put('cmd', [m.linear.x, m.angular.z]))
+    sub('/safety/drive_state', String, drive_state)
+    for topic in ('/cmd_vel', '/drive/mission', '/drive/nav2', '/drive/behavior'):
+        sub(topic, Twist, lambda m: put('cmd', [m.linear.x, m.angular.z]))
     for name in ('front', 'left', 'rear', 'right'):
         sub('/safety/min_'+name+'_dist', Float32, distance(name))
     for name in ('left', 'right'):
@@ -140,12 +145,6 @@ def main():
                 put('graph', sorted(set(node.get_node_names()) & {
                     'slam_toolbox', 'bt_navigator', 'ekf_filter_node', 'sllidar_node', 'ugv_serial_bridge',
                     'laser_safety', 'virtual_bumper', 'bno085_imu'}))
-            for k, sources in flags.items():
-                fresh = [v for ts, v in sources.values() if now-ts < .8]
-                if fresh:
-                    identified = sum(1 for gid, (ts, _) in sources.items()
-                                     if gid and isinstance(gid, bytes) and now-ts < .8)
-                    put(k+'_flags', [identified, all(fresh)])
             mp = pose('map', 'base_link')
             if mp:
                 put('pose', mp)

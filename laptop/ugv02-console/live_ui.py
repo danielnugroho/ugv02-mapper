@@ -401,14 +401,12 @@ class LiveView(View):
         self.rows(20,92,456,h-145,'Proximity & flags','radar',ranges)
         self.rect(20,92+h-129,456,129,12,CARD,EDGE)
         self.icon('warn',49,92+h-99,18,AMBER)
-        manual = self.a.controller is not None
-        self.label(68,92+h-99,'Manual clearance checks' if manual else 'Shared clearance topics',15,TEXT,600)
-        lines = (('The bridge checks front LiDAR and sonar together.',
-                  'Rear LiDAR gates reverse. Pivots require both.',
-                  'Side returns are displayed separately.') if manual else
-                 ('LiDAR and sonar share flags. A block stays visible',
-                  'for 0.8 s. A clear message cannot verify both',
-                  'sensors. Check the ranges before moving.'))
+        state = get('drive_state') or {}
+        self.label(68,92+h-99,'Rover drive controller',15,TEXT,600)
+        lines = ('Source: ' + (state.get('source') or state.get('mode') or DASH),
+                 'Status: ' + (state.get('reason') or ('Paused' if state.get('paused') else
+                              'Active' if state.get('armed') else 'Idle' if state else DASH)),
+                 'Pivots require front and rear clearance.')
         for i,txt in enumerate(lines):
             self.label(40,92+h-70+i*22,txt,13,SOFT)
         grid = get('grid')
@@ -424,7 +422,7 @@ class LiveView(View):
                 ('Map size',f'{grid[1]:.1f} × {grid[2]:.1f} m' if grid else DASH)]
         self.rows(492,92,456,h,'Rover telemetry','pulse',data)
         self.freshness(964,92,456,h-192)
-        self.rows(964,92+h-176,456,176,'Observed /cmd_vel','drive',[
+        self.rows(964,92+h-176,456,176,'Observed ROS request','drive',[
             ('Linear request',fmt(cmd[0],' m/s') if cmd else DASH),('Angular request',fmt(cmd[1],' rad/s') if cmd else DASH)])
 
     def freshness(self,x,y,w,h):

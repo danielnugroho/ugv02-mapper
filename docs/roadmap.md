@@ -68,7 +68,7 @@ Done when: `throttled=0x0` and 5 V rail ≥ 4.9 V through a 1 h Nav2 mission on 
 - Rewrite `mission_executor` cleanly (Feb 2026 plan).
 - Autonomous mapping / frontier exploration.
 - Better recovery in narrow corridors (arc-backup instead of straight backup).
-- Mux/priority for `/cmd_vel` sources (teleop overrides autonomy).
+- [Onboard arbitration](drive_controller.md) now stops on conflict. Explicit operator takeover of an autonomous mission remains future work.
 - RTK GNSS: mount antenna above the LiDAR plane, enable `gps_link` in the URDF,
   second EKF (map frame) + `navsat_transform`.
 - v2 hardware build ([hardware_guide.md §7](hardware_guide.md#7-recommendations-for-a-more-mature-v2-build)).

@@ -20,7 +20,7 @@ def source(filename):
     return path.read_text() if path.is_file() else __loader__.get_data(str(path)).decode()
 
 
-def ssh_args(host, kind):
+def ssh_options(host):
     user = os.getenv('UGV_USER') or os.getenv('USER')
     repo = os.getenv('UGV_REPO') or 'ugv02-mapper'
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,252}', host):
@@ -29,6 +29,14 @@ def ssh_args(host, kind):
         raise ValueError('Invalid UGV_USER')
     if not re.fullmatch(r'[a-zA-Z0-9_-][a-zA-Z0-9_.-]*', repo):
         raise ValueError('UGV_REPO should name the checkout in the rover home directory.')
+    return ['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o',
+            'ConnectTimeout=5', '-o', 'ServerAliveInterval=3', '-o', 'ServerAliveCountMax=2',
+            '-o', 'ForwardAgent=no', f'{user}@{host}']
+
+
+def ssh_args(host, kind):
+    options = ssh_options(host)
+    repo = os.getenv('UGV_REPO') or 'ugv02-mapper'
     # Code is supplied as an argument. Stdin stays open for the lifetime signal.
     if kind == 'ros':
         command = shlex.join(['docker', 'exec', '-i', 'ugv_brain', 'bash', '-c',
@@ -36,9 +44,7 @@ def ssh_args(host, kind):
                               'ugv_console_observer', source('ros_reader.py')])
     else:
         command = shlex.join(['python3', '-u', '-c', source('host_reader.py'), repo])
-    return ['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o',
-            'ConnectTimeout=5', '-o', 'ServerAliveInterval=3', '-o', 'ServerAliveCountMax=2',
-            '-o', 'ForwardAgent=no', f'{user}@{host}', command]
+    return options + [command]
 
 
 class Reader(QObject):

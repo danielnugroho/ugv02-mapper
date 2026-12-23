@@ -17,7 +17,6 @@ from ui import View, WIDTH
 from live import Feed
 from live_ui import LiveView
 from drive_client import DriveLink
-from drive_policy import LEASE
 
 
 class Console(QWidget):
@@ -70,7 +69,7 @@ class Console(QWidget):
                 if self.controller.key and self.input == 'mouse' and not QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
                     self.release_drive()
                     self.pressed = ''
-                if self.controller.armed and now-self.last_tick >= LEASE:
+                if self.controller.armed and now-self.last_tick >= self.controller.link_timeout:
                     self.controller.hold('GUI delayed')
                 self.controller.tick(now)
             if self.camera.state == 'failed':

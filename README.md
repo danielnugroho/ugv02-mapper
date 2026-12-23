@@ -109,7 +109,7 @@ python3 laptop/ugv02-console/console.py
 
 ![Offline simulator showing the camera, map, stick, proximity, batteries and Pi health](docs/console-previews/drive.png)
 
-For a real rover, follow the [workstation setup](docs/laptop_setup.md#python-console-on-the-host)
+For a real rover, [update and rebuild the Pi package](docs/operations.md#7-updating-the-rover-software) with the matching controller. Follow the [workstation setup](docs/laptop_setup.md#python-console-on-the-host)
 and [operator guide](docs/operator_console.md). Use `--live` to observe a
 running launch. For manual control, run `ugvsession check` and use `--drive`
 from an idle stack. The drive starts locked. Use the standard launcher for
@@ -151,6 +151,7 @@ image is used unless you clone it into `src/` yourself.
 situation it is for. The main ones:
 
 - **[System Documentation](docs/system_documentation.md)** — the whole system as it is today (v3.0, Nov 2026): hardware, software, EKF/SLAM/Nav2, topics, rebuild, lessons learned
+- **[Rover drive controller](docs/drive_controller.md)** explains common safety checks, command ownership and stop recovery for manual driving, missions and Nav2.
 - **[Operator console guide](docs/operator_console.md)** covers the keyboard, stick, camera, paused motion and disarming.
 - **[Printable driving reference](docs/UGV02-driving-reference.pdf)** puts the stop controls, drive states and recovery steps on one A4 page.
 - **[Operations Runbook](docs/operations.md)** — sessions, driving, mapping, Nav2 goals, missions, updating the rover, troubleshooting

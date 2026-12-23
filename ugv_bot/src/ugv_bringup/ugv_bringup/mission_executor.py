@@ -142,7 +142,7 @@ EMERGENCY STOP:
     Press ESC to do the same.
     Press Ctrl-C to do the same.
 
-    The abort sequence floods cmd_vel with zero-velocity commands for 1 full
+    The abort sequence floods the mission input with zero-velocity commands for 1 full
     second at 20Hz to GUARANTEE the rover stops, regardless of timing or
     message delivery issues. For G: commands, the Nav2 goal is also cancelled.
 
@@ -224,7 +224,6 @@ from ugv_bringup.utils.constants import (
     COMMAND_TIMEOUT,            # Was 60.0
     CONTROL_RATE_HZ,            # Was LOOP_RATE = 20
     # Topics
-    TOPIC_CMD_VEL,              # 'cmd_vel'
     TOPIC_ODOM_FILTERED,        # '/odometry/filtered'
     # Frame names
     FRAME_MAP,                  # 'map'
@@ -351,7 +350,7 @@ class MissionExecutor(Node):
         # =====================================================================
         # ROS 2 INTERFACES
         # =====================================================================
-        self.pub_cmd = self.create_publisher(Twist, TOPIC_CMD_VEL, 10)
+        self.pub_cmd = self.create_publisher(Twist, 'drive/mission', 1)
 
         self.sub_odom = self.create_subscription(
             Odometry, TOPIC_ODOM_FILTERED, self.odom_callback, 10
@@ -572,7 +571,7 @@ class MissionExecutor(Node):
         """
         IMMEDIATELY stop the rover and hold it stopped.
 
-        Floods cmd_vel with zero-velocity commands at 20Hz for 1 full second.
+        Floods the mission input with zero-velocity commands at 20Hz for 1 full second.
         This guarantees the rover stops regardless of message timing.
 
         If a Nav2 goal is active, it is also cancelled to prevent Nav2
@@ -585,7 +584,7 @@ class MissionExecutor(Node):
         # might try to resume sending cmd_vel if we don't cancel.
         self._cancel_nav2_goal()
 
-        self.get_logger().warn('Flooding cmd_vel with stop commands for 1 second...')
+        self.get_logger().warn('Flooding the mission input with stop commands for 1 second...')
 
         # Cancel the control loop timer
         self.timer.cancel()

@@ -213,7 +213,7 @@ ugv_bot/src/ugv_bringup/
 │   ├── serial_bridge.py     ESP32 bridge: /odom, /cmd_vel → motors, safety gate, ramp, brownout guard
 │   ├── bno085_imu.py        BNO085 driver, frame rotation, health monitor (/imu/healthy)
 │   ├── laser_safety.py      LiDAR zones → /safety/*, exclusion zones
-│   ├── virtual_bumper.py    Ultrasonics → /safety/dist_left|right, front_clear
+│   ├── virtual_bumper.py    Ultrasonics → /safety/dist_left|right, sonar/front_clear
 │   ├── wasd_teleop.py       Keyboard teleop
 │   ├── ugv_dashboard.py     Curses dashboard (runs on the rover: reads INA219, vcgencmd)
 │   ├── mission_executor.py  D:/T:/G:/P:/S:/W:/R: missions
@@ -231,7 +231,7 @@ ugv_bot/src/ugv_bringup/
 
 | Node | Purpose | Key parameters |
 |---|---|---|
-| `ugv_serial_bridge` | ESP32 UART; publishes `/odom`, `/imu/data_raw`, `/ugv/telemetry`; subscribes `/cmd_vel`, `/safety/front_clear|rear_clear`, `/odometry/filtered` (heading hold) | `dist_scale` 0.01003, `wheel_base` 0.175, `publish_tf` false (EKF owns TF), `heading_correction` false in rover_params (the core launches enable it); accel limits 0.5 m/s², 0.3 rad/s² (`constants.py`; the file header comment still says 1.5/3.0) |
+| `ugv_serial_bridge` | ESP32 UART, odometry, shared [drive controller](drive_controller.md), combined safety flags | `dist_scale` 0.01003, `wheel_base` 0.175, `publish_tf` false, heading correction off in SLAM, ramps 0.5 m/s² and 0.3 rad/s² |
 | `bno085_imu` | `/imu/data` 50 Hz, `/imu/mag`, `/imu/healthy`; re-init on errors (threshold 10, max 3, cooldown 10 s) | `i2c_address` 0x4A |
 | `laser_safety` | Front/rear clear flags and min distances per sector | stop 0.35 m, ±30° zone; exclusion: WiFi antenna at 70° ±5°, ignored if < 0.20 m |
 | `virtual_bumper` | Ultrasonic distances, front clear flag | stop 0.30 m, max range 4.0 m, 10 Hz |
@@ -358,7 +358,8 @@ in ForceSuccess** (so a blocked backup does not abort the recovery), and Wait
 
 | Topic | Type | Publisher |
 |---|---|---|
-| `/cmd_vel` | geometry_msgs/Twist | teleop / mission_executor / Nav2 controller |
+| `/cmd_vel` | geometry_msgs/Twist | terminal teleop or calibration |
+| `/drive/mission`, `/drive/nav2`, `/drive/behavior` | geometry_msgs/Twist | mission executor, Nav2 controller, Nav2 behaviour server respectively |
 | `/odom` | nav_msgs/Odometry | serial_bridge (raw wheels, ~20 Hz) |
 | `/odometry/filtered` | nav_msgs/Odometry | EKF |
 | `/imu/data`, `/imu/mag`, `/imu/healthy` | Imu, MagneticField, Bool | bno085_imu |
@@ -366,7 +367,10 @@ in ForceSuccess** (so a blocked backup does not abort the recovery), and Wait
 | `/scan` | LaserScan | sllidar_node (~10 Hz) |
 | `/map`, `/map_metadata` | OccupancyGrid, MapMetaData | SLAM Toolbox |
 | `/ugv/telemetry` | std_msgs/String | serial_bridge (raw ESP32 JSON) |
-| `/safety/front_clear`, `/safety/rear_clear` | Bool | laser_safety, virtual_bumper |
+| `/safety/laser/front_clear`, `/safety/laser/rear_clear` | Bool | laser_safety |
+| `/safety/sonar/front_clear` | Bool | virtual_bumper |
+| `/safety/front_clear`, `/safety/rear_clear` | Bool | serial bridge, combined clearances |
+| `/safety/drive_state` | String (JSON) | serial bridge, mode, source, armed, paused and reason |
 | `/safety/dist_left`, `/safety/dist_right` | Float32 | virtual_bumper |
 | `/safety/min_{front,rear,left,right}_dist` | Float32 | laser_safety |
 | `/global_costmap/costmap`, `/local_costmap/costmap` | OccupancyGrid | Nav2 |
@@ -576,20 +580,14 @@ MediaMTX's RTSP stream over TCP
 at 320 × 240 and 15 fps. The standard launcher opens WebRTC in a browser.
 The console's `--live` mode has no drive authority.
 
-In `--drive`, a temporary copy of the SLAM launch runs a subclass of the
-installed serial bridge. A dedicated SSH connection carries direction keys
-via a private Unix socket inside `ugv_brain`. The bridge uses the existing
-teleop constants, normal ramps and one-sided pivot mixing. It checks LiDAR
-and sonar independently. Unlike the standard topic flow in §8, other
-`/cmd_vel` sources inhibit motion in this mode.
-
-The GUI and rover use a 500 ms command timeout measured from the rover's
-timestamp. The bridge separately checks sensor freshness at 450 ms.
-A timeout holds the wheels at zero until neutral and standstill are
-confirmed. Motion then needs a fresh input. A blocked direction disarms
-the drive. See [recovery steps](operator_console.md#recover-from-a-pause)
-for the complete distinction. The stock terminal teleop retains its
-0.6 s keyboard timeout.
+Both modes use the installed [drive controller](drive_controller.md).
+The console's `--drive` option uses the installed SSH relay and a local
+Unix socket. The same serial bridge handles terminal, mission and Nav2
+inputs in ROS mode. It enforces exclusive control, a 500 ms command
+deadline, 450 ms sensor checks, Pi power checks, the original ramps
+and the one-sided pivot. The terminal's 0.6 s key repeat timeout is
+independent. See [manual recovery](operator_console.md#recover-from-a-pause)
+and [ROS recovery](drive_controller.md#recover-from-a-stop).
 
 ---
 

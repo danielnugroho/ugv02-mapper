@@ -153,3 +153,17 @@ no previous ROS setup).
   simulated previews and setup instructions to the repository. The
   [printable driving reference](UGV02-driving-reference.pdf) covers
   controls and recovery. Drive tests now use the serial bridge in this checkout.
+
+### 2026-12-23 — Unified rover controller
+
+- Installed the [shared drive controller](drive_controller.md) in
+  `ugv_bringup`. The GUI no longer uploads a temporary motor bridge.
+  Manual and ROS modes both enforce command expiry, stale sensor stops,
+  power checks and exclusive control. The Pi reads its own active power
+  flags regardless of laptop telemetry.
+- Split the safety inputs. The old ultrasonic node always published rear
+  clear, which could overwrite a LiDAR block. Only the bridge now publishes
+  combined flags. ROS velocity commands expire after 500 ms.
+- Preserved the existing calibration. Compared 4,451 simulated UART frames
+  against the previous bridge and exercised both modes in an isolated ROS
+  Jazzy environment with simulated sensors and a serial recorder.

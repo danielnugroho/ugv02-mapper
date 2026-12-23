@@ -5,8 +5,7 @@ import time
 import uuid
 from PyQt6.QtCore import QObject, QProcess
 
-from drive_policy import LEASE
-from live import ssh_args, source
+from live import ssh_options
 from model import PROFILES  # Only the six key names travel to the rover.
 
 
@@ -14,6 +13,7 @@ class DriveLink(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.ui = window
+        self.link_timeout = .5  # UI fallback until the controller reports its lease.
         self.owner = uuid.uuid4().hex
         self.proc = None
         self.state = {}
@@ -33,21 +33,20 @@ class DriveLink(QObject):
         self.state = {}
         self.buf.clear()
         try:
-            args = ssh_args(self.ui.host, 'ros')
+            args = ssh_options(self.ui.host)
         except ValueError as exc:
             self.problem = str(exc)
             return
-        args[-1] = shlex.join(['docker', 'exec','-i','ugv_brain','bash','-c',
-                'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash && exec python3 -u -c "$1"',
-                'ugv_drive_relay',source('drive_relay.py')])
+        args.append(shlex.join(['docker', 'exec', '-i', 'ugv_brain', 'bash', '-c',
+                'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash '
+                '&& exec python3 -u -m ugv_bringup.drive_relay']))
         proc = self.proc = QProcess(self)
         proc.readyReadStandardOutput.connect(lambda: self.read(proc))
         proc.readyReadStandardError.connect(lambda: self.stderr(proc))
         proc.finished.connect(lambda *_: self.ended(proc))
         proc.errorOccurred.connect(lambda *_: self.ended(proc))
         proc.start('ssh',args)
-        init = {name:source(name) for name in ('manual_bridge.py','drive_policy.py')}
-        init.update(start=start, owner=self.owner, resume=self.armed)
+        init = dict(protocol=1, start=start, owner=self.owner, resume=self.armed)
         proc.write((json.dumps(init)+'\n').encode())
 
     def stderr(self,proc):
@@ -99,11 +98,13 @@ class DriveLink(QObject):
         now = time.monotonic()
         if self.last and state['ticket'] <= self.state['ticket']:
             return
-        if self.armed and self.last and now-self.last >= LEASE:
+        if self.armed and self.last and now-self.last >= self.link_timeout:
             self.hold('Drive link delayed')
         self.last = now
         self.linked = True
         self.state = state
+        if 0 < state.get('lease', 0) <= 1:
+            self.link_timeout = state['lease']
         if not state['armed']:
             if self.armed:
                 # An obstacle can be detected during a transport outage. Never
@@ -141,7 +142,7 @@ class DriveLink(QObject):
         # Display-only ROS traffic and normal frame jitter do not gate the
         # controls. The bridge independently verifies local safety sensors.
         a = self.ui
-        if not self.proc or not self.last or time.monotonic()-self.last >= LEASE:
+        if not self.proc or not self.last or time.monotonic()-self.last >= self.link_timeout:
             return 'Waiting for drive link'
         if not self.state.get('ready'):
             return self.state.get('inhibit') or 'Waiting for rover'
@@ -149,11 +150,6 @@ class DriveLink(QObject):
             return 'Waiting for camera'
         if not a.live:
             return 'No live feed'
-        flags = a.live.get('host',{}).get('flags')
-        if flags is None:
-            return 'Waiting for Pi health'
-        if flags & 15:
-            return 'Pi power or thermal warning'
         return ''
 
     def inhibit(self):

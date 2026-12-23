@@ -1,4 +1,4 @@
-"""Replay real console decisions through both bridges with fake I/O, entirely offline."""
+"""Replay real console decisions through both modes with fake I/O, entirely offline."""
 from collections import deque
 from itertools import product
 import os
@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
-from drive_policy import Gate
+import zlib
 
 ROOT = Path(os.environ.get('UGV02_REPO_PATH', Path(__file__).resolve().parents[2]))
 PKG = ROOT/'ugv_bot'/'src'/'ugv_bringup'
@@ -29,8 +29,8 @@ def load_drivers():
              'ugv_bringup.utils.math_helpers': NS(euler_to_quaternion=None)}
     with patch.dict(sys.modules, stubs), patch.object(sys, 'path', [str(PKG), *sys.path]):
         from ugv_bringup import wasd_teleop
-        import manual_bridge
-        return wasd_teleop, manual_bridge
+        from ugv_bringup import serial_bridge
+        return wasd_teleop, serial_bridge
 
 
 def console_targets(teleop):
@@ -49,14 +49,19 @@ def console_targets(teleop):
     return dict(zip([*KEYS, 'IDLE'], sent))
 
 
-def motor(cls):
-    b = object.__new__(cls)  # Skip hardware setup.
+def motor(mod, mode):
+    b = object.__new__(mod.UGVSerialBridge)  # Skip hardware setup.
     b.frames = []
     b.ser = NS(write=b.frames.append)
     b.front_clear = b.rear_clear = True
     b.heading_correction_enabled = False
     b.heading_min_speed = .05
     b.ramped_linear = b.ramped_angular = 0.
+    b.gate = mod.Gate(mod.constants, mode)
+    b.manual = None
+    b.pub_f = b.pub_r = b.pub_state = NS(publish=lambda _: None)
+    b.get_logger = lambda: NS(info=lambda _: None)
+    b.last_reason = ''
     return b
 
 
@@ -69,13 +74,8 @@ class StockParity(unittest.TestCase):
         cls.commands = console_targets(teleop)
 
     def setUp(self):
-        self.stock = motor(self.mod.UGVSerialBridge)
-        b = self.gui = motor(self.mod.ManualBridge)
-        b.gate = Gate(self.mod.constants)
-        b.manual_twist = twist()
-        b.peer = None
-        b.poll = lambda: None
-        b.pub_f = b.pub_r = NS(publish=lambda _: None)
+        self.stock = motor(self.mod, 'ros')
+        self.gui = motor(self.mod, 'manual')
         self.now = 10.
         self.mod.time = NS(monotonic=lambda: self.now)
         self.tick('ARM')
@@ -84,15 +84,18 @@ class StockParity(unittest.TestCase):
         self.now += .05
         b, s = self.gui, self.stock
         g = b.gate
-        for name, value in dict(chassis=12., moving=False, front=1., rear=1.,
+        for name, value in dict(power=0, chassis=12., moving=False, front=1., rear=1.,
                                 laser_front=True, laser_rear=True, sonar_front=True,
                                 left_sonar=1., right_sonar=1.).items():
             g.sample(name, value, self.now)
+            s.gate.sample(name, value, self.now)
         if intent:
             g.receive([g.status(self.now)['ticket'], intent], self.now)
         b.send_motor_command()
         if check:
-            s.cmd_callback(self.commands['IDLE' if intent == 'ARM' else intent])
+            cmd = self.commands['IDLE' if intent == 'ARM' else intent]
+            s.gate.ros_command('cmd_vel', cmd.linear.x, cmd.angular.z,
+                               int(self.now*1e9), self.now, 0.)
             s.send_motor_command()
             self.assertTrue(g.armed, g.reason)
             self.assertEqual((b.target_linear, b.target_angular), (s.target_linear, s.target_angular))
@@ -107,10 +110,13 @@ class StockParity(unittest.TestCase):
                         self.tick(intent)
                 self.assertEqual((self.gui.ramped_linear, self.gui.ramped_angular), (0., 0.))
         self.assertEqual(self.gui.frames, self.stock.frames)
+        # Frozen from e8a84c7 before moving the controller onto the Pi.
+        self.assertEqual(zlib.crc32(b''.join(self.gui.frames)), 0x98bb7ef3)
 
     def test_quick_turns_and_short_neutral_gaps(self):
         for key in 'WWWWWWWWWWWWA DDAAWWWS QQEEEEDW ASDS EQQ W ' * 3:
             self.tick('IDLE' if key == ' ' else key)
+        self.assertEqual(zlib.crc32(b''.join(self.gui.frames)), 0x0c6eba3f)
 
     def test_lock_and_timeout_during_ramp(self):
         for stop in ('STOP', 'BRAKE', None):
@@ -131,6 +137,6 @@ class StockParity(unittest.TestCase):
             self.assertEqual(self.gui.gate.paused, stop != 'STOP')
             self.assertEqual((self.gui.ramped_linear, self.gui.ramped_angular), (0., 0.))
             self.assertEqual(self.gui.frames[-1], self.stock.frames[0])
-            self.stock = motor(self.mod.UGVSerialBridge)
+            self.stock = motor(self.mod, 'ros')
             self.tick('ARM' if stop == 'STOP' else 'NEUTRAL', check=False)
             self.tick('IDLE')

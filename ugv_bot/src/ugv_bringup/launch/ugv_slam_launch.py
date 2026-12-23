@@ -185,6 +185,9 @@ def generate_launch_description():
     return LaunchDescription([
 
         # --- Launch arguments ---
+        DeclareLaunchArgument(
+            'drive_mode', default_value='ros', choices=['ros', 'manual'],
+            description='Select exclusive ROS inputs or the local console socket.'),
         lidar_serial_port_arg,
         lidar_angle_offset_arg,
         slam_precise_motion_check_arg,
@@ -218,10 +221,10 @@ def generate_launch_description():
         # =================================================================
         Node(
             package='ugv_bringup',
-            executable='serial_bridge',
             name='ugv_serial_bridge',
+            executable='serial_bridge',
             output='screen',
-            parameters=[rover_config],
+            parameters=[rover_config, {'drive_mode': LaunchConfiguration('drive_mode')}],
         ),
 
         # =================================================================
@@ -369,6 +372,7 @@ def generate_launch_description():
                     package='nav2_controller',
                     executable='controller_server',
                     name='controller_server',
+                    remappings=[('cmd_vel', 'drive/nav2')],
                     output='screen',
                     parameters=[nav2_config],
                 ),
@@ -383,6 +387,7 @@ def generate_launch_description():
                     package='nav2_behaviors',
                     executable='behavior_server',
                     name='behavior_server',
+                    remappings=[('cmd_vel', 'drive/behavior')],
                     output='screen',
                     parameters=[nav2_config],
                 ),

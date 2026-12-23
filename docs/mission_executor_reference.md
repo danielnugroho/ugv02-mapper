@@ -88,7 +88,7 @@ T:+90    → Turn 90° RIGHT (clockwise)
 T:-90    → Turn 90° LEFT  (counter-clockwise)
 ```
 
-The script internally converts to ROS convention (positive angular = CCW) when publishing cmd_vel.
+The script internally converts to ROS convention (positive angular = CCW) when publishing to `/drive/mission`. The [rover controller](drive_controller.md) checks direct mission steps and Nav2 velocity requests before each motor write. Run missions in ROS mode with terminal teleop closed. A protective stop can leave the mission active. Abort it and check the stop reason before resuming.
 
 ## Calibration Sequence (Recommended Order)
 

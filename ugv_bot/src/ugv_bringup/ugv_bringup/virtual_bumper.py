@@ -48,8 +48,7 @@ If sensors are STILL stuck at 2.0m after both fixes:
 
 ROS 2 TOPICS PUBLISHED:
 ========================
-  safety/front_clear  (Bool)   - True if both front sensors see no obstacle
-  safety/rear_clear   (Bool)   - True (always, no rear sensors yet)
+  safety/sonar/front_clear  (Bool)   - True if both front sensors see no obstacle
   safety/dist_left    (Float32) - Left sensor distance in meters
   safety/dist_right   (Float32) - Right sensor distance in meters
 
@@ -135,9 +134,8 @@ class VirtualBumper(Node):
         # =====================================================================
         # PUBLISHERS
         # =====================================================================
-        # Safety flags â€” consumed by wasd_teleop.py to block forward motion
-        self.pub_front_safe = self.create_publisher(Bool, 'safety/front_clear', 10)
-        self.pub_rear_safe = self.create_publisher(Bool, 'safety/rear_clear', 10)
+        # Safety flags â€” combined with LiDAR in the serial bridge
+        self.pub_front_safe = self.create_publisher(Bool, 'safety/sonar/front_clear', 10)
 
         # Raw distances â€” consumed by ugv_dashboard.py for display
         self.pub_dist_l = self.create_publisher(Float32, 'safety/dist_left', 10)
@@ -219,9 +217,9 @@ class VirtualBumper(Node):
         Read both ultrasonic sensors, publish distances and safety flags.
         Called at publish_rate Hz by the timer.
         """
-        # Default to max range (safe) if sensor is not available
-        d_left = self.max_range
-        d_right = self.max_range
+        # Zero marks a failed or unavailable sensor. It cannot mean clear.
+        d_left = 0.0
+        d_right = 0.0
 
         # -----------------------------------------------------------------
         # READ LEFT SENSOR
@@ -230,7 +228,7 @@ class VirtualBumper(Node):
             try:
                 d_left = self.sensor_left.distance  # returns meters (0 to max_distance)
             except Exception:
-                d_left = self.max_range  # fail-safe: assume clear
+                d_left = 0.0
 
         # -----------------------------------------------------------------
         # READ RIGHT SENSOR
@@ -239,7 +237,7 @@ class VirtualBumper(Node):
             try:
                 d_right = self.sensor_right.distance
             except Exception:
-                d_right = self.max_range
+                d_right = 0.0
 
         # -----------------------------------------------------------------
         # STUCK READING DETECTION
@@ -281,22 +279,11 @@ class VirtualBumper(Node):
         # -----------------------------------------------------------------
         # SAFETY LOGIC
         # -----------------------------------------------------------------
-        # Front is safe ONLY if BOTH sensors see no obstacle within
-        # stop_distance. If either sensor is broken (stuck at max),
-        # it reports "clear" â€” this is intentional because LiDAR is
-        # the primary safety layer. We don't want a broken ultrasonic
-        # to permanently block the rover.
-        # -----------------------------------------------------------------
-        is_left_clear = d_left > self.stop_distance
-        is_right_clear = d_right > self.stop_distance
-        is_front_safe = is_left_clear and is_right_clear
-
-        # No rear sensors installed yet â€” assume safe
-        is_rear_safe = True
-
-        # Publish safety flags (consumed by wasd_teleop.py)
-        self.pub_front_safe.publish(Bool(data=is_front_safe))
-        self.pub_rear_safe.publish(Bool(data=is_rear_safe))
+        # A missing sample pauses the controller through the distance
+        # channel. Only a measured obstruction should disarm manual control.
+        if d_left > 0 and d_right > 0:
+            clear = min(d_left, d_right) > self.stop_distance
+            self.pub_front_safe.publish(Bool(data=clear))
 
 
 def main(args=None):

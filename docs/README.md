@@ -7,6 +7,7 @@ the order you will usually need them.
 |---|---|
 | Understand the whole system as it is **today** | [system_documentation.md](system_documentation.md) |
 | Install the console, run the simulator, build the Python app or run its tests | [Console README](../laptop/ugv02-console/README.md) |
+| Understand the shared controller, switch between manual and ROS modes or diagnose a stop | [drive_controller.md](drive_controller.md) |
 | Drive with the Python GUI, recover from a pause or understand the 500 ms timeout | [operator_console.md](operator_console.md) |
 | Print a one-page guide to the keys, stop buttons and drive states | [Driving reference (PDF)](UGV02-driving-reference.pdf) |
 | Drive the rover / run a session / map / send goals | [operations.md](operations.md) |

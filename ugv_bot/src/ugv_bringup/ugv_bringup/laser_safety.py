@@ -87,8 +87,6 @@ import math
 from ugv_bringup.utils.math_helpers import angular_distance_deg
 from ugv_bringup.utils.constants import (
     TOPIC_SCAN,                     # 'scan'
-    TOPIC_SAFETY_FRONT,             # 'safety/front_clear'
-    TOPIC_SAFETY_REAR,              # 'safety/rear_clear'
     TOPIC_SAFETY_LIDAR_FRONT,       # 'safety/min_front_dist'
     TOPIC_SAFETY_LIDAR_REAR,        # 'safety/min_rear_dist'
     TOPIC_SAFETY_LIDAR_LEFT,        # 'safety/min_left_dist'
@@ -167,8 +165,8 @@ class LaserSafety(Node):
     LiDAR obstacle detection node with exclusion zone support.
     
     Publishes:
-        /safety/front_clear (Bool)       - False if obstacle in front zone
-        /safety/rear_clear (Bool)        - False if obstacle in rear zone
+        /safety/laser/front_clear (Bool)       - False if obstacle in front zone
+        /safety/laser/rear_clear (Bool)        - False if obstacle in rear zone
         /safety/min_front_dist (Float32) - Closest obstacle distance, front
         /safety/min_rear_dist (Float32)  - Closest obstacle distance, rear
         /safety/min_left_dist (Float32)  - Closest obstacle distance, left
@@ -208,15 +206,15 @@ class LaserSafety(Node):
         self.exclusion_zones = EXCLUSION_ZONES
 
         # --- Publishers (using topic constants) ---
-        self.pub_front_clear = self.create_publisher(Bool, TOPIC_SAFETY_FRONT, 10)
-        self.pub_rear_clear = self.create_publisher(Bool, TOPIC_SAFETY_REAR, 10)
+        self.pub_front_clear = self.create_publisher(Bool, 'safety/laser/front_clear', 1)
+        self.pub_rear_clear = self.create_publisher(Bool, 'safety/laser/rear_clear', 1)
         self.pub_min_front = self.create_publisher(Float32, TOPIC_SAFETY_LIDAR_FRONT, 10)
         self.pub_min_rear = self.create_publisher(Float32, TOPIC_SAFETY_LIDAR_REAR, 10)
         self.pub_min_left = self.create_publisher(Float32, TOPIC_SAFETY_LIDAR_LEFT, 10)
         self.pub_min_right = self.create_publisher(Float32, TOPIC_SAFETY_LIDAR_RIGHT, 10)
 
         # --- Subscriber ---
-        self.create_subscription(LaserScan, TOPIC_SCAN, self.scan_callback, 10)
+        self.create_subscription(LaserScan, TOPIC_SCAN, self.scan_callback, 1)
 
         # Debug throttle counters
         self.debug_counter = 0
@@ -288,6 +286,13 @@ class LaserSafety(Node):
     def scan_callback(self, msg: LaserScan):
         """Process LiDAR scan and publish safety flags + distances."""
         
+        # Do not convert a missing scan into four fresh clear distances.
+        if not msg.ranges or not any(math.isfinite(r) and r >= MIN_VALID_RANGE
+                                     for r in msg.ranges):
+            self.pub_min_front.publish(Float32(data=0.0))
+            self.pub_min_rear.publish(Float32(data=0.0))
+            return
+
         # Track minimum distance in each zone
         min_dist = {
             'front': float('inf'),

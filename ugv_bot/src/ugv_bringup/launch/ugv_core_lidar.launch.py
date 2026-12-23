@@ -207,19 +207,8 @@ def generate_launch_description():
         # ---------------------------------------------------------------------
         # NODE 6: VIRTUAL BUMPER (Ultrasonic Backup)
         # 
-        # Keeps the ultrasonics running as a backup safety layer.
-        # Useful for:
-        # - Close-range detection (<5cm, where LiDAR has blind spot)
-        # - Redundancy if LiDAR fails
-        # 
-        # Both laser_safety and virtual_bumper publish to:
-        #   /safety/front_clear
-        #   /safety/rear_clear
-        # 
-        # The serial_bridge subscribes to these and will stop if EITHER
-        # reports an obstacle.
-        # 
-        # To disable ultrasonics, comment out this entire Node block.
+        # The serial bridge requires both sonar ranges and the front
+        # sonar flag. Rear clearance comes from LiDAR alone.
         # ---------------------------------------------------------------------
         Node(
             package='ugv_bringup',

@@ -172,7 +172,7 @@ ffmpeg -version
 ../ugvsession status
 ```
 
-The GUI reads telemetry and sends manual input over SSH. The camera uses
+For manual drive, [update the Pi checkout and rebuild](operations.md#7-updating-the-rover-software) before using the matching console. The [installed controller](drive_controller.md) owns all motor commands. The GUI reads telemetry and sends manual input over SSH. The camera uses
 RTSP over TCP and needs FFmpeg with H.264 decoding and `-fps_mode`.
 If the key is locked, unlock it in the workstation's SSH agent. Use that
 same terminal to launch the GUI. The target defaults to `ugv02.local`
@@ -237,7 +237,6 @@ Pushing from this computer needs a GitHub login once:
   (meaning "ignore" to the EKF). RViz's Odometry display draws that literally as
   a kilometre-sized ellipsoid that tints the whole scene, so covariance drawing
   is disabled in `laptop/ugv02.rviz`.
-- **Only one teleop at a time.** Two `/cmd_vel` publishers fight each other and
-  cause jerky motion.
+- **Only one teleop at a time.** Competing velocity publishers now inhibit motion on the Pi.
 - **Time sync:** both machines should be NTP-synced (check with
   `chronyc tracking`); TF extrapolation errors in RViz usually mean clock skew.

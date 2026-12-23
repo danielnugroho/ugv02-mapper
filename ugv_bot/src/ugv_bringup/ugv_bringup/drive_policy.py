@@ -1,12 +1,13 @@
 """Rover-side motion checks. Arming and permission to move are separate.
 
-Every input echoes a timestamp issued by this bridge. Only this monotonic
-clock can renew movement. A hold never renews or replays an old direction.
+The console echoes a rover-issued ticket. ROS inputs carry DDS source times.
+Both paths use monotonic expiry on the Pi and clear the target on a fault.
 """
 import math
 
 LEASE = .500  # seconds from the last accepted rover-issued timestamp
 SENSORS = .45
+PI_HEALTH = 2.0  # Polled locally at 4 Hz, independent of the dashboard.
 ZERO = (0., 0.)
 
 
@@ -20,7 +21,15 @@ def teleop_profiles(c):
 
 
 class Gate:
-    def __init__(self, constants):
+    def __init__(self, constants, mode):
+        if mode not in ('manual', 'ros'):
+            raise ValueError('Unknown drive mode')
+        self.manual = mode == 'manual'
+        self.velocity = ZERO
+        self.last_stamp = {}
+        self.motion_until = {}
+        self.reset_stamp = 0
+        self.stopped_at = 0.
         self.profiles = teleop_profiles(constants)
         self.owner = None
         self.armed = self.paused = False
@@ -36,6 +45,8 @@ class Gate:
     def attach(self, owner, resume):
         # Only the same still-armed GUI can recover a dropped socket. Never
         # transfer the previous operator's consent to a new window.
+        if not self.manual:
+            raise RuntimeError('Manual socket disabled')
         if owner != self.owner:
             self.lock('')
         elif self.armed and not resume:
@@ -47,25 +58,26 @@ class Gate:
 
     def track_ramp(self, linear, angular):
         # Also protect the old direction during a reversal or normal ramp-down.
-        if linear < 0:
-            self.ramp_direction = 'S'
-        elif angular and abs(angular) >= linear:
+        if angular and abs(angular) >= abs(linear):
             self.ramp_direction = 'Q'
+        elif linear < 0:
+            self.ramp_direction = 'S'
         else:
             self.ramp_direction = 'W' if linear else ''
 
-    def sample(self, name, val, now):
-        if val is None or not math.isfinite(val):
+    def sample(self, name, val, now, age=0.):
+        if val is None or not math.isfinite(val) or age < 0:
             self.inputs.pop(name, None)
         else:
-            self.inputs[name] = (now, val)
+            self.inputs[name] = (now - age, val)
         # Do not miss a brief obstruction followed by a clear in the same spin.
-        if self.armed and (self.key or self.ramp_direction):
+        if self.armed:
             self.check(now)
 
     def get(self, name, now):
         record = self.inputs.get(name)
-        if record and 0 <= now-record[0] <= SENSORS:
+        limit = PI_HEALTH if name == 'power' else SENSORS
+        if record and 0 <= now-record[0] <= limit:
             return record[1]
         return None
 
@@ -91,6 +103,11 @@ class Gate:
                 return 'Waiting for '+key.replace('_',' ')
         if self.get('chassis', now) < 9.75:
             return 'Chassis battery low'
+        power = self.get('power', now)
+        if power is None:
+            return 'Waiting for Pi health'
+        if int(power) & 15:
+            return 'Pi power or thermal warning'
         return ''
 
     def blocked(self, key):
@@ -101,15 +118,22 @@ class Gate:
         return ''
 
     def lock(self, reason='Stopped'):
+        if self.manual and self.armed:
+            self.inputs.pop('moving', None)
         self.key = ''
+        self.velocity = ZERO
         self.armed = self.paused = False
         self.reason = reason
         self.cutoff = self.ticket
         self.until = 0.
 
-    def pause(self, reason):
+    def pause(self, reason, now=None):
         if self.armed and not self.paused:
             self.key = ''
+            self.velocity = ZERO
+            self.inputs.pop('moving', None)
+            if not self.manual:
+                self.stopped_at = now
             self.paused = True
             self.reason = reason
             self.cutoff = self.ticket
@@ -120,18 +144,29 @@ class Gate:
         if self.armed:
             obstacle = self.blocked(self.key) or self.blocked(self.ramp_direction)
             if obstacle:
-                self.lock(obstacle)
+                if self.manual:
+                    self.lock(obstacle)
+                else:
+                    self.pause(obstacle, now)
             elif not self.paused:
                 fault = self.fault(now)
                 if fault:
-                    self.pause(fault)
+                    self.pause(fault, now)
+                elif not self.manual and not self.key and not self.ramp_direction and self.get('moving', now) is False:
+                    # A completed normal stop releases ownership, even if no more
+                    # messages arrive. A command gap mid-ramp still brakes.
+                    self.owner = None
+                    self.lock('')
                 elif now >= self.until:
-                    self.pause('Command timed out')
-        return self.profiles.get(self.key, ZERO) if self.armed and not self.paused else ZERO
+                    self.pause('Command timed out', now)
+        if not self.armed or self.paused:
+            return ZERO
+        return self.profiles.get(self.key, ZERO) if self.manual else self.velocity
 
     def inhibit(self, now):
         why = self.fault(now)
-        if (not self.armed or self.paused) and self.get('moving', now) is not False:
+        if ((not self.armed or self.paused) and
+                (self.ramp_direction or self.get('moving', now) is not False)):
             why = why or 'Waiting for standstill'
         return why
 
@@ -139,15 +174,17 @@ class Gate:
         self.check(now)
         self.ticket = int(now*1e6)
         fault = self.inhibit(now)
-        return dict(ticket=self.ticket, armed=self.armed, paused=self.paused, key=self.key,
+        return dict(lease=LEASE, ticket=self.ticket, armed=self.armed, paused=self.paused, key=self.key,
                     ready=not bool(fault), why=self.reason or fault, inhibit=fault,
                     front=self.front_ok, rear=self.rear_ok, forward=self.profiles['W'][0])
 
     def receive(self, message, now):
+        if not self.manual:
+            return
         self.check(now)
         if (not isinstance(message, (list, tuple)) or len(message) != 2 or
                 type(message[0]) is not int or type(message[1]) is not str):
-            self.pause('Invalid command')
+            self.pause('Invalid command', now)
             return
         ticket, intent = message
         # These two requests can only reduce authority, even on a delayed link.
@@ -192,6 +229,68 @@ class Gate:
                 return
             self.key = intent
         else:
-            self.pause('Invalid command')
+            self.pause('Invalid command', now)
             return
         self.until = ticket/1e6 + LEASE
+
+    def conflict(self, now):
+        self.conflict_until = now + LEASE
+        self.pause('Other velocity source', now)
+
+    def ros_command(self, source, linear, angular, stamp, now, age, writers=1):
+        """One velocity owner through ramp-down. Faults require stopped neutral.
+
+        stamp is the DDS publication timestamp in ns. Age is computed once on
+        arrival. Expiration uses the Pi monotonic clock, including transport age.
+        """
+        self.check(now)
+        if self.manual:
+            self.conflict_until = now + 1.
+            self.pause('Other velocity source', now)
+            return
+        if writers != 1:
+            self.conflict(now)
+            return
+        if not (math.isfinite(linear) and math.isfinite(angular)):
+            self.pause('Invalid command', now)
+            return
+        if stamp <= 0 or not 0 <= age < LEASE:
+            self.pause('Expired ROS command', now)
+            return
+        if stamp <= max(self.reset_stamp, self.last_stamp.get(source, 0)):
+            return
+        self.last_stamp[source] = stamp
+        neutral = linear == 0. and angular == 0.
+        if neutral:
+            self.motion_until.pop(source, None)
+        else:
+            self.motion_until[source] = now - age + LEASE
+        if self.paused:
+            # No automatic restart after a lost publisher, obstacle or fault.
+            # Require a zero sent after the stop, and fresh wheel standstill.
+            if (neutral and now - age > self.stopped_at and not self.inhibit(now)
+                    and not any(t > now for t in self.motion_until.values())):
+                self.reset_stamp = stamp
+                self.lock('')
+                self.owner = None
+            return
+        if self.armed and self.owner != source:
+            self.conflict(now)
+            return
+        if not self.armed:
+            if neutral:
+                return
+            fault = self.inhibit(now)
+            self.owner = source
+            self.armed = True
+            if fault:
+                # Do not let a command held through startup start the tracks
+                # as soon as the last missing sensor comes online.
+                self.pause(fault, now)
+                return
+            self.reason = ''
+        self.key = ('' if neutral else 'Q' if abs(angular) >= abs(linear)
+                    else 'W' if linear > 0 else 'S')
+        self.velocity = (linear, angular)
+        self.until = now - age + LEASE
+        self.check(now)

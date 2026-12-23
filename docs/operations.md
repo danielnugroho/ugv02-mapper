@@ -30,7 +30,7 @@ before the first drive and keep the [printable reference](UGV02-driving-referenc
 | Drive and map from a single window | `python3 console.py --drive` |
 | Practise with simulated data | `python3 console.py` |
 
-Manual mode starts its own temporary launch from an idle stack or attaches
+Manual mode starts the installed SLAM launch with `drive_mode:=manual` or attaches
 to a compatible one. It refuses to replace a standard launch. For a change
 of mode, park and save any required map before `ugvsession stop`. Do not
 start a second teleop. Use the standard session below for Nav2 or missions.
@@ -128,8 +128,7 @@ the following procedure.
 ## 5. Navigate (Nav2)
 
 For §§5 and 6, use the standard launch with `ugvsession --no-teleop`.
-The GUI manual bridge inhibits motion from Nav2, missions and other
-`/cmd_vel` publishers. Seeing a Nav2 node in **Session** only confirms its
+The [rover controller](drive_controller.md) in manual mode inhibits motion from Nav2, missions and other ROS drive publishers. Seeing a Nav2 node in **Session** only confirms its
 presence.
 
 - RViz: select **2D Goal Pose**, click the target on the map and drag to set
@@ -169,7 +168,8 @@ ssh <user>@ugv02.local 'cd ~/ugv02-mapper && git pull --ff-only'
 ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic rebuild
 
 # 3. Restart the stack
-ugvsession stop && ugvsession
+ugvsession stop
+# Choose ugvsession for terminals OR open the updated console with --drive.
 ```
 
 - Python/launch/config changes: pull + rebuild is enough.
@@ -213,8 +213,8 @@ Any workstation on the LAN with the setup from
 | Ultrasonics stuck at 2.0/4.0 m | Blinka/gpiozero conflict ([system_documentation §10.1](system_documentation.md#101-blinka-vs-gpiozero-gpio-conflict)) or wiring |
 | Health window shows UNDER-VOLTAGE NOW | Brain pack can't supply full load; plug in a 5 V/5 A supply, charge, or stop Nav2 |
 | GUI shows **Command timed out** | Stay on **Monitor**, release and wait for **Drive armed**. Give a fresh input. For repeated pauses, check the [recovery guide](operator_console.md#recover-from-a-pause). Opening **Session** to read the log disarms the drive. |
-| GUI shows **Manual bridge version differs** | Save the map and stop the previous launch before starting the updated console. |
-| Jerky motion in terminal teleop | Two `/cmd_vel` sources (teleop + mission/Nav2). Stop one |
+| GUI reports **No manual socket** or missing relay | Check the launch mode. Update the rover package and the GUI together. Save the map before stopping any launch. |
+| ROS drive paused or **Other velocity source** | Inspect `/safety/drive_state`, stop competing publishers and follow the [recovery procedure](drive_controller.md#recover-from-a-stop). |
 | RViz: yellow fog / giant shapes | Odometry covariance drawing on; disable it (layouts ship with it off) |
 | RViz: TF extrapolation errors | Clock skew; `chronyc tracking` on both machines |
 | RViz map blank | Fixed Frame must be `map` (SLAM layout); SLAM needs a few seconds after launch |
