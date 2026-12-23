@@ -65,7 +65,7 @@ import time
 # Now imported from shared math_helpers to eliminate duplication.
 # DEFAULT_DIST_SCALE was previously a local constant at line 56.
 # Topic and frame constants prevent typo-induced silent failures.
-from ugv_bringup.drive_policy import Gate
+from ugv_bringup.drive_policy import DEFAULT_WHEEL_BASE, Gate
 from ugv_bringup.pi_health import PowerMonitor
 from ugv_bringup.utils import constants
 from ugv_bringup.utils.math_helpers import euler_to_quaternion
@@ -104,7 +104,8 @@ class UGVSerialBridge(Node):
         # =====================================================================
         self.declare_parameter('serial_port', '/dev/ttyAMA0')
         self.declare_parameter('baud_rate', 115200)
-        self.declare_parameter('wheel_base', 0.185)  # Distance between L/R wheels (meters)
+        self.declare_parameter('wheel_base', DEFAULT_WHEEL_BASE)  # Distance between L/R wheels (meters)
+        nav2_gain = self.declare_parameter('nav2_steering_gain', 1.0).value
         self.declare_parameter('dist_scale', DEFAULT_DIST_SCALE)
         
         # Control whether this node publishes TF
@@ -171,8 +172,10 @@ class UGVSerialBridge(Node):
             self.get_logger().info('Heading correction: DISABLED')
 
         mode = self.declare_parameter('drive_mode', 'ros').value
-        # Managed setpoints still pass through the unmodified ROS drive gate.
-        self.gate = Gate(constants, 'ros' if mode == 'mission' else mode)
+        self.gate = Gate(constants, 'ros' if mode == 'mission' else mode,
+                         wheel_base=self.wheel_base, nav2_steering_gain=nav2_gain)
+        self.get_logger().info(
+            f'Nav2 steering: gain={nav2_gain:g}, offset per rad/s={self.gate.nav2_turn_scale:g} m/s')
         self.last_reason = ''
         self.power_sample = None
 
@@ -257,7 +260,7 @@ class UGVSerialBridge(Node):
         # mission_executor, Nav2, etc.) because it lives in serial_bridge,
         # the single chokepoint before the ESP32.
         self.ramped_linear = 0.0    # Current ramped linear velocity (m/s)
-        self.ramped_angular = 0.0   # Current ramped angular velocity (rad/s)
+        self.ramped_angular = 0.0   # Current per-side steering offset (m/s)
 
         # --- TIMER ---
         # 20Hz Control Loop (Reads serial + Publishes TF + Writes serial)

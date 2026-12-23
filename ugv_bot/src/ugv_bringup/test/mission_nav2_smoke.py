@@ -49,6 +49,7 @@ def main():
     executor.add_node(bridge)
     transform = TransformBroadcaster(sim)
     odom = sim.create_publisher(Odometry, '/odometry/filtered', 1)
+    wheel_odom = sim.create_publisher(Odometry, '/odom', 1)
     scans = sim.create_publisher(LaserScan, '/scan', 1)
     grid = sim.create_publisher(OccupancyGrid, '/map', QoSProfile(
         depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -96,8 +97,9 @@ def main():
             dt, last = now-last, now
             power.sample = (now, 0)
             cmd = json.loads(frames[-1]) if frames else dict(L=0., R=0.)
-            # Nominal twist response after the ramp, not a tyre/track model.
-            v, w = (cmd['R']+cmd['L'])/2, (cmd['R']-cmd['L'])/2
+            # Decode the actual wheel commands using the odometry geometry.
+            # Dividing the differential by two would hide a yaw-unit error.
+            v, w = (cmd['R']+cmd['L'])/2, (cmd['R']-cmd['L'])/bridge.wheel_base
             x, y = x+v*math.cos(yaw)*dt, y+v*math.sin(yaw)*dt
             yaw += w*dt
             g = bridge.gate
@@ -113,6 +115,8 @@ def main():
             m.pose.pose.orientation = euler_to_quaternion(0., 0., yaw)
             m.twist.twist.linear.x, m.twist.twist.angular.z = v, w
             odom.publish(m)
+            # The Jazzy controller reads /odom for velocity-scaled lookahead.
+            wheel_odom.publish(m)
             scan.header.stamp = stamp
             scans.publish(scan)
             a, b = TransformStamped(), TransformStamped()

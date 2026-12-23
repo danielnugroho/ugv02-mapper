@@ -88,6 +88,12 @@ ugv_serial_bridge:
     # Measure center-to-center of the two middle wheels.
     wheel_base: 0.175
 
+    # Only /drive/nav2 uses this dimensionless steering gain.
+    # Per-side speed offset (m/s) = yaw rate (rad/s) * wheel_base / 2 * gain.
+    # 1.0 uses nominal geometry. This chassis turns less than the encoders
+    # predict. Start with partial compensation and verify on the floor.
+    nav2_steering_gain: 2.0
+
     # --- TF Publishing ---
     # When using EKF (robot_localization), the EKF node publishes the
     # odom → base_link transform. This node must NOT also publish it,

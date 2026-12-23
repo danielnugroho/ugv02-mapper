@@ -9,6 +9,7 @@ LEASE = .500  # seconds from the last accepted rover-issued timestamp
 SENSORS = .45
 PI_HEALTH = 2.0  # Polled locally at 4 Hz, independent of the dashboard.
 ZERO = (0., 0.)
+DEFAULT_WHEEL_BASE = .185  # metres, overridden by rover_params.yaml
 
 
 def teleop_profiles(c):
@@ -21,9 +22,14 @@ def teleop_profiles(c):
 
 
 class Gate:
-    def __init__(self, constants, mode):
+    def __init__(self, constants, mode, *, wheel_base=DEFAULT_WHEEL_BASE, nav2_steering_gain=1.):
         if mode not in ('manual', 'ros'):
             raise ValueError('Unknown drive mode')
+        # Per-side speed offset per rad/s. Reject invalid geometry or a
+        # calibration more aggressive than the old direct mixer input.
+        self.nav2_turn_scale = wheel_base * .5 * nav2_steering_gain
+        if not (wheel_base > 0 and nav2_steering_gain > 0 and 0 < self.nav2_turn_scale <= 1):
+            raise ValueError('Invalid wheel_base or nav2_steering_gain for Nav2 steering')
         self.manual = mode == 'manual'
         self.velocity = ZERO
         self.last_stamp = {}
@@ -253,6 +259,10 @@ class Gate:
         if writers != 1:
             self.conflict(now)
             return
+        # Convert once, before direction checks and the shared wheel ramp.
+        # Preserve manual, D/T, terminal and recovery inputs as calibrated.
+        if source == 'drive/nav2':
+            angular *= self.nav2_turn_scale
         if not (math.isfinite(linear) and math.isfinite(angular)):
             self.pause('Invalid command', now)
             return

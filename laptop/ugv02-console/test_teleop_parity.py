@@ -1,6 +1,7 @@
 """Replay real console decisions through both modes with fake I/O, entirely offline."""
 from collections import deque
 from itertools import product
+import json
 import os
 from pathlib import Path
 import sys
@@ -132,6 +133,28 @@ class StockParity(unittest.TestCase):
         self.assertEqual(self.gui.frames, self.stock.frames)
         # Frozen from e8a84c7 before moving the controller onto the Pi.
         self.assertEqual(zlib.crc32(b''.join(self.gui.frames)), 0x98bb7ef3)
+
+    def test_nav2_only_steering_at_the_motor_writer(self):
+        # Same inputs, different units. Check actual serial frames, including
+        # the direction of the differential and the final protective stop.
+        for source, expected in [('drive/nav2', (.193, .207)),
+                                 ('drive/mission', (.16, .24)),
+                                 ('cmd_vel', (.16, .24))]:
+            b = motor(self.mod, 'ros')
+            g = b.gate = self.mod.Gate(self.mod.constants, 'ros',
+                                       wheel_base=.175, nav2_steering_gain=2.)
+            for sign in (1, -1):
+                for _ in range(12):
+                    self.now += .05
+                    for name, value in self.gui.gate.inputs.items():
+                        g.sample(name, value[1], self.now)
+                    g.ros_command(source, .20, sign*.04, int(self.now*1e9), self.now, 0.)
+                    b.send_motor_command()
+                left, right = expected if sign > 0 else reversed(expected)
+                self.assertEqual(json.loads(b.frames[-1]), {'T': 1, 'L': left, 'R': right})
+            g.sample('front', .1, self.now)
+            b.send_motor_command()
+            self.assertEqual(json.loads(b.frames[-1]), {'T': 1, 'L': 0., 'R': 0.})
 
     def test_quick_turns_and_short_neutral_gaps(self):
         for key in 'WWWWWWWWWWWWA DDAAWWWS QQEEEEDW ASDS EQQ W ' * 3:

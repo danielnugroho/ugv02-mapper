@@ -218,6 +218,44 @@ class RosDriveTest(unittest.TestCase):
         self.g.ros_command(source, lin, ang, stamp, now, age, writers)
         return self.g.check(now)
 
+    def test_nav2_yaw_rate_to_per_side_offset(self):
+        for base, gain in ((.175, 1.), (.210, 1.5)):
+            self.g = Gate(TUNING, 'ros', wheel_base=base, nav2_steering_gain=gain)
+            update(self.g, 1.)
+            for i, yaw in enumerate((.10, -.10, 0., .4)):
+                now = 1.03 + .05*i
+                linear, offset = self.request(now, ang=yaw, source='drive/nav2')
+                self.assertEqual(linear, .30)
+                self.assertAlmostEqual(offset, yaw*base*gain/2)
+                self.assertEqual(self.g.check(now+.01), (linear, offset))
+                self.assertEqual(self.g.key, 'W')
+            self.assertEqual(self.request(1.3, 0., source='drive/nav2'), ZERO)
+
+    def test_nav2_gain_does_not_change_other_profiles(self):
+        for source in ('cmd_vel', 'drive/mission', 'drive/behavior'):
+            self.g = Gate(TUNING, 'ros', wheel_base=.175, nav2_steering_gain=2.)
+            update(self.g, 1.)
+            for i, (v, w) in enumerate(((.30, 0.), (.15, .10), (.15, -.10), (-.15, 0.))):
+                self.assertEqual(self.request(1.02+i*.05, v, w, source), (v, w))
+
+    def test_nav2_turn_and_stop_protection(self):
+        self.g = Gate(TUNING, 'ros', wheel_base=.175)
+        update(self.g, 1.)
+        self.assertAlmostEqual(self.request(1.02, .10, 1.5, 'drive/nav2')[1], .13125)
+        self.assertEqual(self.g.key, 'Q')
+        self.g.sample('rear', .15, 1.03)
+        self.assertEqual(self.g.check(1.04), ZERO)
+        self.assertTrue(self.g.paused)
+        self.assertEqual(self.g.reason, 'Rear blocked')
+
+    def test_invalid_nav2_calibration_fails_before_motor_setup(self):
+        for bad in (0., -.1, float('inf'), float('nan')):
+            for key in ('wheel_base', 'nav2_steering_gain'):
+                with self.assertRaises(ValueError):
+                    Gate(TUNING, 'ros', **{key: bad})
+        with self.assertRaises(ValueError):
+            Gate(TUNING, 'ros', wheel_base=.175, nav2_steering_gain=12.)
+
     def test_expiry_includes_time_on_the_wire(self):
         self.assertEqual(self.request(1.20, age=.20), (.30, 0.))
         update(self.g, 1.35)

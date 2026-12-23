@@ -217,3 +217,12 @@ no previous ROS setup).
   to plan or follow a run, then **Mission control** to run a plan.
 - Kept the [older shortcuts and terminal tools](laptop_setup.md#compatibility-and-terminal-tools)
   and added offline launcher tests. Updated the guides and printable reference.
+
+### 2026-12-24 — Nav2 steering
+
+- Converted the path controller's yaw rate to a per-wheel speed offset
+  [on the rover](drive_controller.md#steering-on-a-nav2-goal). Added a
+  separate steering gain. Manual driving, relative steps, acceleration
+  limits and the motor writer retain their existing calibration.
+- Updated the isolated Nav2 test to use wheel separation for yaw and
+  publish raw wheel odometry. Added motor frame and drive policy tests.
