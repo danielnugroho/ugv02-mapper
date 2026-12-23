@@ -13,6 +13,7 @@ import os  # Added for low-level buffer reading
 # Now imported from shared constants to stay in sync with mission_executor,
 # square_test, and straight_test.
 from ugv_bringup.utils.constants import (
+    SPEED_REVERSE,
     SPEED_FORWARD,              # 0.3 m/s — straight line speed
     ARC_LINEAR,                 # 0.2 m/s — forward component during arc turns
     ARC_ANGULAR,                # 0.1 rad/s — angular component during arc turns
@@ -101,7 +102,7 @@ class WASDTeleop(Node):
                     target_linear = SPEED_FORWARD
                     target_angular = 0.0
                 elif active_key == 's':
-                    target_linear = -SPEED_FORWARD
+                    target_linear = -SPEED_REVERSE
                     target_angular = 0.0
                 
                 # TRUE ARC TURNS

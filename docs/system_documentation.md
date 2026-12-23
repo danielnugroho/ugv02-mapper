@@ -71,11 +71,15 @@ and its own IMU over UART.
 |---|---|
 | Drive | Differential (tracked, 3 wheels per side) |
 | Footprint | 260 × 230 mm (L × W) |
-| Nav2 robot radius | 0.18 m (circular approximation, `nav2_params.yaml`) |
-| `wheel_base` | **0.175 m (changed** from 0.185; calibrated, `rover_params.yaml`) |
-| `dist_scale` | **0.01003 (changed** from 0.01; calibrated, `rover_params.yaml`) |
-| Max speed | 0.3 m/s forward/reverse (`SPEED_FORWARD`, `SPEED_REVERSE`) |
+| Nav2 robot radius | 0.18 m (both circular costmaps) |
+| `wheel_base` | 0.175 m, calibrated |
+| `dist_scale` | 0.01003 m/count, calibrated |
+| Manual straight speed | 0.3 m/s forward/reverse (`SPEED_FORWARD`, `SPEED_REVERSE`) |
 | Serial | `/dev/ttyAMA0` (mapped to `/dev/serial0` in the container), 115200 baud |
+
+The values here describe [UGV02 Original](hardware_profiles.md). The SLAM
+launch reads the Pi's hardware selection once and passes that calibration to
+the shared bridge and Nav2. Use **Hardware** for another chassis.
 
 ⛔ `dist_scale` is per-chassis. The factory default 0.001 reported only ~8 %
 of the real distance. Re-verify with `straight_test` on any new chassis
@@ -231,7 +235,7 @@ ugv_bot/src/ugv_bringup/
 
 | Node | Purpose | Key parameters |
 |---|---|---|
-| `ugv_serial_bridge` | ESP32 UART, odometry, shared [drive controller](drive_controller.md), combined safety flags | `dist_scale` 0.01003, `wheel_base` 0.175, `publish_tf` false, heading correction off in SLAM, ramps 0.5 m/s² and 0.3 rad/s² |
+| `ugv_serial_bridge` | ESP32 UART, odometry, shared [drive controller](drive_controller.md), combined safety flags | `dist_scale` 0.01003, `wheel_base` 0.175, `publish_tf` false, heading correction off in SLAM, ramps 0.5 m/s² and 0.3 m/s² |
 | `bno085_imu` | `/imu/data` 50 Hz, `/imu/mag`, `/imu/healthy`; re-init on errors (threshold 10, max 3, cooldown 10 s) | `i2c_address` 0x4A |
 | `laser_safety` | Front/rear clear flags and min distances per sector | stop 0.35 m, ±30° zone; exclusion: WiFi antenna at 70° ±5°, ignored if < 0.20 m |
 | `virtual_bumper` | Ultrasonic distances, front clear flag | stop 0.30 m, max range 4.0 m, 10 Hz |

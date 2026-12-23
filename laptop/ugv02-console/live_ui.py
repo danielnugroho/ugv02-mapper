@@ -81,10 +81,12 @@ class LiveView(View):
             self.path([(24,y),(41,y+9),(58,y)], LIME, 3.4)
         self.label(72, 36, 'UGV02', 25, '#f6f8fa', 800, track=-1.05)
         self.line(193, 20, 193, 52, EDGE)
-        tabs = ((220,118,'camera','Monitor'), (358,115,'radar','Sensors'), (493,110,'terminal','Session'))
+        tabs = ((220,118,'camera','Monitor'), (358,115,'radar','Sensors'), (493,110,'terminal','Session'),
+                (624,128,'cube','Hardware'))
         if self.a.controller or self.a.mission_link:
             tabs = ((200,104,'camera','Monitor'), (315,108,'route','Missions'),
-                    (434,101,'radar','Sensors'), (546,100,'terminal','Session'))
+                    (434,101,'radar','Sensors'), (546,100,'terminal','Session'),
+                    (658,127,'cube','Hardware'))
         for x, w, icon, name in tabs:
             active = self.a.live_view == name
             over = self.hit(name,x-5,6,w+10,65)
@@ -95,26 +97,29 @@ class LiveView(View):
                 self.rect(x,69,w,3,1,LIME)
         ctrl = self.a.controller
         if ctrl:
-            self.button(666,18,133,36,'disconnect','Disconnect','cross',
+            self.button(802,18,133,36,'disconnect','Disconnect','cross',
                         tip='Return to the offline demo. The rover session stays on.')
             state, color = ('Drive armed', LIME) if ctrl.armed else ('Drive locked', SOFT)
             if ctrl.armed and ctrl.inhibit():
                 state, color = 'Armed · paused', AMBER
-            self.icon('shield', 835, 36, 18, color)
-            self.label(852,36,state,14,color,600)
+            self.icon('shield', 952, 36, 18, color)
+            self.label(968,36,state,14,color,600)
         elif self.a.mission_link:
-            self.button(666,18,133,36,'disconnect','Disconnect','cross')
-            self.icon('route',827,36,18,MINT)
+            self.button(802,18,133,36,'disconnect','Disconnect','cross')
+            self.icon('route',960,36,18,MINT)
             status = self.a.mission_link.status
             label = 'Switching' if status.get('switching') else 'Mission' if status else 'Connecting'
-            self.label(845,36,label,14,MINT,600)
+            self.label(976,36,label,14,MINT,600)
         else:
             self.icon('shield',856,36,18,SOFT)
             self.label(873,36,'Read only',14,SOFT,600)
+        if self.a.hardware_open:
+            self.label(1415,36, 'Hardware profiles' if self.a.mission_link else 'View profiles',14,SOFT,600,'right')
+            return
         if self.a.editing:
             if self.a.mission_link:
-                caption = ('Uploaded route   /   Monitor for live video' if self.a.mission_link.active else
-                           'Local preview above   /   Live controls below')
+                caption = ('Live mission' if self.a.mission_link.active else
+                           'Local preview   /   Live controls below')
                 self.label(1415,36,caption,14,AMBER,600,'right')
             else:
                 self.preview_badge()
@@ -122,11 +127,15 @@ class LiveView(View):
         up = self.online
         text = 'Live' if up else 'Linking' if self.f.seconds < 9 else 'Partial' if self.host or self.pack or self.a.camera.state=='live' else 'Offline'
         col = MINT if up else AMBER
-        self.rect(974, 21, 99, 30, 15, alpha(col, 18), alpha(col, 66))
-        self.dot(995,36,col,3)
-        self.label(1030,36,text,13,col,600,'center')
-        self.icon('watch',1104,36,18,SOFT)
-        self.label(1121,36,elapsed(self.f.seconds),15,TEXT,500,mono=True)
+        if self.a.mission_link or ctrl:
+            self.label(1104,36,text,13,col,600,'center')
+            self.label(1140,36,elapsed(self.f.seconds),14,TEXT,500,mono=True)
+        else:
+            self.rect(974, 21, 99, 30, 15, alpha(col, 18), alpha(col, 66))
+            self.dot(995,36,col,3)
+            self.label(1030,36,text,13,col,600,'center')
+            self.icon('watch',1109,36,18,SOFT)
+            self.label(1121,36,elapsed(self.f.seconds),15,TEXT,500,mono=True)
         if self.a.mission_link and not ctrl:
             return
         self.line(1217,20,1217,52,EDGE)

@@ -4,16 +4,22 @@ from dataclasses import dataclass
 from math import cos, sin, hypot, radians, sqrt, ceil, pi
 
 from mission import parse
-from model import PROFILES, walkable
+from model import walkable
+from hardware_profile import ORIGINAL
 
-# Nominal preview inputs from ugv_bringup/utils/constants.py. Targets are ideal,
-# with no odometry noise, slip, braking error, obstacle handling or Nav2 planner.
-DEFAULT = PROFILES['W'][1]
-ARC_LINEAR, ARC_ANGULAR = PROFILES['A'][1:]
-DRIVE_SLOW_ZONE, DRIVE_SLOW_SPEED = .15, .10
-TURN_SLOW_ZONE_DEG, TURN_SLOW_LINEAR, TURN_SLOW_ANGULAR = 90., .05, .03
-ACCEL_LIMIT_LINEAR, ACCEL_LIMIT_ANGULAR = .5, .3
-SETTLE_TIME, COMMAND_TIMEOUT = .25, 60.
+# Public defaults retained for callers of the standalone preview.
+DEFAULT = ORIGINAL.speed_forward
+ARC_LINEAR = ORIGINAL.arc_linear
+ARC_ANGULAR = ORIGINAL.arc_angular
+DRIVE_SLOW_ZONE = ORIGINAL.drive_slow_zone
+DRIVE_SLOW_SPEED = ORIGINAL.drive_slow_speed
+TURN_SLOW_ZONE_DEG = ORIGINAL.turn_slow_zone_deg
+TURN_SLOW_LINEAR = ORIGINAL.turn_slow_linear
+TURN_SLOW_ANGULAR = ORIGINAL.turn_slow_angular
+ACCEL_LIMIT_LINEAR = ORIGINAL.accel_limit_linear
+ACCEL_LIMIT_ANGULAR = ORIGINAL.accel_limit_angular
+SETTLE_TIME = ORIGINAL.settle_time
+COMMAND_TIMEOUT = ORIGINAL.command_timeout
 ORIGIN = (0., 0., 0.)
 
 
@@ -53,26 +59,26 @@ def motion(pose, distance, angle, speed, acceleration):
     return Leg(pose, travel(pose, distance, angle), distance, duration, ramp)
 
 
-def legs(pose, step, speed):
+def legs(pose, step, speed, profile=ORIGINAL):
     v = step.args[0]
     if step.op in ('D', 'T'):
         turn = step.op == 'T'
-        zone = TURN_SLOW_ZONE_DEG if turn else DRIVE_SLOW_ZONE
+        zone = profile.turn_slow_zone_deg if turn else profile.drive_slow_zone
         fast, slow = max(0, abs(v) - zone), min(abs(v), zone)
         for amount, reduced in ((fast, False), (slow, True)):
             if not amount:
                 continue
             initial = not reduced or not fast
             if turn:
-                linear, angular = ((TURN_SLOW_LINEAR, TURN_SLOW_ANGULAR) if reduced
-                                   else (ARC_LINEAR, ARC_ANGULAR))
+                linear, angular = ((profile.turn_slow_linear, profile.turn_slow_angular) if reduced
+                                   else (profile.arc_linear, profile.arc_angular))
                 arc = radians(amount)
                 leg = motion(pose, arc * linear / angular, arc if v < 0 else -arc,
-                             angular, ACCEL_LIMIT_ANGULAR if initial else 0.)
+                             angular, profile.accel_limit_angular if initial else 0.)
             else:
                 leg = motion(pose, -amount if v < 0 else amount, 0.,
-                             DRIVE_SLOW_SPEED if reduced else speed,
-                             ACCEL_LIMIT_LINEAR if initial else 0.)
+                             profile.drive_slow_speed if reduced else speed,
+                             profile.accel_limit_linear if initial else 0.)
             yield leg
             pose = leg.end
     elif step.op == 'G':
@@ -80,7 +86,7 @@ def legs(pose, step, speed):
         angle = -radians(bearing[0]) if bearing else pose[2]
         angle = pose[2] + (angle - pose[2] + pi) % (2*pi) - pi
         d = hypot(x - pose[0], y - pose[1])
-        yield Leg(pose, (x, y, angle), d, d / DEFAULT, goal=True)
+        yield Leg(pose, (x, y, angle), d, d / profile.desired_linear_vel, goal=True)
     elif step.op in ('P', 'W'):
         yield Leg(pose, pose, 0., v)
 
@@ -114,7 +120,8 @@ class Visit:
 
 
 class Preview:
-    def __init__(self, text, workshop=False):
+    def __init__(self, text, workshop=False, profile=ORIGINAL):
+        self.profile = profile
         self.steps, self.errors = parse(text)
         self.visits, self.warnings, self.conflicts = [], [], set()
         self.seconds = self.metres = 0.
@@ -131,33 +138,33 @@ class Preview:
                 self.warnings.append((repeat.line, 'Infinite repeat. Preview shows one pass.'))
         pose = ORIGIN
         for lap in range(1, self.laps+1):
-            speed = DEFAULT
+            speed = profile.speed_forward
             for row, s in enumerate(body):
                 if s.op == 'S':
                     speed = s.args[0]
-                    if not DRIVE_SLOW_SPEED <= speed <= DEFAULT:
-                        self.warn(s, 'Speed outside the usual 0.10–0.30 m/s range.')
+                    if not profile.drive_slow_speed <= speed <= profile.speed_forward:
+                        self.warn(s, f'Speed outside the usual {profile.drive_slow_speed:.2f}–{profile.speed_forward:.2f} m/s range.')
                 if s.op == 'G' and not self.goals:
                     self.goals = True
                     self.warn(s, 'Dashed goals are estimates. Nav2 arrival heading may differ.')
                 if s.op == 'W' and not s.args[0]:
                     self.waits = True
                     self.warn(s, 'Wait needs Continue. Estimate excludes operator time.')
-                parts = tuple(legs(pose, s, speed))
+                parts = tuple(legs(pose, s, speed, profile))
                 duration = sum(p.seconds for p in parts)
-                if s.op in ('D', 'T') and duration > COMMAND_TIMEOUT:
-                    self.warn(s, 'Estimate exceeds the 60 s per-command timeout.')
-                if (s.op == 'D' and abs(s.args[0]) <= .03) or (s.op == 'T' and abs(s.args[0]) <= 1.5):
+                if s.op in ('D', 'T') and duration > profile.command_timeout:
+                    self.warn(s, f'Estimate exceeds the {profile.command_timeout:g} s per-command timeout.')
+                if (s.op == 'D' and abs(s.args[0]) <= profile.drive_tolerance) or (s.op == 'T' and abs(s.args[0]) <= profile.turn_tolerance_deg):
                     self.warn(s, 'Target is within the rover’s stopping tolerance.')
                 start = self.seconds
-                self.seconds += duration + SETTLE_TIME
+                self.seconds += duration + profile.settle_time
                 if row == len(body)-1 and lap < self.laps:
-                    self.seconds += SETTLE_TIME
+                    self.seconds += profile.settle_time
                 self.metres += sum(abs(p.distance) for p in parts)
                 pose = parts[-1].end if parts else pose
                 visit = Visit(row, lap, start, self.seconds, pose, parts)
                 self.visits.append(visit)
-                if workshop and any(not walkable(x, y) for x, y in visit.points(.1)):
+                if workshop and any(not walkable(x, y, profile.robot_radius + .02) for x, y in visit.points(.1)):
                     self.conflicts.add(len(self.visits)-1)
                     self.warn(s, 'Route leaves the sample floor or passes near a wall or fixture.')
         self.starts = [v.start for v in self.visits]
@@ -193,7 +200,7 @@ class Player:
     @property
     def waiting(self):
         step = self.plan.steps[self.visit.row]
-        return step.op == 'W' and self.clock < self.visit.start + (step.args[0] or SETTLE_TIME)
+        return step.op == 'W' and self.clock < self.visit.start + (step.args[0] or self.plan.profile.settle_time)
 
     @property
     def awaiting(self):

@@ -8,6 +8,7 @@ setup(
     name=package_name,
     version='0.1.0',
     packages=find_packages(exclude=['test']),
+    package_data={'ugv_bringup': ['ugv02_original.yaml']},
     data_files=[
         # Package index
         ('share/ament_index/resource_index/packages',

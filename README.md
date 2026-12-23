@@ -111,6 +111,10 @@ For live driving, use a [matching Pi controller](docs/operations.md#7-updating-t
 locked. Rejoining keeps the current mode and plan. Use **Missions** to
 view the plan and **Mission control** to [run it](docs/operator_console.md#run-a-managed-mission).
 **Take manual control** lets you reposition without restarting SLAM.
+Open **Hardware** to [tune a different chassis](docs/hardware_profiles.md).
+**UGV02 Original** preserves the tested drive, mission and Nav2 settings.
+Each Pi keeps its own selection. Editing a profile leaves the running session unchanged.
+
 See the [operator guide](docs/operator_console.md) or [print the one-page reference](docs/UGV02-driving-reference.pdf).
 
 The original [terminal workflow](docs/operations.md#standard-terminal-session)

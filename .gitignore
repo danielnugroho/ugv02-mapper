@@ -45,3 +45,6 @@ jazzy-container-ros2.txt
 
 # --- Duplicate / generated files ---
 UGV02_SOP.html
+
+# Private onboard hardware profiles (Docker source mount)
+ugv_bot/src/.ugv02-profiles/

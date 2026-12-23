@@ -1,104 +1,28 @@
-#!/usr/bin/env python3
+"""Shared constants. Motion values are frozen when this process starts.
+
+The SLAM launch pins the same validated hardware profile for the bridge,
+mission executor and Nav2. Explicit mission speed commands remain supported.
 """
-constants.py â€” UGV02 Shared Constants (Single Source of Truth)
+from ugv_bringup.profile_store import process_profile
 
-PURPOSE:
-========
-Every value that appears in more than one node lives HERE. Change it once,
-every node picks it up on the next `colcon build`.
+HARDWARE = process_profile()
 
-If you hardcode a value in an individual node file instead of importing it
-from here, you are creating a future bug. Don't do it.
-
-CATEGORIES:
-===========
-1. MOTION PROFILES   â€” How the rover moves (speeds, angular rates)
-2. CONTROL PARAMS    â€” How precisely the rover stops (tolerances, decel zones)
-3. TIMING            â€” Loop rates, settle times, timeouts
-4. FRAME NAMES       â€” TF frame IDs (must match URDF, EKF, and SLAM configs)
-5. TOPIC NAMES       â€” ROS 2 topic strings
-6. PHYSICAL DEFAULTS â€” Fallback hardware values (overridden by rover_params.yaml)
-
-USAGE:
-======
-    from ugv_bringup.utils.constants import (
-        SPEED_FORWARD, ARC_LINEAR, ARC_ANGULAR,
-        FRAME_BASE_LINK, TOPIC_CMD_VEL,
-    )
-
-NOTE ON ROS PARAMETERS vs CONSTANTS:
-=====================================
-Values that are tuned per-rover or per-surface (dist_scale, wheel_base,
-covariances) belong in rover_params.yaml and are loaded as ROS parameters.
-
-Values that define the *design* of the rover's behavior (motion profiles,
-control tolerances, frame names) belong here. They change only when you
-change the software design, not when you recalibrate.
-
-Author: Daniel Nugroho
-Date: February 2026
-"""
-
-
-# =============================================================================
-# 1. MOTION PROFILES
-# =============================================================================
-# These define HOW the rover moves. Used by:
-#   - wasd_teleop.py        (manual driving)
-#   - mission_executor.py   (autonomous maneuvers)
-#   - straight_test.py      (calibration â€” default drive_speed parameter)
-#   - square_test.py        (calibration â€” default arc speeds)
-#
-# DESIGN RATIONALE:
-#   ARC_LINEAR and ARC_ANGULAR are set so that the inner wheel always
-#   rolls forward during turns. This prevents motor brownout on the
-#   Waveshare UGV02 chassis, which draws too much current during pivot
-#   turns (wheels spinning in opposite directions).
-#
-#   Inner wheel speed = ARC_LINEAR - ARC_ANGULAR = 0.1 (forward)
-#   Outer wheel speed = ARC_LINEAR + ARC_ANGULAR = 0.3 (forward)
-#
-# WARNING:
-#   If you increase ARC_ANGULAR above ARC_LINEAR, the inner wheel goes
-#   negative (backward) and you get a pivot turn â€” expect brownout.
-# =============================================================================
-
-SPEED_FORWARD = 0.3     # m/s â€” straight line forward speed
-SPEED_REVERSE = 0.3     # m/s â€” straight line backward speed (magnitude)
-ARC_LINEAR = 0.15        # m/s â€” forward component during arc turns
-ARC_ANGULAR = 0.10       # rad/s â€” angular component during arc turns
-SPEED_PIVOT = 0.25       # rad/s â€” spin-in-place speed (Q/E keys in teleop)
-
-
-# =============================================================================
-# 2. CONTROL PARAMETERS (Mission Executor & Calibration Tests)
-# =============================================================================
-# These control the precision of "when to stop" during autonomous maneuvers.
-# They do NOT affect teleop (which is direct human control).
-#
-# DRIVE tolerances determine how close the rover gets to the target distance
-# before declaring "arrived". TURN tolerances do the same for heading.
-#
-# The SLOW_ZONE values create a deceleration ramp near the target to
-# prevent overshoot. The rover drives at full speed until it enters the
-# slow zone, then reduces speed for the final approach.
-# =============================================================================
-
-# --- Drive (straight line) ---
-DRIVE_TOLERANCE = 0.03      # meters â€” stop within 3cm of target distance
-DRIVE_SLOW_ZONE = 0.15      # meters â€” start decelerating 15cm before target
-DRIVE_SLOW_SPEED = 0.10     # m/s â€” reduced speed in the deceleration zone
-
-# --- Turn (arc) ---
-TURN_TOLERANCE_DEG = 1.5    # degrees â€” stop within 2Â° of target heading
-TURN_SLOW_ZONE_DEG = 90.0   # degrees â€” start decelerating 10Â° before target
-TURN_SLOW_LINEAR = 0.05     # m/s â€” reduced forward speed in turn slow zone
-TURN_SLOW_ANGULAR = 0.03    # rad/s â€” reduced angular speed in turn slow zone
-
-# --- Timing ---
-SETTLE_TIME = 0.25           # seconds â€” pause between consecutive commands
-COMMAND_TIMEOUT = 60.0      # seconds â€” max time per command before aborting
-
+SPEED_FORWARD = HARDWARE.speed_forward
+SPEED_REVERSE = HARDWARE.speed_reverse
+ARC_LINEAR = HARDWARE.arc_linear
+ARC_ANGULAR = HARDWARE.arc_angular
+SPEED_PIVOT = HARDWARE.speed_pivot
+ACCEL_LIMIT_LINEAR = HARDWARE.accel_limit_linear
+ACCEL_LIMIT_ANGULAR = HARDWARE.accel_limit_angular
+DRIVE_TOLERANCE = HARDWARE.drive_tolerance
+DRIVE_SLOW_ZONE = HARDWARE.drive_slow_zone
+DRIVE_SLOW_SPEED = HARDWARE.drive_slow_speed
+TURN_TOLERANCE_DEG = HARDWARE.turn_tolerance_deg
+TURN_SLOW_ZONE_DEG = HARDWARE.turn_slow_zone_deg
+TURN_SLOW_LINEAR = HARDWARE.turn_slow_linear
+TURN_SLOW_ANGULAR = HARDWARE.turn_slow_angular
+SETTLE_TIME = HARDWARE.settle_time
+COMMAND_TIMEOUT = HARDWARE.command_timeout
 
 # =============================================================================
 # 3. TIMING
@@ -194,32 +118,3 @@ DEFAULT_DIST_SCALE = 0.001             # encoder ticks â†’ meters conversio
 BATTERY_3S_MIN_V = 9.0      # Volts â€” 3.0V/cell, pack considered empty
 BATTERY_3S_MAX_V = 12.6     # Volts â€” 4.2V/cell, pack considered full
 BATTERY_3S_RANGE_V = 3.6    # Volts â€” voltage swing from empty to full
-
-
-# =============================================================================
-# 8. VELOCITY RATE LIMITING (Acceleration/Deceleration Ramps)
-# =============================================================================
-# Applied universally in serial_bridge.py to ALL cmd_vel sources (teleop,
-# mission_executor, square_test, straight_test, and eventually Nav2).
-#
-# Instead of jumping instantly from 0 to target speed, the motor command
-# ramps up/down at a maximum rate. This:
-#   - Reduces current spikes on motor start/stop (extends battery life)
-#   - Reduces stress on the ESP32 H-bridge drivers
-#   - Smooths odometry for better SLAM scan matching
-#   - Prevents wheel slip on smooth surfaces
-#
-# At the control loop rate of 20 Hz (dt = 0.05s):
-#   Linear:  max step per tick = 1.5 * 0.05 = 0.075 m/s
-#            Time 0 -> 0.3 m/s = 4 ticks = 200ms
-#   Angular: max step per tick = 3.0 * 0.05 = 0.150 rad/s
-#            Time 0 -> 0.4 rad/s (pivot) = ~3 ticks = 133ms
-#
-# TUNING:
-#   If teleop feels sluggish/laggy, INCREASE these values.
-#   If you see wheel slip on hard starts, DECREASE these values.
-#   If SLAM scan matching degrades on start/stop, DECREASE these values.
-# =============================================================================
-
-ACCEL_LIMIT_LINEAR = 0.5    # m/s^2 - max linear acceleration/deceleration
-ACCEL_LIMIT_ANGULAR = 0.3   # rad/s^2 - max angular acceleration/deceleration

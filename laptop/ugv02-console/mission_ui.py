@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
 
 from mission import COMMANDS, EXAMPLES, POLICIES, FAILURES, MAX_BYTES, pack, unpack, parse, parse_step
 from mission_preview import Preview, Player
+from hardware_profile import ORIGINAL
 from mission_map import MissionMap
 from paint import Ink, LIME, MINT, TEXT, DIM, BLUE, AMBER, RED, SOFT, families
 
@@ -527,7 +528,7 @@ class MissionEditor(QWidget):
         text, policy, _ = self.document
         workshop = bool(self.floor.currentIndex())
         self.last_visit = None
-        self.plan = plan = Preview(text, workshop)
+        self.plan = plan = Preview(text, workshop, getattr(self.window(), 'profile', ORIGINAL))
         self.player = Player(plan, policy)
         self.map.load(self.player, workshop)
         self.loss.setChecked(False)
@@ -718,7 +719,7 @@ class RunView(QWidget):
             self.revision = status['revision']
             self.position = None
             text = '\n'.join(row[0]+':'+','.join(map(str, row[1:])) for row in plan['steps'])
-            self.player = Player(Preview(text), plan['radio'])
+            self.player = Player(Preview(text, profile=getattr(self.window(), 'profile', ORIGINAL)), plan['radio'])
             self.map.load(self.player, False)
             self.policy.setText(f"Radio loss   /   {plan['radio'].title()}      Failure   /   {plan['failure'].title()}")
             self.steps.clear()

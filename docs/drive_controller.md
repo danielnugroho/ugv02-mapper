@@ -79,8 +79,8 @@ one-sided pivot protection. Its per-side speed offset in m/s is
 `yaw_rate * wheel_base / 2 * nav2_steering_gain`. The mixer subtracts the
 offset on the left and adds it on the right.
 
-[Rover parameters](../ugv_bot/src/ugv_bringup/config/rover_params.yaml)
-set the wheel separation to 0.175 m. Gain 1.0 represents ideal geometry.
+The [UGV02 Original profile](hardware_profiles.md)
+sets the wheel separation to 0.175 m. Gain 1.0 represents ideal geometry.
 The initial gain of 2.0 for this chassis partially compensates for reduced
 turning on the floor. A request of 0.10 rad/s gives a 0.0175 m/s offset
 per side before ramping and rounding. This factor applies only to the path
@@ -91,7 +91,9 @@ For calibration, compare the plan, `/drive/nav2` and the gyro on
 `/imu/data` during a supervised, clear, mapped leg. Watch for repeated
 steering reversals and check corner tracking before increasing the gain.
 Use the steering gain for adjustments and keep the odometry calibration
-independent. Rebuild and restart the launch after changing the YAML.
+independent. Duplicate the profile in **Hardware**, save it and choose
+**Set for next launch**. Save the map and restart the shared launch.
+The selected profile overrides the matching YAML settings at launch.
 The startup log prints the active gain and conversion. Invalid or
 non-positive factors and offsets greater than the original direct input
 prevent the bridge from opening the motor port.

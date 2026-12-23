@@ -11,6 +11,7 @@ from PyQt6.QtGui import QImage, QPainter, QColor
 from PyQt6.QtWidgets import QApplication, QWidget, QToolTip
 
 from model import Rover, PROFILES, NAV2_TEST, walkable
+from hardware_profile import Library, ORIGINAL
 from paint import BG
 from video import Camera
 from ui import View, WIDTH
@@ -38,7 +39,15 @@ class Console(QWidget):
         self.camera = Camera(host, self)
         self.camera.changed.connect(self.update)
         self.controller = self.editor = self.mission_link = self.dock = None
-        self.rover = Rover()
+        self.hardware = None
+        self.live_profile = None
+        config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')
+        self.library = Library(config/'ugv02'/'hardware')
+        try:
+            offline = self.library.selected()
+        except (ValueError, OSError):
+            offline = ORIGINAL
+        self.rover = Rover(hardware=offline)
         self.hits_reset()
         self.tab = 'Drive'
         self.plan, self.notice = 'goal', ''
@@ -86,6 +95,8 @@ class Console(QWidget):
                 self.last_refresh = now
                 if self.dock:
                     self.dock.refresh()
+                if self.hardware_open:
+                    self.hardware.sync()
                 self.update()
             self.last_tick = now
             return
@@ -101,6 +112,46 @@ class Console(QWidget):
     def editing(self):
         return self.editor is not None and not self.editor.isHidden()
 
+    @property
+    def profile(self):
+        return self.rover.hardware if self.live is None else self.live_profile or ORIGINAL
+
+    def set_profile(self, profile):
+        previous = self.profile
+        if self.live is None:
+            self.rover.halt()
+            self.rover.hardware = profile
+        else:
+            self.live_profile = profile
+        if self.editor and self.profile != previous:
+            self.editor.rebuild()
+            if self.editor.run:
+                self.editor.run.revision = None
+
+    @property
+    def hardware_open(self):
+        return self.hardware is not None and not self.hardware.isHidden()
+
+    def show_hardware(self, enabled):
+        if enabled:
+            if not self.hardware:
+                from hardware_ui import HardwarePanel
+                self.hardware = HardwarePanel(self)
+            self.layout_editor(self.hardware)
+            self.hardware.show()
+            self.hardware.raise_()
+            self.hardware.sync()
+        elif self.hardware_open:
+            self.hardware.hide()
+            self.setFocus()
+        self.zones = {}
+
+    def drop_hardware(self):
+        if self.hardware:
+            self.hardware.hide()
+            self.hardware.deleteLater()
+            self.hardware = None
+
     def edit_mission(self, enabled):
         if enabled:
             if self.editor is None:
@@ -114,11 +165,11 @@ class Console(QWidget):
             self.setFocus()
         self.zones = {}
 
-    def layout_editor(self):
+    def layout_editor(self, panel=None):
         h = self.content_height()
         scale = min(self.width()/WIDTH, h/820)
         top = round(max(0., (h-990*scale)/2) + 72*scale)
-        self.editor.setGeometry(0, top, self.width(), h-top)
+        (panel or self.editor).setGeometry(0, top, self.width(), h-top)
 
     def content_height(self):
         return self.height() - (self.dock.HEIGHT if self.dock else 0)
@@ -131,6 +182,8 @@ class Console(QWidget):
         self.layout_dock()
         if self.editing:
             self.layout_editor()
+        if self.hardware_open:
+            self.layout_editor(self.hardware)
         super().resizeEvent(event)
 
     def paintEvent(self, event):
@@ -146,7 +199,7 @@ class Console(QWidget):
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing |
                          QPainter.RenderHint.SmoothPixmapTransform)
         view = LiveView if self.live is not None else View
-        if self.editing:
+        if self.editing or self.hardware_open:
             self.zones = {}
             view(p, self).header()
         else:
@@ -287,7 +340,7 @@ class Console(QWidget):
             self.action('logs_up' if step > 0 else 'logs_down')
 
     def keyPressEvent(self, event):
-        if self.editing or event.isAutoRepeat():
+        if self.editing or self.hardware_open or event.isAutoRepeat():
             return
         code = event.key()
         K = Qt.Key
@@ -367,11 +420,12 @@ class Console(QWidget):
             return
         if key == 'connect_live':
             self.connect_live()
-        elif key in ('Drive', 'Missions', 'Session', 'health_detail', 'go_session', 'goal'):
+        elif key in ('Drive', 'Missions', 'Hardware', 'Session', 'health_detail', 'go_session', 'goal'):
             self.tab = {'health_detail': 'Session', 'go_session': 'Session', 'goal': 'Missions'}.get(key, key)
             self.full = ''
-            if key == 'Missions':
+            if key in ('Missions', 'Hardware'):
                 r.halt()
+            self.show_hardware(key == 'Hardware')
             self.edit_mission(key == 'Missions')
             if key == 'goal' and not r.playing:
                 self.plan, r.path, r.step = 'goal', (), 0
@@ -428,7 +482,7 @@ class Console(QWidget):
             r.event('Missions', 'Route preview cancelled.')
         elif key == 'reset':
             self.camera.close()
-            self.rover = Rover()
+            self.rover = Rover(hardware=r.hardware)
             self.plan = 'goal'
             self.layers = dict.fromkeys(self.layers, True)
             self.zoom, self.center = 1., (1.15, 1.185)
@@ -457,6 +511,9 @@ class Console(QWidget):
     def connect_live(self, manual=False, start=False):
         if manual:
             return self.connect_missions(start=start, manual=True)
+        if self.hardware and not self.hardware.confirm():
+            return
+        self.drop_hardware()
         self.edit_mission(False)
         self.rover.halt()
         self.rover.observing = True
@@ -469,6 +526,9 @@ class Console(QWidget):
         self.last_refresh = 0.
         self.camera_retry = 0.
         self.live = Feed(self.host, self)
+        self.set_profile(None)
+        if self.editor:
+            self.editor.rebuild()
         self.live.tick(self.camera)
         self.camera.open()
         self.setWindowTitle('UGV02   ·   Live monitor   /   Read only')
@@ -478,6 +538,8 @@ class Console(QWidget):
         from mission_client import MissionLink
         from mission_dock import MissionDock
         self.connect_live()
+        if self.live is None:
+            return
         self.mission_link = MissionLink(self, manual)
         self.live_action('Missions')
         if manual:
@@ -509,6 +571,11 @@ class Console(QWidget):
             self.live.tick(self.camera)
             self.camera.open()
             return
+        if key == 'disconnect' and self.hardware:
+            if self.controller and (self.controller.armed or self.controller.pending):
+                self.controller.stop('Disconnecting')
+            if not self.hardware.confirm():
+                return
         if self.dock and key == 'disconnect':
             if not self.dock.confirm_exit():
                 return
@@ -521,7 +588,7 @@ class Console(QWidget):
                 self.controller.hold('Stop motion')
                 return
             if (self.controller.armed or self.controller.pending) and key in (
-                    'Missions', 'Sensors', 'Session', 'details', 'health_detail'):
+                    'Missions', 'Sensors', 'Hardware', 'Session', 'details', 'health_detail'):
                 tab = {'details':'Sensors', 'health_detail':'Session'}.get(key, key)
                 self.controller.stop('Switched to '+tab)
         if key == 'Missions' and not (self.controller or self.mission_link):
@@ -530,6 +597,9 @@ class Console(QWidget):
             self.edit_mission(False)
             self.live.close()
             self.live = None
+            self.drop_hardware()
+            if self.editor:
+                self.editor.rebuild()
             self.camera.close()
             self.rover.observing = False
             self.rover.halt()
@@ -538,7 +608,8 @@ class Console(QWidget):
             self.hits_reset()
             self.full = ''
             self.setWindowTitle('UGV02   ·   Operator console   /   Simulation')
-        elif key in ('Monitor', 'Missions', 'Sensors', 'Session', 'details', 'health_detail'):
+        elif key in ('Monitor', 'Missions', 'Sensors', 'Hardware', 'Session', 'details', 'health_detail'):
+            self.show_hardware(key == 'Hardware')
             self.edit_mission(key == 'Missions')
             self.live_view = {'details':'Sensors', 'health_detail':'Session'}.get(key, key)
             self.log_offset = 0
@@ -561,6 +632,11 @@ class Console(QWidget):
                                   {'logs_up': -1, 'logs_down': 1, 'logs_now': -self.log_offset}[key]))
 
     def closeEvent(self, event):
+        if self.hardware and self.controller and (self.controller.armed or self.controller.pending):
+            self.controller.stop('Closing console')
+        if self.hardware and not self.hardware.confirm():
+            event.ignore()
+            return
         if self.editor and self.editor.dirty:
             if self.controller and (self.controller.armed or self.controller.pending):
                 self.controller.stop('Closing console')

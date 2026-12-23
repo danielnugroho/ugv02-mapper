@@ -42,6 +42,12 @@ root with `python3 -B -m unittest laptop/test_ugvsession.py`.
 
 ## Mission editor
 
+Open **Hardware** to [manage chassis profiles](../../docs/hardware_profiles.md).
+Simulation uses a local library. Drive mode uses the connected Pi and
+queues changes for the next launch. Live monitoring is read-only.
+Keep the source checkout together. The console links to the rover's
+`hardware_profile.py` and `ugv02_original.yaml`. The zipapp includes both.
+
 Open **Missions** in `ugvsession sim` to [edit and preview a route](../../docs/operator_console.md#plan-and-test-a-mission).
 Visual and Script views edit one local text file. The file stores radio-loss and
 failure behaviour. Supervised radio and pause on failure are the defaults.
@@ -66,7 +72,7 @@ Upgrade the Pi and workstation to M3.5 together.
 | Area | Current behaviour |
 |---|---|
 | Drive | Restored the rover's tuned straight, arc and one-sided pivot commands. The stock bridge manages the ramp through normal input changes and release. |
-| Stop and disarm | **Stop motion** stops while armed. **Space** or **Esc** stops and locks. Leaving the window, opening **Missions**, **Sensors** or **Session**, or encountering a directional obstruction also disarms. No idle disarm timer. |
+| Stop and disarm | **Stop motion** stops while armed. **Space** or **Esc** stops and locks. Leaving the window, opening **Missions**, **Sensors**, **Session** or **Hardware**, or encountering a directional obstruction also disarms. No idle disarm timer. |
 | Link interruptions | **Command timed out** means a 500 ms renewal deadline expired. Release the input, stay on **Monitor**, wait for **Drive armed** and give a new input. Old packets cannot hide the reason for a stop. |
 | Camera | The low-delay decoder retains 320 × 240 at 15 fps. The measured median improvement was 1.266 s over the earlier GUI decoder. See [camera delay](#camera-delay) for the test conditions. |
 
@@ -89,7 +95,7 @@ The app attaches to an existing shared console session or starts the installed S
 Within a manual session, **Drive locked** means you need to click **Arm drive** again. Switching to mission control disarms manual drive. The following events also disarm it.
 
 - Switching away from the console window, including minimising it.
-- Opening **Missions**, **Sensors** or **Session**, including through a detail view.
+- Opening **Missions**, **Sensors**, **Session** or **Hardware**, including through a detail view.
 - An obstacle blocking the requested direction or the direction the wheels are still moving during ramp-down.
 - Pressing **Space** or **Esc**.
 
@@ -108,8 +114,8 @@ Manual mode reads the rover's installed `ugv_bringup.utils.constants` at launch.
 | Input | Requested linear x | Requested angular z |
 | --- | --- | --- |
 | W / S | +0.30 / −0.30 m/s | 0 |
-| A / D | +0.15 m/s | +0.10 / −0.10 rad/s |
-| Q / E | 0 | +0.25 / −0.25 rad/s |
+| A / D | +0.15 m/s | +0.10 / −0.10 m/s |
+| Q / E | 0 | +0.25 / −0.25 m/s |
 
 The original serial bridge handles all normal transitions at 20 Hz, with the installed linear and angular ramp limits of 0.50 m/s² and 0.30 rad/s². Its heading settings, wheel mixing and one-sided pivot logic are unchanged. The values above are requests. Measured odometry appears below the stick.
 
@@ -202,13 +208,13 @@ app while parked before replacing any copy in use.
 
 ### Manual commands
 
-The stick chooses the same six profiles as [`wasd_teleop.py`](../../ugv_bot/src/ugv_bringup/ugv_bringup/wasd_teleop.py). The numbers are the requested velocities from [`constants.py`](../../ugv_bot/src/ugv_bringup/ugv_bringup/utils/constants.py). Some older comments in the teleop file still quote different values.
+The stick chooses the same six profiles as [`wasd_teleop.py`](../../ugv_bot/src/ugv_bringup/ugv_bringup/wasd_teleop.py). The numbers below are **UGV02 Original** requests from [`constants.py`](../../ugv_bot/src/ugv_bringup/ugv_bringup/utils/constants.py). Some older comments in the teleop file still quote different values.
 
-| Keys | Direction on stick | Linear x | Angular z |
+| Keys | Direction on stick | Linear x | Steering offset |
 | --- | --- | --- | --- |
 | W / S | Up / down | +0.30 / −0.30 m/s | 0 |
-| A / D | Upper left / upper right | +0.15 m/s | +0.10 / −0.10 rad/s |
-| Q / E | Left / right | 0 | +0.25 / −0.25 rad/s |
+| A / D | Upper left / upper right | +0.15 m/s | +0.10 / −0.10 m/s |
+| Q / E | Left / right | 0 | +0.25 / −0.25 m/s |
 
 Q and E request a one-sided pivot. The [serial bridge](../../ugv_bot/src/ugv_bringup/ugv_bringup/serial_bridge.py) performs the real wheel mixing. The sample model only approximates the resulting path. A half-metre move in the mock-up does not predict a hardware test.
 

@@ -75,6 +75,45 @@ class LocalControls(unittest.TestCase):
         self.assertEqual(self.out[-1],'STOP')
         self.assertFalse(self.c.armed)
 
+    def test_hardware_locks_drive_and_only_queues_next_launch(self):
+        from hardware_profile import ORIGINAL
+        from hardware_ui import HardwarePanel, QMessageBox
+        w, link = self.w, self.link
+        p = ORIGINAL._asdict()
+        other = ORIGINAL._replace(name='Crawler', speed_reverse=.19)._asdict()
+        link.accept(dict(link.status, ticket=13, drive=dict(link.status['drive'], ticket=13), hardware=p))
+        self.arm()
+        with patch.object(HardwarePanel, 'request'):
+            w.action('Hardware')
+        self.assertEqual(self.out[-1], 'STOP')
+        self.assertFalse(self.c.armed)
+        before = self.out[:]
+        QTest.keyClick(w,Qt.Key.Key_W)
+        self.assertEqual(self.out, before)
+        self.status(armed=False)
+        h = w.hardware
+        reply = dict(profiles=[p,other], running=p, selected=p)
+        h.receive(reply, dict(op='list'))
+        h.list.setCurrentRow(1)
+        self.assertTrue(h.apply.isEnabled())
+        with patch.object(HardwarePanel,'request') as request, patch.object(
+                QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+            h.apply.click()
+            data = dict(op='select', profile=other, previous=p)
+            request.assert_called_once_with(data)
+            h.receive(dict(reply, selected=other),data)
+        self.assertEqual(w.profile, ORIGINAL)
+        self.assertEqual(h.selected.name, 'Crawler')
+        self.assertEqual(h.running, ORIGINAL)
+        self.assertEqual(self.out, before)
+        link.status['state'] = 'paused'
+        self.assertFalse(h.writable())
+        link.status['state'] = 'idle'
+        h.receive(dict(reply, running=other),dict(op='list'))
+        self.assertFalse(h.writable())
+        w.action('Monitor')
+        self.assertFalse(w.hardware_open or self.c.armed)
+
     def test_drive_link_waits_for_500_ms(self):
         self.arm()
         QTest.keyPress(self.w,Qt.Key.Key_W)

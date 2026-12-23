@@ -13,9 +13,9 @@ DEFAULT_WHEEL_BASE = .185  # metres, overridden by rover_params.yaml
 
 
 def teleop_profiles(c):
-    """Use the same constants and signs as WASDTeleop.run, including -SPEED_FORWARD."""
+    """Use the same calibrated setpoints as the terminal driver."""
     return {
-        'W': (c.SPEED_FORWARD, 0.), 'S': (-c.SPEED_FORWARD, 0.),
+        'W': (c.SPEED_FORWARD, 0.), 'S': (-getattr(c, 'SPEED_REVERSE', c.SPEED_FORWARD), 0.),
         'A': (c.ARC_LINEAR, c.ARC_ANGULAR), 'D': (c.ARC_LINEAR, -c.ARC_ANGULAR),
         'Q': (0., c.SPEED_PIVOT), 'E': (0., -c.SPEED_PIVOT),
     }

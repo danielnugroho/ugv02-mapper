@@ -1,5 +1,9 @@
 # UGV02 Calibration Test Tools — Quick Reference
 
+For a different chassis, save the measured wheel separation and encoder scale
+in a [hardware profile](hardware_profiles.md). The standalone EKF launch
+below reads its own parameters. Verify they match the test chassis before use.
+
 ## Overview
 
 Two ROS 2 nodes for calibrating and validating the rover's odometry system. Both use closed-loop feedback from the EKF (or raw odometry) to drive precise distances and headings, then report the results for comparison with physical measurements.

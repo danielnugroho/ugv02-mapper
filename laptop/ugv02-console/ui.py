@@ -2,7 +2,7 @@
 from math import sin
 from PyQt6.QtCore import QRectF
 from instruments import Instruments
-from model import PROFILES, battery_pct, elapsed
+from model import controls, battery_pct, elapsed
 from paint import (Ink, BG, TOP, CARD, RECESS, EDGE, DIV, MID, TEXT, SOFT, DIM,
                    LIME, MINT, BLUE, AMBER, RED, alpha, grad, font)
 
@@ -105,7 +105,7 @@ class View(Instruments, Ink):
         self.label(72, 36, 'UGV02', 25, '#f6f8fa', 800, track=-1.05)
         self.line(193, 20, 193, 52, EDGE)
         for x, w, icon, title in ((220, 97, 'drive', 'Drive'), (335, 123, 'route', 'Missions'),
-                                  (477, 110, 'terminal', 'Session')):
+                                  (477, 110, 'terminal', 'Session'), (605, 132, 'cube', 'Hardware')):
             active = a.tab == title
             over = self.hit(title, x-5, 6, w+10, 65)
             c = LIME if active else (TEXT if over else SOFT)
@@ -113,7 +113,7 @@ class View(Instruments, Ink):
             self.label(x+36, 36, title, 15, c, 600, track=-.15)
             if active:
                 self.rect(x, 69, w, 3, 1, LIME)
-        if a.editing:
+        if a.editing or a.hardware_open:
             self.preview_badge()
             return
         self.button(787, 18, 150, 36, 'connect_live', 'Live monitor', 'wifi',
@@ -420,7 +420,7 @@ class View(Instruments, Ink):
                 self.label(x+22, y+439, 'LiDAR 0.35 m   /   Sonar 0.30 m', 15, TEXT, 500, mono=True)
             elif name == 'keys':
                 self.label(x+22, y+83, 'Hold a key or drag the stick. Release to centre.', 15, SOFT)
-                for i, (key, (text, lin, ang)) in enumerate(PROFILES.items()):
+                for i, (key, (text, lin, ang)) in enumerate(controls(self.r.hardware).items()):
                     cy = y+126+i*41
                     self.rect(x+22, cy-14, 30, 28, 6, '#303941', MID)
                     self.label(x+37, cy, key, 15, LIME, 600, 'center', True)

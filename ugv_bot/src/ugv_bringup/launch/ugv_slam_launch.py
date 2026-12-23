@@ -70,6 +70,8 @@ Date: 21 February 2026
 
 import os
 from launch import LaunchDescription
+from nav2_common.launch import RewrittenYaml
+from ugv_bringup.profile_store import FOLDER, Library, launch_settings
 from launch_ros.actions import Node, LifecycleNode
 from launch.actions import (
     ExecuteProcess,
@@ -129,7 +131,11 @@ def generate_launch_description():
     ekf_config = os.path.join(pkg_path, 'config', 'ekf.yaml')
     slam_config = os.path.join(pkg_path, 'config', 'slam_toolbox_online_sync.yaml')
     rover_config = os.path.join(pkg_path, 'config', 'rover_params.yaml')
-    nav2_config = os.path.join(pkg_path, 'config', 'nav2_params.yaml')
+    # Pin one version before any nodes start, including delayed Nav2 nodes.
+    bridge_params, nav_params, profile_env = launch_settings(Library(FOLDER).selected())
+    nav2_config = RewrittenYaml(
+        source_file=os.path.join(pkg_path, 'config', 'nav2_params.yaml'),
+        param_rewrites=nav_params, convert_types=True)
 
     with open(urdf_file, 'r') as infp:
         robot_desc = infp.read()
@@ -224,7 +230,8 @@ def generate_launch_description():
             name='ugv_serial_bridge',
             executable='serial_bridge',
             output='screen',
-            parameters=[rover_config, {'drive_mode': LaunchConfiguration('drive_mode')}],
+            additional_env=profile_env,
+            parameters=[rover_config, bridge_params, {'drive_mode': LaunchConfiguration('drive_mode')}],
         ),
 
         # =================================================================

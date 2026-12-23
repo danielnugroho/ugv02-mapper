@@ -226,3 +226,13 @@ no previous ROS setup).
   limits and the motor writer retain their existing calibration.
 - Updated the isolated Nav2 test to use wheel separation for yaw and
   publish raw wheel odometry. Added motor frame and drive policy tests.
+
+### 2026-12-24 — Hardware profiles
+
+- Preserved the tuning from `617fa67` as **UGV02 Original**. Added the
+  [Hardware tab](hardware_profiles.md) for simulation, per-rover storage,
+  validation, import, export and explicit next-launch selection.
+- The SLAM launch shares one snapshot across manual drive, mission steps,
+  wheel odometry and Nav2. Existing protections remain on the rover.
+- Added profile, GUI and handover tests. Compared 1,196 relative mission
+  motor frames against the previous build with identical output.

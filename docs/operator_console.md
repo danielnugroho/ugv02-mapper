@@ -51,15 +51,28 @@ The controller runs inside the installed rover package. Update both ends togethe
 
 Only one console can drive. Use `ugvsession live` for additional viewers. The [onboard controller](drive_controller.md) in manual mode rejects other ROS velocity commands, including Nav2 and missions. Quit other teleop publishers even if idle. Use [Mission control](#switch-control-without-losing-the-map) in the same window for GUI execution, or `ugvsession --no-teleop` for terminal missions.
 
+## Choose a chassis
+
+In **Hardware**, check the connected host and **Running** profile before driving.
+**Duplicate** the protected **UGV02 Original** to tune a different chassis.
+**Save profile** stores a copy. **Set for next launch** queues the saved settings
+on that rover. Save the map, close the console, run `ugvsession stop` and then
+`ugvsession drive`. Confirm the profile and locked state before arming.
+See [Hardware profiles](hardware_profiles.md) for transfers and rollback.
+`ugvsession sim` uses a local library. `ugvsession live` is read-only.
+
 ## Drive and stop
 
-| Keys | Stick | Motion | Requested linear speed | Requested turn rate |
+These are the **UGV02 Original** requests. The Pi mixes the steering input
+as a speed offset on each side. Measured yaw rate is shown in rad/s.
+
+| Keys | Stick | Motion | Requested linear speed | Steering input |
 |---|---|---|---|---|
 | W / S | Up / down | Forward / reverse | +0.30 / −0.30 m/s | 0 |
-| A / D | Upper left / upper right | Forward arc left / right | +0.15 m/s | +0.10 / −0.10 rad/s |
-| Q / E | Left / right | One-sided pivot left / right | 0 | +0.25 / −0.25 rad/s |
+| A / D | Upper left / upper right | Forward arc left / right | +0.15 m/s | +0.10 / −0.10 m/s |
+| Q / E | Left / right | One-sided pivot left / right | 0 | +0.25 / −0.25 m/s |
 
-The bridge reads the installed teleop constants. The original 20 Hz motor loop ramps at 0.50 m/s² and 0.30 rad/s². It preserves the one-sided pivot to limit current draw. The numbers above are requests. Read **Measured linear** and **Measured turn** below the stick for odometry.
+The bridge uses the active hardware profile. The original 20 Hz motor loop ramps at 0.50 m/s² and 0.30 m/s². It preserves the one-sided pivot to limit current draw. The numbers above are requests. Read **Measured linear** and **Measured turn** below the stick for odometry.
 
 - **Release** immediately requests a zero target. The original ramp slows the wheels. Allow room for the rover to come to rest.
 - **Stop motion** clears the current input and bypasses the normal ramp when the bridge receives the stop. Release the old control and give a fresh input once the pause clears.
@@ -71,7 +84,7 @@ The bridge reads the installed teleop constants. The original 20 Hz motor loop r
 Switching to mission control ends manual driving. While staying in manual mode, four events require rearming.
 
 1. Switching to another window, including chat, or minimising the console.
-2. Opening **Missions**, **Sensors** or **Session**, including through a detail view.
+2. Opening **Missions**, **Sensors**, **Session** or **Hardware**, including through a detail view.
 3. An obstacle blocking the requested direction or a direction still in motion during ramp-down.
 4. Pressing **Space** or **Esc**.
 

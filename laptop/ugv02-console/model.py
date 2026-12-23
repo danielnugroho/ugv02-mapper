@@ -7,16 +7,21 @@ calibrated model of the chassis or the serial bridge.
 from dataclasses import dataclass, field
 from math import atan2, cos, degrees, hypot, pi, radians, sin
 
-# Names and setpoints from wasd_teleop.py and utils/constants.py @ 662799e.
-# Values are requested linear.x and angular.z, before serial_bridge.
-PROFILES = {
-    'W': ('Forward', 0.30, 0.00),
-    'S': ('Reverse', -0.30, 0.00),
-    'A': ('Arc left', 0.15, 0.10),
-    'D': ('Arc right', 0.15, -0.10),
-    'Q': ('Pivot left', 0.00, 0.25),
-    'E': ('Pivot right', 0.00, -0.25),
-}
+from hardware_profile import ORIGINAL
+
+
+def controls(p):
+    return {
+        'W': ('Forward', p.speed_forward, 0.),
+        'S': ('Reverse', -p.speed_reverse, 0.),
+        'A': ('Arc left', p.arc_linear, p.arc_angular),
+        'D': ('Arc right', p.arc_linear, -p.arc_angular),
+        'Q': ('Pivot left', 0., p.speed_pivot),
+        'E': ('Pivot right', 0., -p.speed_pivot),
+    }
+
+
+PROFILES = controls(ORIGINAL)
 LIDAR_STOP, SONAR_STOP = 0.35, 0.30
 # Exact six G: points of missions/nav2_test.txt.
 NAV2_TEST = ((1., 0.), (1.5, 1.), (0.5, 2.), (0., 4.), (-.5, 1.5), (0., 0.))
@@ -99,6 +104,7 @@ def elapsed(seconds):
 
 @dataclass
 class Rover:
+    hardware: object = ORIGINAL
     running: bool = True
     slam: bool = True
     latched: bool = False
@@ -155,7 +161,7 @@ class Rover:
 
     @property
     def command(self):
-        return PROFILES[self.key][1:] if self.key and self.manual and not self.blocked else (0., 0.)
+        return controls(self.hardware)[self.key][1:] if self.key and self.manual and not self.blocked else (0., 0.)
 
     def scan(self):
         self.rays = []
@@ -209,9 +215,10 @@ class Rover:
             tx, ty = self.path[self.step]
             distance = hypot(tx - self.x, ty - self.y)
             self.yaw = atan2(ty - self.y, tx - self.x)
-            ds = min(.30 * dt, distance)
+            ds = min(self.hardware.desired_linear_vel * dt, distance)
             if (self.obstacle or cast(self.x, self.y, self.yaw) <= LIDAR_STOP or
-                    not walkable(self.x + ds*cos(self.yaw), self.y + ds*sin(self.yaw))):
+                    not walkable(self.x + ds*cos(self.yaw), self.y + ds*sin(self.yaw),
+                                 self.hardware.robot_radius + .02)):
                 self.playing = False
                 self.event('Missions', 'Preview paused at an obstacle. Choose another path.')
                 self.scan()
@@ -225,14 +232,14 @@ class Rover:
             v, w = self.command
             self.yaw += w*dt
             # Approximate motion about the stationary inner track on Q/E.
-            ds = (v + abs(w)*.175/2 if self.key in ('Q', 'E') else v) * dt
+            ds = (v + abs(w)*self.hardware.wheel_base/2 if self.key in ('Q', 'E') else v) * dt
         else:
             return
         x, y = self.x + ds*cos(self.yaw), self.y + ds*sin(self.yaw)
-        if walkable(x, y):
+        if walkable(x, y, self.hardware.robot_radius + .02):
             turn = (self.yaw - previous_yaw + pi) % (2*pi) - pi
-            self.left_m += ds - turn*.175/2
-            self.right_m += ds + turn*.175/2
+            self.left_m += ds - turn*self.hardware.wheel_base/2
+            self.right_m += ds + turn*self.hardware.wheel_base/2
             self.x, self.y = x, y
         if hypot(self.x - self.trail[-1][0], self.y - self.trail[-1][1]) > .04:
             self.trail.append((self.x, self.y))

@@ -1,5 +1,5 @@
 """Plan compatibility and playback tests without Qt or a connected rover."""
-import ast
+import json
 import math
 from pathlib import Path
 import unittest
@@ -59,9 +59,8 @@ class Documents(unittest.TestCase):
 
     @unittest.skipUnless(BRINGUP.exists(), 'needs a repository checkout')
     def test_preview_calibration(self):
-        source = (BRINGUP / 'ugv_bringup/utils/constants.py').read_text()
-        values = {n.targets[0].id: n.value.value for n in ast.parse(source).body
-                  if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)}
+        source = (BRINGUP / 'ugv_bringup/ugv02_original.yaml').read_text()
+        values = {key.upper(): value for key, value in json.loads(source).items()}
         for name in ('ARC_LINEAR', 'ARC_ANGULAR', 'DRIVE_SLOW_ZONE', 'DRIVE_SLOW_SPEED',
                      'TURN_SLOW_ZONE_DEG', 'TURN_SLOW_LINEAR', 'TURN_SLOW_ANGULAR',
                      'ACCEL_LIMIT_LINEAR', 'ACCEL_LIMIT_ANGULAR', 'SETTLE_TIME', 'COMMAND_TIMEOUT'):

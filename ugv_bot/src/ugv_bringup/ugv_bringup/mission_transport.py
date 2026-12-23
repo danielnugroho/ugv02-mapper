@@ -7,6 +7,7 @@ import time
 
 from .manual_input import ManualInput, ROOT
 from .mission_supervisor import RADIO_TIMEOUT
+from .utils.constants import HARDWARE
 
 SOCKET = ROOT / 'mission.sock'
 MAX_PACKET = 65536
@@ -155,6 +156,8 @@ class MissionSocket:
             status['drive'] = self.manual.gate.status(now)
         ticket = int(now*1e6)
         status.update(version=VERSION, ticket=ticket, error=self.error)
+        if self.sent_plan is None:
+            status['hardware'] = HARDWARE._asdict()
         if self.sent_plan != s.revision:
             status['plan'] = s.plan
         try:

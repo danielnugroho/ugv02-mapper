@@ -6,6 +6,7 @@ import uuid
 
 from PyQt6.QtCore import QObject, QProcess
 from drive_client import DriveLink
+from hardware_profile import validate
 from live import ssh_options
 from mission import FAILURES, POLICIES, parse
 
@@ -154,6 +155,10 @@ class MissionLink(QObject):
                 or type(packet['last_failure']) is not str or type(packet['inhibit']) is not str
                 or (packet.get('remaining') is not None and type(packet['remaining']) not in (int, float))):
             raise ValueError('Invalid mission progress')
+        if 'hardware' in packet:
+            self.ui.set_profile(validate(packet['hardware']))
+        elif not self.last:
+            self.ui.set_profile(None)
         self.plan = plan
         if (not self.last or packet['epoch'] != self.status['epoch']
                 or packet['last_failure'] != self.status.get('last_failure')):

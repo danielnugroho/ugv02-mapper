@@ -53,6 +53,7 @@ from sensor_msgs.msg import Imu
 from std_msgs.msg import String, Bool, Float32
 from tf2_ros import TransformBroadcaster
 
+import os
 import serial
 import json
 import math
@@ -67,6 +68,7 @@ import time
 # Topic and frame constants prevent typo-induced silent failures.
 from ugv_bringup.drive_policy import DEFAULT_WHEEL_BASE, Gate
 from ugv_bringup.pi_health import PowerMonitor
+from ugv_bringup.profile_store import publish_running, SNAPSHOT
 from ugv_bringup.utils import constants
 from ugv_bringup.utils.math_helpers import euler_to_quaternion
 from ugv_bringup.utils.constants import (
@@ -179,6 +181,12 @@ class UGVSerialBridge(Node):
         self.last_reason = ''
         self.power_sample = None
 
+        self.hardware_lock = None
+        if SNAPSHOT in os.environ:
+            p = constants.HARDWARE
+            if (self.wheel_base, self.dist_scale, nav2_gain) != (p.wheel_base, p.dist_scale, p.nav2_steering_gain):
+                raise ValueError('Serial bridge parameters disagree with the launch hardware profile')
+
         # --- SERIAL CONNECTION ---
         try:
             self.ser = serial.Serial(self.port, self.baud, timeout=0.05,
@@ -188,6 +196,9 @@ class UGVSerialBridge(Node):
             self.get_logger().error(f'Could not open serial port: {e}')
             raise
 
+        if SNAPSHOT in os.environ:
+            self.hardware_lock = publish_running(constants.HARDWARE)
+            self.get_logger().info('Hardware profile: ' + constants.HARDWARE.name)
         self.power = PowerMonitor()
         self.get_logger().info(f'Unified drive controller: {mode}, waiting for local safety data')
 
@@ -563,6 +574,8 @@ class UGVSerialBridge(Node):
                 time.sleep(.02)
         finally:
             self.ser.close()
+            if self.hardware_lock:
+                self.hardware_lock.close()
             if self.mission:
                 self.mission.close()
 

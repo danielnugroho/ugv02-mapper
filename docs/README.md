@@ -18,6 +18,7 @@ the order you will usually need them.
 | Rebuild the rover **from a blank SD card** | [UGV02_SOP.md](UGV02_SOP.md), then [system_documentation.md § Rebuild](system_documentation.md#9-rebuild-procedure-from-scratch) |
 | Wire something / check a pin | [wiring_reference.md](wiring_reference.md) (authoritative) |
 | Understand the hardware, power and what to improve in a v2 build | [hardware_guide.md](hardware_guide.md) |
+| Tune a chassis, transfer a profile or restore UGV02 Original | [Hardware profiles](hardware_profiles.md) |
 | Calibrate odometry | [calibration_reference.md](calibration_reference.md) |
 | Take manual control, reposition and resume a mission without restarting SLAM | [Switch control](operator_console.md#switch-control-without-losing-the-map) |
 | Execute and supervise a mission with Nav2 | [Managed missions](operator_console.md#run-a-managed-mission) |
