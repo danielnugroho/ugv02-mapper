@@ -12,6 +12,9 @@
 #   Camera            WebRTC stream in the default browser
 #
 # Usage:
+#   ugvsession gui                            offline console
+#   ugvsession gui missions                   offline editor and route preview
+#   ugvsession gui missions --live            dedicated onboard mission session
 #   ugvsession gui drive                      pre-flight and manual GUI (starts locked)
 #   ugvsession gui live                       read-only GUI for an existing launch
 #   ugvsession [start] [slam|core] [options]   open everything (default: slam)
@@ -28,7 +31,7 @@
 #   UGV_HOST (ugv02.local)  UGV_USER ($USER)  UGV_REPO (ugv02-mapper, in rover ~)
 #   UGV_BOX (ugv-dev)       UGV_TERM (ptyxis if installed, else gnome-terminal)
 #
-# Both workflows need SSH access. The GUI uses Python 3, PyQt6 and FFmpeg
+# Live workflows need SSH access. The GUI uses Python 3, PyQt6 and FFmpeg
 # on the host. Terminal teleop and RViz use ugv-dev (docs/laptop_setup.md).
 # =============================================================================
 set -uo pipefail
@@ -230,13 +233,22 @@ open_window() {  # open_window <title> <window-name> [args...]
 # Commands
 # ---------------------------------------------------------------------------
 gui() {
-    if [[ $# != 1 || ( $1 != drive && $1 != live ) ]]; then
-        echo "Usage: ugvsession gui {drive|live}" >&2
+    local live_missions=0
+    if [[ $# == 2 && $1 == missions && $2 == --live ]]; then
+        live_missions=1
+    elif [[ $# -gt 1 || ( $# == 1 && $1 != drive && $1 != live && $1 != missions ) ]]; then
+        echo "Usage: ugvsession gui [missions [--live]|drive|live]" >&2
         return 2
     fi
     local console="$HERE/ugv02-console/console.py"
     [[ -r $console ]] || { fail "Cannot find the operator console at $console"; return 1; }
-    # The read-only viewer must never start Docker or clean up camera processes.
+    if [[ $# == 0 ]]; then
+        exec python3 "$console"
+    fi
+    if (( live_missions )); then
+        check gui || { fail "Pre-flight failed - mission GUI not started."; return 1; }
+        exec python3 "$console" --missions --live
+    fi
     if [[ $1 == drive ]]; then
         check gui || { fail "Pre-flight failed - manual GUI not started."; return 1; }
     fi

@@ -164,6 +164,7 @@ Date: February 2026
 import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
+from ugv_bringup import mission_motion
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from geometry_msgs.msg import Twist, PoseStamped
 from nav_msgs.msg import Odometry
@@ -1158,20 +1159,9 @@ class MissionExecutor(Node):
             self.finish_current_command()
             return
 
-        # === SELECT SPEED ===
-        if remaining < DRIVE_SLOW_ZONE:
-            speed = DRIVE_SLOW_SPEED
-        else:
-            speed = self.active_drive_speed
-
-        # Apply direction
-        if self.cmd_target < 0:
-            speed = -speed
-
-        # === PUBLISH ===
         twist = Twist()
-        twist.linear.x = speed
-        twist.angular.z = 0.0
+        twist.linear.x, twist.angular.z = mission_motion.straight(
+            remaining, self.cmd_target < 0, self.active_drive_speed)
         self.pub_cmd.publish(twist)
 
     # =========================================================================
@@ -1211,21 +1201,8 @@ class MissionExecutor(Node):
             self.finish_current_command()
             return
 
-        # === SELECT ARC SPEED ===
-        if remaining_deg < TURN_SLOW_ZONE_DEG:
-            fwd_speed = TURN_SLOW_LINEAR
-            ang_speed = TURN_SLOW_ANGULAR
-        else:
-            fwd_speed = ARC_LINEAR
-            ang_speed = ARC_ANGULAR
-
-        # Apply locked direction
-        ang_cmd = ang_speed * self.turn_direction
-
-        # === PUBLISH ===
         twist = Twist()
-        twist.linear.x = fwd_speed
-        twist.angular.z = ang_cmd
+        twist.linear.x, twist.angular.z = mission_motion.turn(remaining_deg, self.turn_direction)
         self.pub_cmd.publish(twist)
 
     # =========================================================================

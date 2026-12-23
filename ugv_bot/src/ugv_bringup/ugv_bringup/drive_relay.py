@@ -25,7 +25,9 @@ def active_launch():
     return False
 
 
-def connect(start):
+def connect(start, path=SOCKET, mode='manual'):
+    if mode not in ('manual', 'mission'):
+        raise ValueError('Unknown launch mode')
     ROOT.mkdir(mode=0o700, exist_ok=True)
     if ROOT.is_symlink() or ROOT.stat().st_uid != 0 or ROOT.stat().st_mode & 0o077:
         raise RuntimeError('Unsafe drive socket directory')
@@ -34,28 +36,31 @@ def connect(start):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         sock.settimeout(.3)
         try:
-            sock.connect(str(SOCKET))
+            sock.connect(str(path))
             return sock
         except (FileNotFoundError, ConnectionRefusedError):
             pass
         if active_launch():
-            raise RuntimeError('No manual socket. Check the running launch before switching modes.')
+            raise RuntimeError(f'No {mode} socket. Check the running launch before switching modes.')
         if not start:
+            if mode == 'mission':
+                raise RuntimeError('Mission session ended. Reopen with gui missions --live.')
             raise RuntimeError('Manual session ended. Reopen with --drive.')
         if not all(Path(p).exists() for p in ('/dev/rplidar', '/dev/ttyAMA0', '/dev/gpiochip4')):
             raise RuntimeError('LiDAR, UART or GPIO device is missing.')
         ws = Path('/root/ros2_ws')
-        log = ws / time.strftime('console-drive-launch-%Y%m%d-%H%M%S.log')
+        label = 'drive' if mode == 'manual' else 'mission'
+        log = ws / time.strftime(f'console-{label}-launch-%Y%m%d-%H%M%S.log')
         with log.open('x') as record:
             process = subprocess.Popen(
-                ['ros2', 'launch', 'ugv_bringup', 'ugv_slam_launch.py', 'drive_mode:=manual'],
+                ['ros2', 'launch', 'ugv_bringup', 'ugv_slam_launch.py', f'drive_mode:={mode}'],
                 cwd=ws, stdin=subprocess.DEVNULL, stdout=record,
                 stderr=subprocess.STDOUT, start_new_session=True)
         for _ in range(150):
             if process.poll() is not None:
                 break
             try:
-                sock.connect(str(SOCKET))
+                sock.connect(str(path))
                 return sock
             except (FileNotFoundError, ConnectionRefusedError):
                 time.sleep(.1)

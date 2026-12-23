@@ -95,6 +95,8 @@ def message_age(info):
 
 
 class UGVSerialBridge(Node):
+    mission = None
+
     def __init__(self):
         super().__init__('ugv_serial_bridge')
 
@@ -170,7 +172,8 @@ class UGVSerialBridge(Node):
             self.get_logger().info('Heading correction: DISABLED')
 
         mode = self.declare_parameter('drive_mode', 'ros').value
-        self.gate = Gate(constants, mode)
+        # Managed setpoints still pass through the unmodified ROS drive gate.
+        self.gate = Gate(constants, 'ros' if mode == 'mission' else mode)
         self.last_reason = ''
         self.power_sample = None
 
@@ -260,6 +263,9 @@ class UGVSerialBridge(Node):
 
         # --- TIMER ---
         # 20Hz Control Loop (Reads serial + Publishes TF + Writes serial)
+        if mode == 'mission':
+            from ugv_bringup.mission_runtime import MissionRuntime
+            self.mission = MissionRuntime(self)
         self.timer = self.create_timer(0.05, self.control_loop)
 
     def sensor_callback(self, name):
@@ -272,6 +278,9 @@ class UGVSerialBridge(Node):
         def receive(msg, info):
             writers = self.drive_writer_count(topic)
             stamp, age = message_age(info)
+            if self.mission:
+                self.mission.velocity(topic, msg, stamp, time.monotonic(), age, writers)
+                return
             self.gate.ros_command(topic, msg.linear.x, msg.angular.z, stamp,
                                   time.monotonic(), age, writers)
         return receive
@@ -524,6 +533,8 @@ class UGVSerialBridge(Node):
         # No other timer, transport or caller can keep an expired target alive.
         if self.manual:
             self.manual.update()
+        if self.mission:
+            self.mission.update(time.monotonic())
         now = time.monotonic()
         g = self.gate
         self.target_linear, self.target_angular = g.check(now)
@@ -539,7 +550,7 @@ class UGVSerialBridge(Node):
             self.last_reason = reason
             self.get_logger().info('Drive: ' + (reason or 'ready'))
         self.pub_state.publish(String(data=json.dumps({
-            'mode': 'manual' if g.manual else 'ros',
+            'mode': 'manual' if g.manual else 'mission' if self.mission else 'ros',
             'source': 'console' if g.manual else g.owner,
             'armed': g.armed, 'paused': g.paused, 'reason': reason,
         })))
@@ -553,6 +564,8 @@ class UGVSerialBridge(Node):
                 time.sleep(.02)
         finally:
             self.ser.close()
+            if self.mission:
+                self.mission.close()
             if self.manual:
                 self.manual.close()
 

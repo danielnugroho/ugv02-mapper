@@ -28,12 +28,14 @@ before the first drive and keep the [printable reference](UGV02-driving-referenc
 |---|---|
 | Observe a running launch | `ugvsession gui live` |
 | Drive and map from a single window | `ugvsession gui drive` |
-| Practise with simulated data | `python3 laptop/ugv02-console/console.py` from the repository root |
+| Practise with simulated data | `ugvsession gui` |
+| [Run a managed mission](operator_console.md#run-a-managed-mission) | `ugvsession gui missions --live` |
+| [Edit and test a local mission](operator_console.md#plan-and-test-a-mission) | `ugvsession gui missions` |
 
 Manual mode starts the installed SLAM launch with `drive_mode:=manual` or attaches
 to a compatible one. It refuses to replace a standard launch. For a change
 of mode, park and save any required map before `ugvsession stop`. Do not
-start a second teleop. Use the standard session below for Nav2 or missions.
+start a second teleop. Use the standard session below for terminal Nav2 goals or terminal missions.
 
 ### Standard terminal session
 
@@ -83,7 +85,7 @@ armed. **Space** or **Esc** stops and disarms.
   and give a fresh input. A 500 ms command timeout pauses motion. It does
   not require another click on **Arm drive**.
 - **Drive locked** requires arming again after a window change, opening
-  **Sensors** or **Session**, a directional obstruction, or **Space** or **Esc**.
+  **Missions**, **Sensors** or **Session**, a directional obstruction, or **Space** or **Esc**.
   New sessions start locked.
 
 See [drive and stop](operator_console.md#drive-and-stop) for the tuned

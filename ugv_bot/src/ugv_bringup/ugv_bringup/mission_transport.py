@@ -1,0 +1,135 @@
+"""One local SSH relay at a time. No shell commands, filenames or motor setpoints."""
+from collections import deque
+import fcntl
+import json
+import socket
+import time
+
+from .manual_input import ROOT
+from .mission_supervisor import RADIO_TIMEOUT
+
+SOCKET = ROOT / 'mission.sock'
+MAX_PACKET = 65536
+VERSION = 1
+
+
+class MissionSocket:
+    def __init__(self, supervisor, path=SOCKET):
+        self.supervisor, self.path = supervisor, path
+        self.peer = self.sent_plan = None
+        self.last = self.sent = 0.
+        self.tickets = deque(maxlen=16)
+        self.error = ''
+        root = path.parent
+        root.mkdir(mode=0o700, exist_ok=True)
+        if root.is_symlink() or root.stat().st_uid != 0 or root.stat().st_mode & 0o077:
+            raise RuntimeError('Unsafe mission socket directory')
+        self.lock = (root / 'mission.lock').open('a')
+        fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path.unlink(missing_ok=True)
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.server.setblocking(False)
+        self.server.bind(str(path))
+        self.server.listen(1)
+
+    def close(self):
+        self.drop(time.monotonic())
+        self.server.close()
+        self.path.unlink(missing_ok=True)
+        self.lock.close()
+
+    def drop(self, now):
+        if self.peer:
+            self.peer.close()
+            self.peer = None
+            self.supervisor.lost(now)
+        self.tickets.clear()
+        self.sent_plan = None
+        self.sent = 0.
+        self.error = ''
+
+    def receive(self, msg, now):
+        s = self.supervisor
+        if not isinstance(msg, dict) or msg.get('version') != VERSION:
+            raise ValueError('Mission protocol mismatch')
+        ticket = msg.get('ticket')
+        if type(ticket) is not int or ticket not in self.tickets:
+            raise ValueError('Expired operator request')
+        action = msg.get('action')
+        if msg.get('revision') != s.revision:
+            raise ValueError('Plan changed. Review the current mission.')
+        # Pause and abort can only reduce authority for this particular run.
+        if action in ('pause', 'abort'):
+            s.request(action, now)
+            self.error = ''
+            return
+        if not 0 <= now-ticket/1e6 < RADIO_TIMEOUT:
+            raise ValueError('Expired operator request')
+        s.check_link(now)
+        s.heartbeat(ticket/1e6)
+        if action == 'heartbeat':
+            return
+        if msg.get('epoch') != s.epoch:
+            raise ValueError('State changed. Review the current step.')
+        if action == 'stage':
+            s.stage(msg.get('plan'))
+        else:
+            s.request(action, now)
+        self.error = ''
+
+    def poll(self, now):
+        try:
+            client, _ = self.server.accept()
+        except BlockingIOError:
+            client = None
+        if client:
+            client.setblocking(False)
+            if self.peer:
+                with client:
+                    try:
+                        client.send(b'{"error":"Another mission console is connected"}')
+                    except OSError:
+                        pass
+            else:
+                self.peer = client
+                self.last = now
+        if not self.peer:
+            return
+        try:
+            for _ in range(8):
+                try:
+                    raw = self.peer.recv(MAX_PACKET+1)
+                except BlockingIOError:
+                    break
+                if not raw or len(raw) > MAX_PACKET:
+                    return self.drop(now)
+                self.last = now
+                try:
+                    self.receive(json.loads(raw), now)
+                except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+                    self.error = str(exc)[:120]
+            else:
+                return self.drop(now)
+            if now-self.last >= 3.:
+                self.drop(now)
+        except OSError:
+            self.drop(now)
+
+    def report(self, now):
+        if not self.peer or now-self.sent < .09:
+            return
+        s = self.supervisor
+        status = s.status(now)
+        ticket = int(now*1e6)
+        status.update(version=VERSION, ticket=ticket, error=self.error)
+        if self.sent_plan != s.revision:
+            status['plan'] = s.plan
+        try:
+            self.peer.send(json.dumps(status, allow_nan=False, separators=(',', ':')).encode())
+        except BlockingIOError:
+            return
+        except OSError:
+            return self.drop(now)
+        self.tickets.append(ticket)
+        self.sent = now
+        self.sent_plan = s.revision

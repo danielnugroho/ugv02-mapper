@@ -38,7 +38,7 @@ class Console(QWidget):
         self.photo = QImage.fromData(data)
         self.camera = Camera(host, self)
         self.camera.changed.connect(self.update)
-        self.controller = None
+        self.controller = self.editor = self.mission_link = self.dock = None
         self.rover = Rover()
         self.hits_reset()
         self.tab = 'Drive'
@@ -65,6 +65,8 @@ class Console(QWidget):
         self.camera.check()
         if self.live is not None:
             self.live.tick(self.camera)
+            if self.mission_link:
+                self.mission_link.tick(now)
             if self.controller:
                 if self.controller.key and self.input == 'mouse' and not QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
                     self.release_drive()
@@ -83,6 +85,8 @@ class Console(QWidget):
                 self.camera_retry = 0.
             if now - self.last_refresh >= .16:
                 self.last_refresh = now
+                if self.dock:
+                    self.dock.refresh()
                 self.update()
             self.last_tick = now
             return
@@ -94,19 +98,60 @@ class Console(QWidget):
             self.last_refresh = int(r.seconds)
             self.update()
 
+    @property
+    def editing(self):
+        return self.editor is not None and not self.editor.isHidden()
+
+    def edit_mission(self, enabled):
+        if enabled:
+            if self.editor is None:
+                from mission_ui import MissionEditor
+                self.editor = MissionEditor(self)
+            self.layout_editor()
+            self.editor.show()
+        elif self.editing:
+            self.editor.pause()
+            self.editor.hide()
+            self.setFocus()
+        self.zones = {}
+
+    def layout_editor(self):
+        h = self.content_height()
+        scale = min(self.width()/WIDTH, h/820)
+        top = round(max(0., (h-990*scale)/2) + 72*scale)
+        self.editor.setGeometry(0, top, self.width(), h-top)
+
+    def content_height(self):
+        return self.height() - (self.dock.HEIGHT if self.dock else 0)
+
+    def layout_dock(self):
+        if self.dock:
+            self.dock.setGeometry(0, self.content_height(), self.width(), self.dock.HEIGHT)
+
+    def resizeEvent(self, event):
+        self.layout_dock()
+        if self.editing:
+            self.layout_editor()
+        super().resizeEvent(event)
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(BG))
-        self.scale = min(self.width()/WIDTH, self.height()/820)
-        self.vh = min(990., self.height()/self.scale)
+        h = self.content_height()
+        self.scale = min(self.width()/WIDTH, h/820)
+        self.vh = min(990., h/self.scale)
         self.offset = QPointF((self.width()-WIDTH*self.scale)/2,
-                              (self.height()-self.vh*self.scale)/2)
+                              (h-self.vh*self.scale)/2)
         p.translate(self.offset)
         p.scale(self.scale, self.scale)
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing |
                          QPainter.RenderHint.SmoothPixmapTransform)
         view = LiveView if self.live is not None else View
-        view(p, self).draw()
+        if self.editing:
+            self.zones = {}
+            view(p, self).header()
+        else:
+            view(p, self).draw()
         p.end()
 
     def local(self, event):
@@ -243,7 +288,7 @@ class Console(QWidget):
             self.action('logs_up' if step > 0 else 'logs_down')
 
     def keyPressEvent(self, event):
-        if event.isAutoRepeat():
+        if self.editing or event.isAutoRepeat():
             return
         code = event.key()
         K = Qt.Key
@@ -326,6 +371,9 @@ class Console(QWidget):
         elif key in ('Drive', 'Missions', 'Session', 'health_detail', 'go_session', 'goal'):
             self.tab = {'health_detail': 'Session', 'go_session': 'Session', 'goal': 'Missions'}.get(key, key)
             self.full = ''
+            if key == 'Missions':
+                r.halt()
+            self.edit_mission(key == 'Missions')
             if key == 'goal' and not r.playing:
                 self.plan, r.path, r.step = 'goal', (), 0
         elif key in ('source', 'layers', 'keys', 'sim_info', 'details', 'modal'):
@@ -408,6 +456,7 @@ class Console(QWidget):
         self.update()
 
     def connect_live(self, manual=False, start=False):
+        self.edit_mission(False)
         self.rover.halt()
         self.rover.observing = True
         self.hits_reset()
@@ -429,7 +478,43 @@ class Console(QWidget):
             self.setWindowTitle('UGV02   ·   Live monitor   /   Read only')
         self.update()
 
+    def connect_missions(self, start=False):
+        from mission_client import MissionLink
+        from mission_dock import MissionDock
+        self.connect_live()
+        self.mission_link = MissionLink(self)
+        self.live_action('Missions')
+        self.dock = MissionDock(self, self.mission_link)
+        self.setMinimumSize(960, 570+self.dock.HEIGHT)
+        self.layout_editor()
+        self.layout_dock()
+        self.dock.show()
+        self.setWindowTitle('UGV02   ·   Live mission control')
+        self.mission_link.open(start=start)
+
+    def close_missions(self):
+        if self.dock:
+            self.mission_link.close()
+            self.mission_link.status = {}
+            self.editor.observe(self.mission_link)
+            self.dock.hide()
+            self.dock.deleteLater()
+            self.mission_link.deleteLater()
+            self.dock = self.mission_link = None
+            self.setMinimumSize(960, 570)
+
     def live_action(self, key):
+        if self.dock and key == 'reconnect':
+            self.live.close()
+            self.camera.close()
+            self.live = Feed(self.host, self)
+            self.live.tick(self.camera)
+            self.camera.open()
+            return
+        if self.dock and key == 'disconnect':
+            if not self.dock.confirm_exit():
+                return
+            self.close_missions()
         if self.controller:
             if key=='arm_drive':
                 self.controller.arm()
@@ -446,10 +531,13 @@ class Console(QWidget):
                     self.connect_live(manual=True)
                     return
             elif (self.controller.armed or self.controller.pending) and key in (
-                    'Sensors', 'Session', 'details', 'health_detail'):
-                tab = 'Sensors' if key in ('Sensors','details') else 'Session'
+                    'Missions', 'Sensors', 'Session', 'details', 'health_detail'):
+                tab = {'details':'Sensors', 'health_detail':'Session'}.get(key, key)
                 self.controller.stop('Switched to '+tab)
+        if key == 'Missions' and not (self.controller or self.mission_link):
+            return
         if key == 'disconnect':
+            self.edit_mission(False)
             self.live.close()
             self.live = None
             self.camera.close()
@@ -460,7 +548,8 @@ class Console(QWidget):
             self.hits_reset()
             self.full = ''
             self.setWindowTitle('UGV02   ·   Operator console   /   Simulation')
-        elif key in ('Monitor', 'Sensors', 'Session', 'details', 'health_detail'):
+        elif key in ('Monitor', 'Missions', 'Sensors', 'Session', 'details', 'health_detail'):
+            self.edit_mission(key == 'Missions')
             self.live_view = {'details':'Sensors', 'health_detail':'Session'}.get(key, key)
             self.log_offset = 0
             self.full = ''
@@ -482,6 +571,17 @@ class Console(QWidget):
                                   {'logs_up': -1, 'logs_down': 1, 'logs_now': -self.log_offset}[key]))
 
     def closeEvent(self, event):
+        if self.editor and self.editor.dirty:
+            if self.controller and (self.controller.armed or self.controller.pending):
+                self.controller.stop('Closing console')
+            if not self.editor.confirm():
+                event.ignore()
+                return
+        if self.dock and not self.dock.confirm_exit():
+            event.ignore()
+            return
+        self.close_missions()
+        self.edit_mission(False)
         self.timer.stop()
         if self.controller:
             self.controller.close()
@@ -498,10 +598,14 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName('UGV02 console')
     console = Console(os.environ.get('UGV_HOST') or 'ugv02.local')
-    if '--drive' in sys.argv:
+    if '--missions' in sys.argv and '--live' in sys.argv:
+        console.connect_missions(start=True)
+    elif '--drive' in sys.argv:
         console.connect_live(manual=True, start=True)
     elif '--live' in sys.argv:
         console.connect_live()
+    elif '--missions' in sys.argv:
+        console.action('Missions')
     bounds = app.primaryScreen().availableGeometry()
     scale = min(1., (bounds.width()-36)/1440, (bounds.height()-66)/900)
     console.resize(round(1440*scale), round(900*scale))

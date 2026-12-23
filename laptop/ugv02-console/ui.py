@@ -89,6 +89,10 @@ class View(Instruments, Ink):
             r = a.zones[a.focus_id][0].adjusted(-2, -2, 2, 2)
             self.rect(r.x(), r.y(), r.width(), r.height(), 8, None, BLUE, 1.5)
 
+    def preview_badge(self):
+        self.icon('flask', 1235, 36, 18, AMBER, 2)
+        self.label(1255, 36, 'Offline simulation', 15, AMBER, 600)
+
     def header(self):
         a, r = self.a, self.r
         self.rect(0, 0, WIDTH, 72, 0, TOP)
@@ -109,6 +113,9 @@ class View(Instruments, Ink):
             self.label(x+36, 36, title, 15, c, 600, track=-.15)
             if active:
                 self.rect(x, 69, w, 3, 1, LIME)
+        if a.editing:
+            self.preview_badge()
+            return
         self.button(787, 18, 150, 36, 'connect_live', 'Live monitor', 'wifi',
                     tip='Connect to the rover in read-only mode')
         self.rect(954, 21, 121, 30, 15, '#322a1e', '#4a3a23')

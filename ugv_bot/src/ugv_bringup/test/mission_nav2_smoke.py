@@ -1,0 +1,163 @@
+"""Closed loop test with real Jazzy Nav2 servers in a disposable offline container.
+
+This only uses synthetic map/TF/odometry, simulated sensors and an in-memory
+serial link. Never run it on a ROS network or the rover.
+"""
+import json
+import math
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import threading
+import time
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+
+def main():
+    if (set(os.listdir('/sys/class/net')) != {'lo'} or Path('/dev/ttyAMA0').exists()
+            or os.getenv('UGV_ISOLATED_TEST') != '1'):
+        raise SystemExit('Use a disposable container with --network none and no rover devices')
+    import rclpy
+    from rclpy.qos import QoSProfile, DurabilityPolicy
+    from rclpy.executors import SingleThreadedExecutor
+    from rclpy.node import Node
+    from geometry_msgs.msg import TransformStamped
+    from nav_msgs.msg import Odometry, OccupancyGrid, Path as NavPath
+    from sensor_msgs.msg import LaserScan
+    from tf2_ros import TransformBroadcaster
+    from ugv_bringup.mission_transport import SOCKET
+    from ugv_bringup.utils.math_helpers import euler_to_quaternion
+
+    frames = []
+    uart = NS(in_waiting=0, write=frames.append, close=lambda: None)
+    with patch.dict(sys.modules, serial=NS(Serial=lambda *a, **kw: uart, SerialException=OSError)):
+        from ugv_bringup import serial_bridge
+    rclpy.init(args=['--ros-args','--params-file','config/rover_params.yaml','-p','drive_mode:=mission','-p','publish_tf:=false'])
+    power = NS(sample=(0., None), stop=threading.Event())
+    with patch.object(serial_bridge, 'PowerMonitor', return_value=power):
+        bridge = serial_bridge.UGVSerialBridge()
+    sim = Node('synthetic_floor')
+    executor = SingleThreadedExecutor()
+    executor.add_node(sim)
+    executor.add_node(bridge)
+    transform = TransformBroadcaster(sim)
+    odom = sim.create_publisher(Odometry, '/odometry/filtered', 1)
+    scans = sim.create_publisher(LaserScan, '/scan', 1)
+    grid = sim.create_publisher(OccupancyGrid, '/map', QoSProfile(
+        depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    paths = []
+    sim.create_subscription(NavPath, '/plan', paths.append, 1)
+    floor = OccupancyGrid()
+    floor.header.frame_id = 'map'
+    floor.header.stamp = sim.get_clock().now().to_msg()
+    floor.info.resolution = .05
+    floor.info.width = floor.info.height = 160
+    floor.info.origin.position.x = floor.info.origin.position.y = -4.
+    floor.info.origin.orientation.w = 1.
+    floor.data = [100 if 109 <= i <= 114 and 76 <= j <= 80 else 0
+                  for j in range(160) for i in range(160)]
+    grid.publish(floor)
+    scan = LaserScan()
+    scan.header.frame_id = 'base_link'
+    scan.angle_min, scan.angle_max, scan.angle_increment = -math.pi, math.pi, math.pi/180
+    scan.range_min, scan.range_max = .1, 10.
+    scan.ranges = [9.]*361
+    processes = []
+    for package, name, topic in [
+            ('controller','controller_server','nav2'), ('planner','planner_server',''),
+            ('behaviors','behavior_server','behavior'), ('bt_navigator','bt_navigator',''),
+            ('waypoint_follower','waypoint_follower',''), ('lifecycle_manager','lifecycle_manager','')]:
+        args = [f'/opt/ros/jazzy/lib/nav2_{package}/{name}', '--ros-args',
+                '--params-file', 'config/nav2_params.yaml', '--log-level','warn']
+        if topic:
+            args += ['-r', 'cmd_vel:=drive/'+topic]
+        if name == 'lifecycle_manager':
+            args += ['-r', '__node:=lifecycle_manager_navigation']
+        processes.append(subprocess.Popen(args))
+    peer = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    peer.connect(str(SOCKET))
+    peer.setblocking(False)
+    x = y = yaw = 0.
+    last = start = time.monotonic()
+    seen, previous, path_offset = set(), '', 0.
+    try:
+        while time.monotonic()-start < 36.:
+            now = time.monotonic()
+            dt, last = now-last, now
+            power.sample = (now, 0)
+            cmd = json.loads(frames[-1]) if frames else dict(L=0., R=0.)
+            # Nominal twist response after the ramp, not a tyre/track model.
+            v, w = (cmd['R']+cmd['L'])/2, (cmd['R']-cmd['L'])/2
+            x, y = x+v*math.cos(yaw)*dt, y+v*math.sin(yaw)*dt
+            yaw += w*dt
+            g = bridge.gate
+            if g.key:
+                seen.add(g.owner)
+            for k, val in dict(chassis=12., moving=bool(v or w), laser_front=True, laser_rear=True,
+                               sonar_front=True, front=3., rear=3., left_sonar=3., right_sonar=3.).items():
+                g.sample(k, val, now)
+            stamp = sim.get_clock().now().to_msg()
+            m = Odometry()
+            m.header.stamp, m.header.frame_id, m.child_frame_id = stamp, 'odom', 'base_link'
+            m.pose.pose.position.x, m.pose.pose.position.y = x, y
+            m.pose.pose.orientation = euler_to_quaternion(0., 0., yaw)
+            m.twist.twist.linear.x, m.twist.twist.angular.z = v, w
+            odom.publish(m)
+            scan.header.stamp = stamp
+            scans.publish(scan)
+            a, b = TransformStamped(), TransformStamped()
+            a.header.stamp = b.header.stamp = stamp
+            a.header.frame_id, a.child_frame_id = 'map', 'odom'
+            b.header.frame_id, b.child_frame_id = 'odom', 'base_link'
+            b.transform.translation.x, b.transform.translation.y = x, y
+            b.transform.rotation = m.pose.pose.orientation
+            transform.sendTransform([a, b])
+            for _ in range(16):
+                executor.spin_once(timeout_sec=.0003)
+            while paths:
+                for pose in paths.pop().poses:
+                    path_offset = max(path_offset, abs(pose.pose.position.y))
+            try:
+                status = json.loads(peer.recv(65536))
+            except BlockingIOError:
+                continue
+            assert not status['error'], status
+            state = status['state']
+            message = (state, status['step'], status['inhibit'], status['reason'])
+            if previous != message or int(now-start) != int(now-start-.11):
+                print(message, 'at', round(x, 2), round(y, 2), round(yaw,2), 'planned detour', round(path_offset, 2))
+                previous = message
+            request = dict(action='heartbeat', version=1, ticket=status['ticket'],
+                           revision=status['revision'], epoch=status['epoch'])
+            if state == 'idle':
+                request.update(action='stage', plan=dict(radio='supervised', failure='pause',
+                                                       steps=[['G',3.3,0.],['D',.25],['W',0.]]))
+            if state == 'ready' and not status['inhibit'] and now-start > 5.:
+                request.update(action='start')
+            if state == 'waiting':
+                request.update(action='continue')
+            if state == 'completed':
+                assert seen == {'drive/nav2','drive/mission'} and path_offset > .25, seen
+                assert not g.armed and x > 3.
+                print('PASS real Jazzy Nav2 planned around the mapped obstacle, reached goal, '
+                      'handed over to D, waited for Continue and stopped.')
+                return
+            assert state not in ('paused','aborted'), status
+            peer.send(json.dumps(request).encode())
+        raise AssertionError(('Timeout', seen, previous, x, y))
+    finally:
+        for process in processes:
+            process.terminate()
+        peer.close()
+        executor.shutdown()
+        bridge.shutdown()
+        bridge.destroy_node()
+        sim.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

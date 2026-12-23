@@ -12,7 +12,8 @@ session always requires fresh input from the connected console.
 |---|---|---|
 | Manual | `ugvsession gui drive` includes pre-flight | One console over SSH. Starts locked. ROS drive traffic pauses motion. |
 | ROS | `ugvsession` for keyboard driving or `ugvsession --no-teleop` for missions and Nav2 | One active ROS velocity source. No manual console socket. |
-| Monitor | `ugvsession gui live` | Read-only viewer of either launch. |
+| Mission | `ugvsession gui missions --live` | One uploaded mission and its accepted Nav2 goal, supervised onboard. |
+| Monitor | `ugvsession gui live` | Read-only viewer of an existing launch. |
 
 The installed SSH relay can start `ros2 launch ugv_bringup ugv_slam_launch.py drive_mode:=manual`
 when idle. It runs inside `ugv_brain`. It accepts a session identity and
@@ -88,7 +89,30 @@ teleop or the launch.
 
 This controller stops motion. It does not cancel a running ROS action.
 Verify the old mission or goal has ended before allowing new movement.
-The GUI mission editor and independent mission supervision are separate work.
+
+## Managed execution
+
+The dedicated `drive_mode:=mission` launch adds a
+[supervisor](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_supervisor.py)
+to the serial bridge timer. It uses the same drive gate, velocity ramps,
+motor mixer and constants. One installed SSH relay connects to the local
+mission socket. The console sends a numeric plan and echoes rover-issued
+timestamps. Requests carry the plan revision and state sequence. The Pi
+checks the plan, operator input, deadlines, EKF, standstill, drive faults
+and Nav2 availability locally.
+
+Relative steps use the same speed selection as the terminal executor.
+The [ROS adapter](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_runtime.py)
+admits Nav2 controller and recovery commands only while the managed goal
+is accepted. Other motion sources inhibit the run. Pause and abort revoke
+the motor target before asynchronous cancellation, including a goal still
+awaiting acceptance. New movement waits for a terminal result and standstill.
+A lost result can leave the run inhibited until the launch is restarted.
+See [operator controls and policies](operator_console.md#run-a-managed-mission).
+
+The ROS network is trusted. Publisher names and action status checks are
+operational interlocks. They do not authenticate publishers. Keep unrelated goal clients,
+secondary controllers and teleop off the mission graph.
 
 ## Offline checks
 
@@ -106,3 +130,26 @@ one `/ugv_serial_bridge` node, one publisher for each combined clearance
 flag, live ranges and zero wheel speeds. Follow the
 [first drive procedure](operator_console.md#first-manual-drive) before
 testing motion.
+
+### Managed mission tests
+
+From `ugv_bot/src/ugv_bringup` run
+`python3 -B -m unittest test.test_drive_policy test.test_mission_supervisor`.
+The workstation console tests include the live strip with a mock connection.
+
+The two additional Jazzy checks run **only inside a disposable container
+with networking disabled and no rover devices**. Place this package under
+`/root/ros2_ws/src/ugv_bringup` in that container, build it and source its
+install setup. From the package source directory run these commands.
+
+```bash
+export UGV_ISOLATED_TEST=1 ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+python3 -B test/mission_ros_smoke.py
+python3 -B test/mission_nav2_smoke.py
+```
+
+The first uses a test action server and the real SSH relay over pipes.
+The second runs the configured Nav2 servers on a synthetic map with a
+static obstacle, nominal movement and synthetic sensor input. Both record
+serial output in memory. They do not measure physical braking, tyre slip
+or the rover’s actual turning radius.

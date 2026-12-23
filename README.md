@@ -107,13 +107,20 @@ starts offline and needs no rover or ROS installation.
 python3 laptop/ugv02-console/console.py
 ```
 
+Run `ugvsession gui missions` for the [offline mission editor](docs/operator_console.md#plan-and-test-a-mission).
+Create or open text plans, validate steps and simulate the route and radio loss.
+Use `ugvsession gui` for the full simulator.
+
 ![Offline simulator showing the camera, map, stick, proximity, batteries and Pi health](docs/console-previews/drive.png)
 
 For a real rover, [update and rebuild the Pi package](docs/operations.md#7-updating-the-rover-software) with the matching controller. Follow the [workstation setup](docs/laptop_setup.md#python-console-on-the-host)
 and [operator guide](docs/operator_console.md). Use `ugvsession gui live` to
 observe a running launch. For manual control, `ugvsession gui drive`
 runs the pre-flight check and opens the console locked. Use the standard launcher for
-Nav2 goals and missions. The GUI mission preview runs in simulation only.
+terminal Nav2 goals and missions. After installing the matching rover build,
+`ugvsession gui missions --live` opens [managed mission control](docs/operator_console.md#run-a-managed-mission).
+Upload and start are separate actions. New plans default to supervised radio
+loss and pause for intervention on failure.
 
 ### Run a Mission
 

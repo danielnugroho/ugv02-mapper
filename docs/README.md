@@ -18,6 +18,8 @@ the order you will usually need them.
 | Wire something / check a pin | [wiring_reference.md](wiring_reference.md) (authoritative) |
 | Understand the hardware, power and what to improve in a v2 build | [hardware_guide.md](hardware_guide.md) |
 | Calibrate odometry | [calibration_reference.md](calibration_reference.md) |
+| Execute and supervise a mission with Nav2 | [Managed missions](operator_console.md#run-a-managed-mission) |
+| Create and simulate a mission, including radio loss | [Mission editor](operator_console.md#plan-and-test-a-mission) |
 | Write or run a mission file | [mission_executor_reference.md](mission_executor_reference.md) |
 | See what changed and why (lessons learned over time) | [development_history.md](development_history.md) |
 | See what's next | [roadmap.md](roadmap.md) |

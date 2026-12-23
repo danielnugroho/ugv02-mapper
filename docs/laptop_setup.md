@@ -118,10 +118,13 @@ distrobox enter ugv-dev -- bash -ic ugvdrive
 
 Run `ugvsession` on the **workstation host**. If you have no launcher on
 your path, set `alias ugvsession="$HOME/Dev/UGV02/laptop/ugvsession"`, adjusting
-the path to your checkout. The two GUI commands each open one console.
+the path to your checkout. Each GUI command opens one console.
 Running `ugvsession` without arguments opens the full terminal session.
 
 ```bash
+ugvsession gui          # offline console
+ugvsession gui missions # offline mission editor and preview
+ugvsession gui missions --live # dedicated mission console
 ugvsession gui drive    # pre-flight and manual console, initially locked
 ugvsession gui live     # read-only viewer for a running launch
 ugvsession              # SLAM + Nav2 session (ugv_slam_launch.py)

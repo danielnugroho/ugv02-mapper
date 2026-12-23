@@ -102,8 +102,29 @@ class LocalControls(unittest.TestCase):
         self.assertFalse(self.c.hold_reason)
         self.assertEqual(self.out[-1],'IDLE')
 
+    def test_missions_disarm_and_remain_local(self):
+        self.arm()
+        self.w.action('Missions')
+        self.assertEqual(self.out[-1], 'STOP')
+        self.assertFalse(self.c.armed)
+        self.out.clear()
+        self.w.editor.play.click()
+        self.w.editor.loss.click()
+        self.w.editor.source.click()
+        QTest.keyClicks(self.w.editor.script, '# WASD ')
+        self.w.editor.script.undo()
+        self.w.editor.saved = self.w.editor.document
+        self.assertFalse(self.out)
+        self.w.action('Monitor')
+        self.assertFalse(self.c.armed)
+        self.w.action('arm_drive')
+        self.assertTrue(self.c.pending)
+        self.w.action('Missions')
+        self.assertFalse(self.c.pending)
+        self.assertEqual(self.out[-1], 'STOP')
+
     def test_only_leaving_monitor_locks(self):
-        for tab in ('Session','Sensors','health_detail','details'):
+        for tab in ('Session','Sensors','health_detail','details','Missions'):
             self.arm()
             self.w.action(tab)
             self.assertFalse(self.c.armed)

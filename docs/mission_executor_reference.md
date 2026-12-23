@@ -4,6 +4,16 @@
 > Run missions from the **goals & missions** window of `ugvsession` (a shell
 > inside `ugv_brain`), see [operations.md](operations.md).
 
+## Edit and test offline
+
+Open the [mission editor](operator_console.md#plan-and-test-a-mission) with
+`ugvsession gui missions`. It checks the script, previews arc turns and
+shows `G` targets as schematic straight legs. The editor saves the radio-loss
+and failure preferences in `# UGV02 radio_loss=...` and `# UGV02 on_failure=...`.
+The [managed GUI mission session](operator_console.md#run-a-managed-mission)
+uses both. The terminal command below keeps its legacy behaviour. It ignores
+these comments and may skip a failed Nav2 goal. Do not run both executors.
+
 ## How to Run
 
 ### Prerequisites

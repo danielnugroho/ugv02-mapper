@@ -1,6 +1,6 @@
 # UGV02 operator console
 
-**Updated 23 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
+**Updated 24 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
 
 Use **Monitor** for the live camera, SLAM map, two dashboards and control stick. The simulator opens on **Drive** with a sample image and simulated sensors. It runs without ROS or a connected rover.
 
@@ -26,12 +26,27 @@ also needs the [workstation SSH and FFmpeg setup](../../docs/laptop_setup.md#pyt
 Run the commands below from `laptop/ugv02-console`. Use `../ugvsession`
 if you have no `ugvsession` alias. You can still use the standard launcher on its own.
 
+## Mission editor
+
+Use `ugvsession gui missions` or `python3 console.py --missions` to open the
+[offline editor and playback guide](../../docs/operator_console.md#plan-and-test-a-mission).
+Use `ugvsession gui` to open **Drive** in the simulator. Both commands work
+without SSH. Visual and Script views edit a single local text file. The file stores
+radio-loss and failure behaviour. Supervised radio and pause on failure
+are the defaults.
+
+Use `ugvsession gui missions --live` with the matching installed Pi build
+for [live execution](../../docs/operator_console.md#run-a-managed-mission).
+The equivalent console arguments after pre-flight are `--missions --live`.
+The always-visible strip controls the uploaded plan. Preview controls affect
+the local diagram. The legacy terminal executor ignores the policy comments.
+
 ## Changes on 23 December
 
 | Area | Current behaviour |
 |---|---|
 | Drive | Restored the rover's tuned straight, arc and one-sided pivot commands. The stock bridge manages the ramp through normal input changes and release. |
-| Stop and disarm | **Stop motion** stops while armed. **Space** or **Esc** stops and locks. Leaving the window, opening **Sensors** or **Session**, or encountering a directional obstruction also disarms. No idle disarm timer. |
+| Stop and disarm | **Stop motion** stops while armed. **Space** or **Esc** stops and locks. Leaving the window, opening **Missions**, **Sensors** or **Session**, or encountering a directional obstruction also disarms. No idle disarm timer. |
 | Link interruptions | **Command timed out** means a 500 ms renewal deadline expired. Release the input, stay on **Monitor**, wait for **Drive armed** and give a new input. Old packets cannot hide the reason for a stop. |
 | Camera | The low-delay decoder retains 320 × 240 at 15 fps. The measured median improvement was 1.266 s over the earlier GUI decoder. See [camera delay](#camera-delay) for the test conditions. |
 
@@ -54,7 +69,7 @@ The app attaches to an existing compatible manual session or starts the installe
 Within a manual session, **Drive locked** means you need to click **Arm drive** again. Only these events disarm the controls.
 
 - Switching away from the console window, including minimising it.
-- Opening **Sensors** or **Session**, including through a detail view.
+- Opening **Missions**, **Sensors** or **Session**, including through a detail view.
 - An obstacle blocking the requested direction or the direction the wheels are still moving during ramp-down.
 - Pressing **Space** or **Esc**.
 
@@ -153,7 +168,7 @@ python3 -m zipapp laptop/ugv02-console -m console:main -c -o build/ugvconsole.py
 python3 build/ugvconsole.pyz
 ```
 
-The last command opens the simulator. The archive also accepts `--live` and
+The last command opens the simulator. The archive also accepts `--missions`, `--live` and
 `--drive`. The destination workstation still needs the Python and host
 dependencies above. Rebuild the archive after source updates. Close the
 app while parked before replacing any copy in use.
@@ -163,7 +178,7 @@ app while parked before replacing any copy in use.
 1. On **Drive**, hold W for a second, then hold A. Watch the blue trail, yaw, proximity and commanded speeds change. The yellow-green arrow shows the pose. The sample image is a still. Expand the map or camera with the corner icon. Drag the map to pan, scroll to zoom and use the crosshair to fit the plan.
 2. Release the key or stick to centre it. Press **Space** to stop and lock simulated motion. Click **Resume controls** to unlock. Unlike the terminal teleop, Space has an explicit function here. Leaving the window cancels active motion. Press Esc to close a panel or cancel a preview.
 3. In **Session**, switch on **Front sonar obstruction**, then return to Drive. Forward commands show **Direction blocked**. Reverse remains available if the rear is clear. Open the chevron beside **Proximity** to inspect the simulated encoder counts, heading and individual flags. Try under-voltage and the pre-flight check. Use **Reset demo** to restore the starting data.
-4. Open **Missions** and select **nav2_test.txt**, then **Preview route**. The six targets come from [the checked-in mission](../../ugv_bot/src/ugv_bringup/missions/nav2_test.txt). Alternatively, click an open spot to stage one goal. Review it before previewing. Manual input is locked while the route runs. The preview uses straight segments. A wall can interrupt it because the demo has no Nav2 planner.
+4. For the quick goal demo, open **Drive → Set goal** and select **nav2_test.txt**, then **Preview route**. The six targets come from [the checked-in mission](../../ugv_bot/src/ugv_bringup/missions/nav2_test.txt). Alternatively, click an open spot to stage one goal. Review it before previewing. Manual input is locked while the route runs. The preview uses straight segments. A wall can interrupt it because the demo has no Nav2 planner.
 5. Select **Core + LiDAR** in **Session** to try the simpler launch. Drive shows a scan and wheel odometry. The map and goal features return with **SLAM + Nav2**.
 
 ### Manual commands
@@ -188,7 +203,7 @@ The [standard launcher](../../laptop/ugvsession) remains available separately.
 | ROS dashboard and Pi health | **Monitor** summarises proximity, power and health. **Sensors** and **Session** show details. Park before opening either tab. |
 | WASD teleop | Hold a direction on **Monitor** in manual mode. Other velocity publishers inhibit this mode. |
 | RViz | The GUI overlays laser hits and pose on the map. Use RViz for costmaps and detailed diagnostics. |
-| Goals and missions | Live navigation and mission execution require the standard launch. The **Missions** tab is a simulation. Save maps and pose graphs from the container shell. |
+| Goals and missions | Use a dedicated live mission session for onboard execution. The manual drive window only previews missions. Save maps and pose graphs from the container shell. |
 | Camera | The GUI embeds RTSP over TCP. The standard browser uses WebRTC. |
 
 ## Files and checks
@@ -197,5 +212,7 @@ The [standard launcher](../../laptop/ugvsession) remains available separately.
 - `console.py` handles startup, keys, pointer and window events. `ui.py`, `live_ui.py`, `instruments.py` and `paint.py` draw the interface.
 - `drive_client.py` sends requests to the installed [relay](../../ugv_bot/src/ugv_bringup/ugv_bringup/drive_relay.py). The rover's [drive policy](../../ugv_bot/src/ugv_bringup/ugv_bringup/drive_policy.py) applies to both manual and ROS motion.
 - `live.py`, `ros_reader.py` and `host_reader.py` provide live data. `video.py` manages the FFmpeg child process.
+- `mission_client.py` and `mission_dock.py` handle the supervisor connection and live controls.
+- `mission.py` reads and validates the text format. `mission_preview.py` models nominal motion, waits and playback. `mission_ui.py` and `mission_map.py` implement the editor and route canvas. The offline tests compare the bundled examples and preview constants with the checkout.
 - `model.py` simulates the demo. `workshop.png` is an AI-generated sample still. [CAMERA.md](CAMERA.md) records its origin.
 - Run the [offline checks](#controls-and-feeds) before changing the drive path. Park, save the map and stop the old launch before updating the rover controller and the console together.

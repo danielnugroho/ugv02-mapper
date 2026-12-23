@@ -176,3 +176,21 @@ no previous ROS setup).
 - Added `ugvsession gui drive` with pre-flight and `ugvsession gui live` for
   read-only monitoring. Both open a single console window on the workstation.
   Updated the [A4 quick guide](UGV02-driving-reference.pdf) with both commands and the shutdown sequence.
+
+### 2026-12-23 — Mission editor and offline simulation
+
+- Added `ugvsession gui` and `ugvsession gui missions` for offline use.
+  The [editor](operator_console.md#plan-and-test-a-mission) opens text plans,
+  checks them and previews straight moves, forward arcs, waits and schematic
+  goals. Radio loss is selectable per file and defaults to supervised.
+- Opening Missions from the manual console locks drive. Radio-loss tests run
+  locally. The rover controller, calibration and ROS executor are unchanged.
+
+### 2026-12-24 — Managed missions and Nav2
+
+- Added `ugvsession gui missions --live`, a dedicated launch and an onboard
+  supervisor with separate upload and start, pause, resume, continue, skip
+  and abort. Plans default to supervised radio loss and pause on failure.
+- Kept the existing drive checks, calibrated speed selection and Nav2
+  configuration. Tested in an isolated Jazzy container with synthetic
+  telemetry and in-memory motors. Physical trials are pending.

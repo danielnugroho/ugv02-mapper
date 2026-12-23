@@ -81,7 +81,11 @@ class LiveView(View):
             self.path([(24,y),(41,y+9),(58,y)], LIME, 3.4)
         self.label(72, 36, 'UGV02', 25, '#f6f8fa', 800, track=-1.05)
         self.line(193, 20, 193, 52, EDGE)
-        for x, w, icon, name in ((220,118,'camera','Monitor'), (358,115,'radar','Sensors'), (493,110,'terminal','Session')):
+        tabs = ((220,118,'camera','Monitor'), (358,115,'radar','Sensors'), (493,110,'terminal','Session'))
+        if self.a.controller or self.a.mission_link:
+            tabs = ((200,104,'camera','Monitor'), (315,108,'route','Missions'),
+                    (434,101,'radar','Sensors'), (546,100,'terminal','Session'))
+        for x, w, icon, name in tabs:
             active = self.a.live_view == name
             over = self.hit(name,x-5,6,w+10,65)
             c = LIME if active else (TEXT if over else SOFT)
@@ -98,9 +102,21 @@ class LiveView(View):
                 state, color = 'Armed · paused', AMBER
             self.icon('shield', 835, 36, 18, color)
             self.label(852,36,state,14,color,600)
+        elif self.a.mission_link:
+            self.button(666,18,133,36,'disconnect','Disconnect','cross')
+            self.icon('route',827,36,18,MINT)
+            self.label(845,36,'Mission',14,MINT,600)
         else:
             self.icon('shield',856,36,18,SOFT)
             self.label(873,36,'Read only',14,SOFT,600)
+        if self.a.editing:
+            if self.a.mission_link:
+                caption = ('Uploaded route   /   Monitor for live video' if self.a.mission_link.active else
+                           'Local preview above   /   Live controls below')
+                self.label(1415,36,caption,14,AMBER,600,'right')
+            else:
+                self.preview_badge()
+            return
         up = self.online
         text = 'Live' if up else 'Linking' if self.f.seconds < 9 else 'Partial' if self.host or self.pack or self.a.camera.state=='live' else 'Offline'
         col = MINT if up else AMBER
@@ -115,6 +131,8 @@ class LiveView(View):
             self.rect(1239,15,181,42,8,'#ff8984' if over else '#ff706d')
             self.rect(1253,30,12,12,2,'#341416')
             self.label(1335,36,'Stop motion',15,'#281214',700,'center',track=-.25)
+        elif self.a.mission_link:
+            self.button(1239,15,181,42,'Missions','Mission editor','route')
         else:
             self.button(1239,15,181,42,'disconnect','Disconnect','cross',
                         tip='Close the viewers and return to the demo. The rover launch continues.')
@@ -439,7 +457,8 @@ class LiveView(View):
         net = self.net
         self.panel(20,92,441,395,'wifi','Live connection')
         self.label(41,181,f.host,19,TEXT,600,mono=True,limit=382)
-        self.label(41,215,'Manual session over SSH and RTSP' if a.controller else 'Read-only monitoring over SSH and RTSP',14,SOFT)
+        self.label(41,215,'Manual session over SSH and RTSP' if a.controller else
+                   'Mission session over SSH and RTSP' if a.mission_link else 'Read-only monitoring over SSH and RTSP',14,SOFT)
         for i,(label,key) in enumerate((('ROS 2 Jazzy','telemetry'),('Pi health','host'),('Camera','video'))):
             b = 260+34*i
             ok = self.a.camera.state=='live' if key=='video' else f.get(key) is not None
@@ -448,7 +467,8 @@ class LiveView(View):
         self.line(41,355,439,355)
         self.button(41,376,397,40,'reconnect','Reconnect feeds','replay')
         self.label(41,441,'Disconnecting leaves the rover launch running.',14,SOFT)
-        self.label(41,465,'Return to Monitor to arm the drive.' if a.controller else 'No velocity or goal commands are sent.',14,SOFT)
+        self.label(41,465,'Return to Monitor to arm the drive.' if a.controller else
+                   'Check the live mission controls below.' if a.mission_link else 'No velocity or goal commands are sent.',14,SOFT)
         flag = dev.get('flags')
         sync = dev.get('sync','')
         if ' seconds ' in sync:
@@ -498,5 +518,7 @@ class LiveView(View):
             self.label(x+91,b,'Online' if ok else 'Waiting',13,MINT if ok else AMBER)
         if self.a.controller:
             self.label(1415,b,'Hold to move   /   Space or Esc to disarm',13,SOFT,500,'right')
+        elif self.a.mission_link:
+            self.label(1415,b,'Space or Esc to pause the mission',13,SOFT,500,'right')
         else:
             self.label(1415,b,'View only    /    No drive commands',13,SOFT,500,'right')

@@ -1,6 +1,6 @@
 # UGV02 operator console
 
-**Operator guide · 23 December 2026**
+**Operator guide · 24 December 2026**
 
 [Setup](laptop_setup.md#python-console-on-the-host) · [Printable driving reference](UGV02-driving-reference.pdf) · [Console source and tests](../laptop/ugv02-console/README.md)
 
@@ -16,13 +16,15 @@ Use **Monitor** to drive with the camera, map, proximity sensors and both batter
 
 ## Start a session
 
-Switch on the Pi, then the chassis. Allow about a minute for the rover to join Wi-Fi. Run either GUI command from any directory in a workstation terminal. If `ugvsession` is unavailable, use `./laptop/ugvsession` from the repository root. Running the launcher without arguments opens the terminal tools.
+Switch on the Pi, then the chassis. Allow about a minute for the rover to join Wi-Fi. Run a GUI command from any directory in a workstation terminal. If `ugvsession` is unavailable, use `./laptop/ugvsession` from the repository root. Running the launcher without arguments opens the terminal tools.
 
 | Goal | Command | What happens |
 |---|---|---|
 | Drive and map | `ugvsession gui drive` | Runs pre-flight, starts or joins a manual session and opens the console locked. |
 | Observe a running launch | `ugvsession gui live` | Opens the camera and telemetry viewer. Leaves Docker and ROS unchanged. |
-| Practise offline | `python3 laptop/ugv02-console/console.py` from the repository root | Opens the simulator with sample data. Mission previews are simulated. |
+| Practise offline | `ugvsession gui` | Opens the simulator with sample data. |
+| [Run a managed mission](#run-a-managed-mission) | `ugvsession gui missions --live` | Starts or joins the dedicated mission launch. |
+| [Create and test missions](#plan-and-test-a-mission) | `ugvsession gui missions` | Opens the offline editor directly. |
 
 If using the [single-file app](../laptop/ugv02-console/README.md#build-the-single-file-app), run `python3 ugvconsole.pyz --live` in its directory to observe, or run `ugvsession check` followed by `python3 ugvconsole.pyz --drive` for manual control. Live use requires Python 3.10+, PyQt6, OpenSSH, FFmpeg with H.264 decoding and access to the rover. The GUI runs on the workstation host. ROS 2 Jazzy runs inside the rover's `ugv_brain` container.
 
@@ -36,7 +38,7 @@ The controller runs inside the installed rover package. Update both ends togethe
 4. Run `ugvsession gui drive`. Pre-flight starts the container if needed. Wait for live video, fresh safety readings and standstill. Focus **Monitor**, click **Arm drive** and wait for **Drive armed**. Arming alone requests zero motion.
 5. Try a short **W** press. Check that the wheels ramp down on release. Test **Space** before driving on the ground.
 
-Only one console can drive. Use `ugvsession gui live` for additional viewers. The [onboard controller](drive_controller.md) in manual mode rejects other ROS velocity commands, including Nav2 and missions. Quit other teleop publishers even if idle. For autonomous driving, finish the manual session and start the standard stack with `ugvsession --no-teleop`.
+Only one console can drive. Use `ugvsession gui live` for additional viewers. The [onboard controller](drive_controller.md) in manual mode rejects other ROS velocity commands, including Nav2 and missions. Quit other teleop publishers even if idle. Use a separate [mission session](#run-a-managed-mission) for GUI execution, or `ugvsession --no-teleop` for terminal missions.
 
 ## Drive and stop
 
@@ -58,7 +60,7 @@ The bridge reads the installed teleop constants. The original 20 Hz motor loop r
 Within an active session, only four events require rearming.
 
 1. Switching to another window, including chat, or minimising the console.
-2. Opening **Sensors** or **Session**, including through a detail view.
+2. Opening **Missions**, **Sensors** or **Session**, including through a detail view.
 3. An obstacle blocking the requested direction or a direction still in motion during ramp-down.
 4. Pressing **Space** or **Esc**.
 
@@ -96,6 +98,159 @@ After a pause, the same focused console can recover once the fault clears and th
 The GUI reads the IMX296 feed at **320 × 240 and 15 fps** from `rtsp://ugv02.local:8554/cam` over TCP. The browser opened by `ugvsession` uses WebRTC at `http://ugv02.local:8889/cam`. The GUI keeps the newest complete frame and clears it after two seconds without decoded frames. A live indicator cannot tell you the age of the scene.
 
 Use the map to follow SLAM pose and laser returns. The GUI displays the map while the launch runs. Save it separately before stopping or changing launches.
+
+## Plan and test a mission
+
+Run `ugvsession gui missions` on the workstation. The editor starts with a
+copy of the square example. It works with the rover switched off. You can
+also open **Missions** from `ugvsession gui` or, after parking, from
+`ugvsession gui drive`. Leaving **Monitor** for **Missions** disarms manual
+drive. Returning to **Monitor** keeps it locked. Your draft stays open
+across tab changes and playback pauses. The read-only viewer stays unchanged.
+
+![Offline mission editor with a metric route and ordered steps](console-previews/missions.png)
+
+### Create or edit a plan
+
+1. Select **New**, choose from **Examples**, or **Open** a local UTF-8 `.txt`
+   file. You can open the [four original missions](../ugv_bot/src/ugv_bringup/missions).
+2. In **Visual**, use **+ Add**, double-click a step to edit it, or use
+   **Duplicate**, the arrows and **Delete**. Selecting a step moves the
+   preview to its start and shows its estimated endpoint.
+3. **Script** edits the same plan. **Validate** selects the first error
+   and lists warnings. Correct errors before saving or simulating.
+4. Choose **Radio loss** and **Failure** and **Save as…** to create a local file.
+   **Save** updates the file you opened. The first save of an example asks
+   for a destination. The text format supports whole-line `#` comments.
+   The editor moves trailing comments onto separate lines when saving so
+   the existing executor can read the command.
+
+Try this in **Script** to test a turn, an operator wait and a reverse leg.
+
+```text
+D:1
+T:-30
+W:0
+D:-0.5
+P:2
+```
+
+| Step | Meaning in the preview |
+|---|---|
+| `D:1`, `D:-0.5` | Drive forward 1 m or reverse 0.5 m. |
+| `T:-30`, `T:90` | Forward arc to the left or right in degrees. Split turns over 180°. |
+| `S:0.2` | Set speed in m/s for subsequent straight drives in this pass. Each pass starts at 0.30 m/s. |
+| `P:2` | Pause for two seconds. |
+| `W:0`, `W:5` | Wait for **Continue** indefinitely or for up to five seconds. |
+| `G:1,2,90` | Absolute map X and Y in metres, optional bearing in degrees. Positive turns right. Omit the bearing to keep the current heading. |
+| `R:2`, `R:0` | Two extra passes or repeat forever. Place once at the end. The preview shows one pass for an infinite loop. |
+
+### Simulate and test radio loss
+
+Click **Simulate** to play. Change the playback speed, pause, drag the time
+slider, step through the plan with **‹** and **›**, or **Reset** to the
+start. Scroll to zoom, drag to pan and choose **Fit** to recenter. The
+route starts at (0, 0) facing +X. The bright segment marks the current step.
+
+| On radio loss | What **Lose link** does in the simulator |
+|---|---|
+| **Supervised** (default for new and legacy files) | Pauses playback. Choose **Restore link**, then explicitly resume. |
+| **Independent** | Playback continues through the simulated outage. Programmed waits still apply. |
+
+The file records the choice as `# UGV02 radio_loss=supervised` or
+`# UGV02 radio_loss=independent`. It also saves `# UGV02 on_failure=pause`,
+`abort` or `skip`. The [managed mission session](#run-a-managed-mission)
+uses both settings. The legacy terminal executor ignores these comments.
+**Lose link** affects only offline playback.
+
+### Understand the estimates
+
+- Distance includes the forward travel of each arc. The square example has
+  four 1 m straight legs plus four arcs. Estimated time uses nominal speed,
+  initial acceleration, slow zones and settling. An indefinite wait adds
+  unknown operator time. Timed waits use the full timeout.
+- Dashed Nav2 legs are straight-line estimates. **Open grid** has no
+  obstacles. **Sample workshop** checks points along the route against
+  the simulator’s floor, walls and fixtures. A red segment marks a possible
+  conflict in that example. The editor has no live SLAM, traction, sensor,
+  battery or braking feedback. Passing validation cannot establish real
+  clearance or travel time.
+- The editor accepts up to 512 source steps and 2,048 expanded steps.
+  It warns about unusually slow or fast overrides and straight or turn
+  estimates exceeding the current 60 s command timeout.
+
+## Run a managed mission
+
+**Requires the matching M3 build on the Pi and workstation.** Use the
+[update procedure](operations.md#7-updating-the-rover-software) after the
+code is available on both machines. The existing terminal executor,
+manual console and read-only viewer cannot run a managed mission.
+
+1. Park, check the area and keep a physical power cutoff accessible. For
+   commissioning, secure the chassis with tracks clear of the ground. Use
+   `ugvsession status` to check the current launch. If changing modes,
+   save any map first and coordinate with other operators before stopping
+   the old launch. **Stopping a launch clears unsaved SLAM state.**
+2. Run `ugvsession gui missions --live`. This runs pre-flight, starts an
+   idle system in dedicated mission mode or joins an existing mission
+   session. It refuses to replace a different launch. Connecting by itself
+   never starts or resumes a plan. An independent mission may already be
+   running when you rejoin.
+3. Open a validated plan in **Missions**. Choose **Radio loss** and
+   **Failure** and save the file if you want to keep these choices. For a
+   stationary check, use only `W:0` followed by `P:1`. Inspect **Monitor**
+   for camera, map, clearance and power. Use **Session** for events.
+4. Click **Upload**. The Pi validates and holds one copy in memory.
+   Uploading sends no motion. Changes to steps or policies require another
+   upload. Wait for standstill and fresh telemetry. A plan containing `G`
+   also needs Nav2 and a current map-to-base transform.
+5. Check the plan and position, then choose **Start mission** and confirm.
+   The live strip stays visible across tabs. **Missions** follows the
+   accepted steps. Its diagram is schematic. **Monitor** shows live SLAM
+   and video. **Continue** releases a `W` step. A positive `W` timeout
+   advances automatically even if a confirmation dialog is open.
+6. **Pause**, **Space** or **Esc** in the console requests an onboard
+   pause. Changing tabs or window focus does not pause an autonomous plan.
+   **Resume** retries a goal or continues the remaining relative movement.
+   **Skip step** advances from the actual current pose. **Abort** ends the
+   run. The rover inhibits motion while awaiting a terminal Nav2 result
+   and fresh stationary wheel feedback. If cancellation remains unconfirmed,
+   verify physical standstill and investigate before restarting.
+7. Wait for **Completed** or **Aborted** and verify standstill before
+   disconnecting or [ending the launch](#save-and-finish). A disconnected
+   screen cannot confirm motion or deliver a stop. Closing it leaves the
+   launch running. Reopen the same command to reconnect.
+
+![Managed mission progress with simulated Nav2 feedback](console-previews/mission-run.png)
+
+*Example with simulated telemetry. The dashed legs show the plan, while
+the live strip reports the active goal and remaining distance.*
+
+### Choose both policies per plan
+
+| Setting | Behaviour on the rover |
+|---|---|
+| Radio loss · **Supervised** (default) | Pause on relay disconnect or 1 second without a fresh round trip. Reconnect and explicitly resume. |
+| Radio loss · **Independent** | Continue without the console, subject to the same sensor, drive and step checks. An indefinite operator wait still needs input. |
+| Failure · **Pause** (default) | Hold a failed step for intervention. Inspect the reason and pose before choosing Resume, Skip step or Abort. |
+| Failure · **Abort** | Stop and end the mission on a step failure. |
+| Failure · **Skip** | After stopping, continue from the current position. The next relative step can begin somewhere unexpected. |
+
+Step failures include rejected, aborted or unexpectedly cancelled goals,
+the 120 s Nav2 timeout and the 60 s relative motion timeout. **Protective
+stops always pause**, including obstacles, missing safety data, lost EKF
+feedback or conflicting drive sources. Unconfirmed cancellation inhibits
+new motion. The supervision deadline is separate from the unchanged 500 ms
+motor command deadline. A delayed video frame alone does not determine
+radio contact.
+
+`G:x,y[,bearing]` uses absolute coordinates in the **current SLAM map**.
+The offline origin and previous sessions may differ. Inspect the current
+map before starting. A bearing requests an orientation. The existing
+Nav2 goal checker allows 0.25 m position error and 6.28 radians of yaw
+error. It can accept a different heading. Check the actual pose before
+any following relative movement, for example by inserting `W:0` between
+a goal and a relative step. A fresh launch does not restore an old map.
 
 ## Save and finish
 
