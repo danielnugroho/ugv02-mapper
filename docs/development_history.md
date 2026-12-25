@@ -335,7 +335,8 @@ no previous ROS setup).
   and Docker every 50 ms. With the pin alone, the last valid timestamp
   reached 3.4 seconds of age after a missed deadline during a scan.
   With steering disabled, peak age was 200 ms and 250 ms after reconnecting.
-  Both runs stayed within 500 ms. The latter tests ran with ROS stopped.
-  These were stationary link tests. They sent no motor commands and leave
-  the result under driving load to be confirmed. The drive and video
-  deadlines remain 500 ms and 1,000 ms respectively.
+  Both runs stayed within 500 ms. These stationary tests ran with ROS
+  stopped and sent no motor commands.
+- The operator reported no interruptions during the follow-up drive with
+  both Wi-Fi settings active. The drive and video deadlines remained at
+  500 ms and 1,000 ms respectively.
