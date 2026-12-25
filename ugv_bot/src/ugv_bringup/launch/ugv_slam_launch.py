@@ -148,7 +148,7 @@ def generate_launch_description():
 
     slam_toolbox_node = LifecycleNode(
         package='slam_toolbox',
-        executable='sync_slam_toolbox_node',    # SYNC mode â€” processes every scan
+        executable='sync_slam_toolbox_node',    # Process accepted scans in order
         name='slam_toolbox',
         output='screen',
         namespace='',

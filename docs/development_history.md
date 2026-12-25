@@ -282,3 +282,25 @@ no previous ROS setup).
   over 10.1 seconds in a temporary Pi loopback session. The camera test
   left ROS and the motors untouched. Offline tests cover continued input
   at 999 ms and a brake request at 1,000 ms with a fresh command link.
+
+### 2026-12-25 — Long drive SLAM backlog
+
+- The previous drive log contained 343 synchronous mapper queue warnings.
+  The first appeared 26.8 minutes into the launch. The largest reported
+  backlog was 44 waiting scans at 44.6 minutes. This confirms that the
+  mapper fell behind. The log alone cannot separate grid rebuilds, loop
+  closures and other possible contributors to the load.
+- Changed the synchronous mapper's grid refresh target from 1 to 3 seconds
+  and minimum travel distance from 5 to 10 cm. Kept the 5 cm grid, 0.08 rad
+  heading setting, scan throttle, LiDAR safety path and drive policies.
+- Added [SLAM performance](operator_console.md#slam-performance) to the
+  console and a local numeric CSV. The Pi observer measures scan and pose
+  timing and counts transform fallbacks and SLAM queue warnings.
+- Tested on the Pi without starting the rover launch. With 120 identical
+  synthetic inputs per trial at 10 Hz and 3 cm of travel per scan, the
+  installed SLAM Toolbox 2.8.5 published 59 poses with the old parameters
+  and 30 with the new ones. Median grid intervals were 1.001 and 3.001 s
+  respectively. Both grids used 5 cm cells. A separate observer test
+  detected an injected 1.35 s pose delay and two queue warnings. These
+  short tests leave sustained performance and corner accuracy to be
+  checked on the next long drive.

@@ -148,7 +148,7 @@ Omit `--live` for the offline simulator. Its **Live monitor** button switches to
 
 - **Monitor** displays the RTSP camera, SLAM occupancy grid, laser hits projected with TF, measured odometry, map yaw, proximity, two batteries and host health. The heading dial uses ROS yaw, with zero along positive X. It is separate from magnetic heading. The map's offset is the difference between displayed XY coordinates in the map and odometry frames. It does not measure ground-truth position error.
 - **Sensors** shows detailed distances, chassis counters, IMU readings and feed ages. No recent velocity request is shown as a dash. The Pi publishes combined clearance flags and the controller status. The observed ROS request is separate from the manual console input. Side warnings use 0.35 m as a display cue. They do not change the rover's control logic.
-- **Session** shows connection state, Pi diagnostics, detected ROS nodes and reconnect events. Detection of a node does not establish its lifecycle state. Time in the header is elapsed viewer time. In read-only mode, **Reconnect feeds** restarts the readers and camera. In manual mode it also reconnects to the existing bridge, with driving locked. It cannot start or upgrade a stopped bridge.
+- **Session** shows connection state, Pi diagnostics, [SLAM performance](../../docs/operator_console.md#slam-performance), detected ROS nodes and reconnect events. Detection of a node does not establish its lifecycle state. Time in the header is elapsed viewer time. In read-only mode, **Reconnect feeds** restarts the readers and camera. In manual mode it also reconnects to the existing bridge, with driving locked. It cannot start or upgrade a stopped bridge.
 
 ### Live data path
 
@@ -162,6 +162,35 @@ The laptop needs Python 3.10+, PyQt6, OpenSSH and GStreamer 1.22+ or FFmpeg with
 The simulator remains available independently of the rover. It does not feed sample values into live panels. The camera-only option in the simulator allows a read-only RTSP check and disables simulated motion. The live monitor is the place to view all feeds together.
 
 ## Validation
+
+### SLAM timing
+
+`ros_reader.py` counts callbacks before combining scans for the viewer.
+It measures `/scan` and SLAM Toolbox `/pose` timestamp delays on the Pi's
+ROS clock. The latter includes acquisition, TF waits, queueing, matching
+and delivery to the observer. Neither includes SSH or GUI rendering.
+Zero and future stamps give blank delays. Rates and map intervals use
+monotonic arrival times. The panel expires after 2.5 seconds without
+a summary. The separate **Sensors** ages describe telemetry freshness.
+
+`slam_log.py` writes one numeric row per received summary on a worker with
+a 32-row queue. The [operator guide](../../docs/operator_console.md#slam-performance)
+covers file locations and the opt-out. Each viewer has its own file.
+
+- `elapsed_s` is viewer time. `observer_s` and cumulative counts restart on
+  an automatic ROS reader reconnect. `window_s` is the actual sample length.
+- `pose_peak_ms` and `queue_max` are sample maxima. `queue_peak` is the
+  highest depth seen since connecting. Warnings come from `/rosout` for
+  `slam_toolbox`. Best-effort subscriptions can miss messages.
+- `map_projections` counts successful map transform lookups for scan
+  overlays. `tf_fallbacks` counts those requiring latest TF. `tf_misses`
+  counts failed map lookups even after trying latest TF.
+- Motion is filtered odometry or wheel odometry when unavailable. Host
+  columns use the latest Pi readings. `flags` is the decimal throttle
+  bitmask. `dropped_rows` counts samples lost when the disk queue filled.
+
+Run `QT_QPA_PLATFORM=offscreen python3 -B -m unittest test_slam` for the
+offline observer, CSV, expiry and panel checks.
 
 ### Camera delay
 

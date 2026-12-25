@@ -10,6 +10,7 @@ from paint import (Ink, BG, TOP, CARD, RECESS, EDGE, DIV, MID, TEXT, SOFT, DIM, 
                    BLUE, AMBER, RED, alpha, grad, point, pen, Pt, Rect)
 
 DASH = '—'
+SLOW_POSE_MS = 500  # Advisory display only, independent of drive timeouts.
 
 
 def fmt(v, unit='', spec='.2f'):
@@ -32,6 +33,7 @@ class LiveView(View):
         self.host = get('host', {})
         self.pack = get('telemetry', {})
         self.pose, self.ekf, self.wheel = get('pose'), get('ekf'), get('wheel')
+        self.slam = get('slam', {})
         self.odom = self.ekf or self.wheel
         self.net = next((i for i in self.host.get('net', []) if i[2] < 0),
                         next(iter(self.host.get('net', [])), None))
@@ -329,7 +331,15 @@ class LiveView(View):
         self.expand(x+w-28,cy,'map')
         self.line(x+w-49,cy-10,x+w-49,cy+10,MID)
         visible = scan and scan[0]==frame
-        self.status(x+w-66,cy,f'{len(scan[1])//2} hits' if visible else 'Waiting for scan',MINT if visible else DIM)
+        detail = f'{len(scan[1])//2} hits' if visible else 'Waiting for scan'
+        color = MINT if visible else DIM
+        if frame == 'map' and self.slam.get('queue_max'):
+            detail, color = f"Queue alert · {self.slam['queue_max']} scans", AMBER
+        elif frame == 'map' and visible and self.slam.get('pose_ms') is not None:
+            detail = f"Pose {self.slam['pose_ms']:.0f} ms  ·  {detail}"
+            if self.slam['pose_ms'] >= SLOW_POSE_MS:
+                color = AMBER
+        self.status(x+w-66,cy,detail,color)
         mx,my,mw,mh = x+1,y+54,w-2,h-124
         self.clip(mx,my,mw,mh)
         self.rect(mx,my,mw,mh,0,'#10161b')
@@ -463,6 +473,28 @@ class LiveView(View):
         rows = [(k,self.f.age(v),MINT if self.f.get(v) is not None else AMBER) for k,v in keys]
         self.rows(x,y,w,h,'Age of latest reading','clock',rows)
 
+    def slam_performance(self, x, y, w, h):
+        s = self.slam.get
+        warn = AMBER if s('queue_max') else TEXT
+        delay_color = AMBER if (s('pose_peak_ms') or 0) >= SLOW_POSE_MS else warn
+        self.rows(x,y,w,h,'SLAM performance','pulse',[
+            ('LiDAR / pose rate', fmt(s('scan_hz'), '', '.1f')+' / '+fmt(s('pose_hz'), ' Hz', '.1f')),
+            ('LiDAR delay', fmt(s('scan_ms'), ' ms', '.0f')),
+            ('Pose delay / peak', fmt(s('pose_ms'), '', '.0f')+' / '+fmt(s('pose_peak_ms'), ' ms', '.0f'), delay_color),
+            ('Since last pose', fmt(s('pose_gap_s'), ' s', '.1f')),
+            ('Map interval', fmt(s('map_interval_s'), ' s')),
+            ('Poses observed', fmt(s('poses'), '', ',.0f')),
+            ('TF fallbacks / mapped', fmt(s('tf_fallbacks'), '', ',.0f')+' / '+fmt(s('map_projections'), '', ',.0f')),
+            ('Queue warnings / peak', fmt(s('queue_warnings'), '', ',.0f')+' / '+fmt(s('queue_peak'), ' scans', '.0f'), warn)])
+        log = self.f.slam_log
+        if log.error or log.dropped:
+            label, color = ('CSV error' if log.error else 'CSV gaps'), AMBER
+        elif log.path and self.slam:
+            label, color = 'CSV recording', MINT
+        else:
+            label, color = ('Waiting' if log.enabled else 'CSV off'), DIM
+        self.status(x+w-21,y+27,label,color)
+
     def session(self):
         a,f,dev = self.a,self.f,self.host
         net = self.net
@@ -486,7 +518,7 @@ class LiveView(View):
         self.label(41,465,'Return to Monitor to arm the drive.' if a.controller else
                    'Check the live mission controls below.' if a.mission_link else 'No velocity or goal commands are sent.',14,SOFT)
         flag = dev.get('flags')
-        sync = dev.get('sync','')
+        sync = dev.get('sync') or ''
         if ' seconds ' in sync:
             try:
                 sync = f'{float(sync.split()[0])*1000:.2f} ms '+sync.split()[2]
@@ -505,19 +537,20 @@ class LiveView(View):
                   for k in ('ugv_serial_bridge','sllidar_node','virtual_bumper','laser_safety','ekf_filter_node',
                             'slam_toolbox','bt_navigator')])
         h = self.H-566
-        cy = self.panel(20,503,1400,h,'terminal','Connection log')
+        self.slam_performance(1013,503,407,h)
+        cy = self.panel(20,503,977,h,'terminal','Connection log')
         visible = int((h-68)//31)
         a.max_scroll = max(0,len(f.events)-visible)
         a.log_offset = min(a.log_offset,a.max_scroll)
-        self.hit('logs',21,557,1398,h-55,'Scroll for earlier entries')
-        self.small('arrow',1320,cy,'logs_up','Newer entries')
-        self.small('down',1358,cy,'logs_down','Older entries')
-        self.small('replay',1395,cy,'logs_now','Show latest')
+        self.hit('logs',21,557,975,h-55,'Scroll for earlier entries')
+        self.small('arrow',897,cy,'logs_up','Newer entries')
+        self.small('down',935,cy,'logs_down','Older entries')
+        self.small('replay',972,cy,'logs_now','Show latest')
         for i,(ts,group,text) in enumerate(list(f.events)[a.log_offset:a.log_offset+visible]):
             yy = 582+i*31
             self.label(42,yy,ts,14,DIM,mono=True)
-            self.label(165,yy,group,14,BLUE,600)
-            self.label(305,yy,text,14,TEXT,mono=True,limit=1080)
+            self.label(151,yy,group,14,BLUE,600)
+            self.label(252,yy,text,14,TEXT,mono=True,limit=720)
 
     def footer(self):
         b = self.H-21.5

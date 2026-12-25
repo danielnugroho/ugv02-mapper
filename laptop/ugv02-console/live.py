@@ -13,6 +13,7 @@ from PyQt6.QtCore import QObject, QProcess
 from PyQt6.QtGui import QImage, QColor
 
 from model import elapsed
+from slam_log import SlamLog, metrics
 
 
 def source(filename):
@@ -160,6 +161,7 @@ class Feed(QObject):
         self.values = {}
         self.history = deque(maxlen=48)
         self.track = deque(maxlen=1600)
+        self.slam_log = SlamLog()
         self.readers = {k:Reader(self,k) for k in ('ros', 'host')}
         self.last_state = {}
         self.verified = False
@@ -176,6 +178,7 @@ class Feed(QObject):
         self.values = {k:v for k,v in self.values.items() if (k == 'host') != (kind == 'host')}
         if kind == 'ros':
             self.track.clear()
+            self.last_state.pop('queue', None)
         else:
             self.history.clear()
 
@@ -195,6 +198,8 @@ class Feed(QObject):
                 continue
             if k == 'grid':
                 val = decode_grid(val)
+            elif k == 'slam':
+                val = metrics(val)
             elif k == 'host' and 'cpu' in val:
                 self.history.append(val['cpu'])
             elif k == 'pose':
@@ -203,10 +208,18 @@ class Feed(QObject):
                 if not self.track or math.hypot(val[0]-self.track[-1][0], val[1]-self.track[-1][1]) > .03:
                     self.track.append(val[:2])
             self.values[k] = now-max(0., age), val
+        if kind == 'ros' and 'slam' in data:
+            report = self.values['slam'][1]
+            self.slam_log.record(self.seconds, report, self.get('ekf') or self.get('wheel'),
+                                 self.get('host', {}))
+            warning = report['queue_max']
+            if warning and not self.last_state.get('queue'):
+                self.log('SLAM', f'Backlog reported · {warning} scans waiting. Pause to let SLAM catch up.')
+            self.last_state['queue'] = bool(warning)
 
     def get(self, key, default=None):
         entry = self.values.get(key)
-        limit = {'host':6, 'grid':10, 'graph':5, 'cmd':.65, 'imu_ok':3,
+        limit = {'host':6, 'grid':10, 'graph':5, 'slam':2.5, 'cmd':.65, 'imu_ok':3,
                  'front_flags':.8, 'rear_flags':.8}.get(key, 1.5)
         if entry and time.monotonic()-entry[0] < limit:
             return entry[1]
@@ -220,6 +233,13 @@ class Feed(QObject):
 
     def tick(self, camera):
         now = time.monotonic()
+        if self.slam_log.error:
+            if not self.last_state.get('csv_failed'):
+                self.log('SLAM', 'CSV unavailable · ' + self.slam_log.error)
+                self.last_state['csv_failed'] = True
+        elif self.slam_log.path and not self.last_state.get('csv_started'):
+            self.log('SLAM', 'Recording ' + self.slam_log.path.name)
+            self.last_state['csv_started'] = True
         for reader in self.readers.values():
             reader.tick(now)
         host = self.get('host')
@@ -240,4 +260,5 @@ class Feed(QObject):
     def close(self):
         for reader in self.readers.values():
             reader.close()
+        self.slam_log.close()
         self.deleteLater()

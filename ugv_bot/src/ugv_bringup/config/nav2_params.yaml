@@ -362,7 +362,7 @@ global_costmap:
       robot_base_frame: base_link
 
       # Update rate — 1 Hz is sufficient for global planning.
-      # The global costmap updates from /map which only changes at 1 Hz anyway.
+      # The static layer receives a fresh SLAM grid about every 3 seconds.
       update_frequency: 1.0
       publish_frequency: 0.5
 

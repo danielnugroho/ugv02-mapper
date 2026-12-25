@@ -4,13 +4,12 @@
 # =============================================================================
 #
 # MODE: Online Synchronous (sync_slam_toolbox_node)
-#   Processes EVERY scan in order. Guarantees no scans are skipped.
-#   CPU usage: ~20% on Raspberry Pi 5 (plenty of headroom).
-#   Use async mode only if CPU exceeds 60%.
+#   Processes accepted scans in order. Expensive map rebuilds and loop
+#   closures can delay new corrections as the pose graph grows.
 #
 # WHAT THIS DOES:
 #   1. Subscribes to /scan (RPLidar C1) and odom→base_link TF (from EKF)
-#   2. Scan-matches each laser scan against the evolving map
+#   2. Scan-matches accepted laser scans against the evolving map
 #   3. Publishes map→odom TF to correct EKF drift
 #   4. Publishes /map occupancy grid for visualization and Nav2
 #   5. Detects loop closures (revisiting previously mapped areas)
@@ -83,9 +82,8 @@ slam_toolbox:
     # 5. SCAN INTAKE — How scans enter the SLAM pipeline
     # =========================================================================
 
-    # Process every scan (1 = no skipping). At 10 Hz RPLidar C1 scan rate,
-    # this means 10 scans/second into the matcher. Increase to 2 to halve
-    # the load if CPU becomes a problem.
+    # Consider every other scan (~5 Hz) before motion filtering.
+    # The laser safety node still receives the full ~10 Hz /scan stream.
     throttle_scans: 2
 
     # Enable scan matching to refine odometry pose.
@@ -104,11 +102,11 @@ slam_toolbox:
     # rotated enough since the last node. Too high = starved of data during
     # turns. Too low = bloated graph, more CPU.
     #
-    # For your small, slow rover (max ~0.3 m/s):
-    #   0.05m = a new node every 5cm of travel (~6 nodes/second while driving)
-    #   0.08 rad ≈ 4.6° = captures even gentle turns
+    # A 10 cm target limits graph growth on repeated laps. With the default
+    # launch setting, SLAM Toolbox 2.8.5 gates on translation first. Heading
+    # alone can pass the initial gate with slam_precise_motion_check:=true.
 
-    minimum_travel_distance: 0.05   # meters before adding a node
+    minimum_travel_distance: 0.10   # meters
     minimum_travel_heading: 0.08    # radians before adding a node (~4.6°)
 
     # =========================================================================
@@ -187,7 +185,7 @@ slam_toolbox:
     # Longer chain = more context for matching, but more memory.
     #
     # Rule of thumb: scan_buffer_size ≈ max_scan_distance / min_travel_distance
-    # 10m / 0.05m = 200, but that's excessive. 20 is a practical limit.
+    # 10m / 0.10m = 100, but that's excessive. 20 is a practical limit.
 
     scan_buffer_size: 20                        # Number of scans in chain
     scan_buffer_maximum_scan_distance: 10.0     # Max chain length (meters)
@@ -240,8 +238,9 @@ slam_toolbox:
 
     # How often to regenerate and publish the occupancy grid (seconds).
     # This is expensive — it rasterizes the entire pose graph into an image.
-    # 1.0s is responsive enough for teleoperation. Increase for large maps.
-    map_update_interval: 1.0
+    # Rebuilding the grid holds the mapper lock. Leave time for corrections
+    # between rebuilds on long drives. This does not set the /pose rate.
+    map_update_interval: 3.0
 
     # Enable map saving service.
     use_map_saver: true
@@ -251,8 +250,7 @@ slam_toolbox:
     # =========================================================================
 
     # How often to publish map→odom transform (seconds).
-    # 0.02 = 50 Hz. This is the "correction signal" that SLAM applies to
-    # the EKF's odom→base_link. Higher rate = smoother corrections.
+    # 0.02 = 50 Hz. TF can repeat the last correction between matched scans.
     transform_publish_period: 0.02
 
     # Timeout for TF lookups (seconds). If the odom→base_link TF isn't

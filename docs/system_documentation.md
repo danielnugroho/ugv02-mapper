@@ -306,12 +306,22 @@ does the network adjustment.
 
 ## 6. SLAM
 
-SLAM Toolbox in **synchronous** mode (`sync_slam_toolbox_node`, every scan
-processed), `slam_toolbox_online_sync.yaml`: 0.05 m resolution, map update
-every 1 s (`map_update_interval: 1.0`; v2.0 of the docx said 3 s), new nodes
-after 0.05 m or 0.08 rad of travel, Ceres solver with HuberLoss, loop closure (search 0.7 m), range
-0.15–8.0 m; scans decimated ×2 to reduce CPU (Feb 2026). Publishes `/map`
-(transient-local) and map→odom.
+SLAM Toolbox runs `sync_slam_toolbox_node` with the
+[synchronous configuration](../ugv_bot/src/ugv_bringup/config/slam_toolbox_online_sync.yaml).
+It processes accepted scans in order. The mapper considers every second
+scan before motion filtering. Laser safety receives the full ~10 Hz
+stream. The configured motion thresholds are **0.10 m** and **0.08 rad**.
+The mapper uses Ceres with HuberLoss, loop closing and a 0.15–8 m range.
+
+The **5 cm** occupancy grid on `/map` is rebuilt every **3 s** when
+subscribed. In SLAM Toolbox 2.8.5 [grid generation](https://github.com/SteveMacenski/slam_toolbox/blob/2.8.5/src/slam_mapper.cpp#L63-L70)
+uses all processed scans and [shares the mapper lock](https://github.com/SteveMacenski/slam_toolbox/blob/2.8.5/src/slam_toolbox_common.cpp#L646-L663)
+with scan processing. Less frequent rebuilds and wider spacing between
+accepted poses reduce this work on long drives. New obstacles mapped into
+the global grid can appear later, and slow travel can produce fewer pose
+updates. The 50 Hz map→odom broadcasts may repeat the last correction.
+Use [SLAM performance](operator_console.md#slam-performance) to check
+correction delay separately from TF and grid updates.
 
 Launch option (slam_toolbox ≥ 2.8.4):
 `ros2 launch ugv_bringup ugv_slam_launch.py slam_precise_motion_check:=true`
@@ -370,6 +380,7 @@ in ForceSuccess** (so a blocked backup does not abort the recovery), and Wait
 | `/imu/data_raw` | Imu | serial_bridge (ESP32 chassis IMU) |
 | `/scan` | LaserScan | sllidar_node (~10 Hz) |
 | `/map`, `/map_metadata` | OccupancyGrid, MapMetaData | SLAM Toolbox |
+| `/pose` | PoseWithCovarianceStamped | SLAM Toolbox, stamped with the processed scan time |
 | `/ugv/telemetry` | std_msgs/String | serial_bridge (raw ESP32 JSON) |
 | `/safety/laser/front_clear`, `/safety/laser/rear_clear` | Bool | laser_safety |
 | `/safety/sonar/front_clear` | Bool | virtual_bumper |

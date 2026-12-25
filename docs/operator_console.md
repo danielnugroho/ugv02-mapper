@@ -178,6 +178,45 @@ An explicit transport stays selected.
 The same variables work with `ugvsession drive`. See [receiver setup](laptop_setup.md#python-console-on-the-host)
 and [Pi camera settings](operations.md#camera-server-settings).
 
+### SLAM performance
+
+On **Monitor**, the pale walls are the occupancy grid. The green points
+are the latest projected LiDAR scan. The grid refreshes about every three
+seconds. **Pose** in the map header measures how long a scan took to reach
+the observer as a corrected position. It turns amber at 500 ms.
+**Queue alert** shows the largest backlog reported in the latest sample.
+These indicators are advisory and do not issue drive commands.
+
+If the green points separate from the walls, release the control and let
+the rover settle. Check whether the points realign. Open **Session →
+SLAM performance** once parked. Opening **Session** disarms manual drive.
+
+| Reading | How to interpret it |
+|---|---|
+| LiDAR / pose rate | Scans and corrections received per second on the Pi. The LiDAR normally runs near 10 Hz. SLAM filters scans by motion, so few or no corrections while stationary are expected. |
+| LiDAR delay | Time from the latest scan timestamp to the Pi observer. Includes scan acquisition and driver delay. |
+| Pose delay / peak | Latest and slowest correction in this sample, measured from the original scan timestamp. A rising delay with steady LiDAR timing suggests SLAM is falling behind. A dash means no timed correction arrived in this window. |
+| Since last pose | Time since a correction arrived. This can grow while parked, even with no backlog. |
+| Map interval | Measured time between grid arrivals. Allow two or three updates after connecting, since the first grid can be a saved copy from the publisher. |
+| Poses observed | Number of corrections the observer received since connecting. The graph may contain additional poses from before the connection. |
+| TF fallbacks / mapped | Number of times the console used the latest transform because the one at scan time was unavailable, out of successful map projections. Frequent fallbacks while turning can displace the points. |
+| Queue warnings / peak | Number of SLAM Toolbox warnings observed and largest reported depth in scans. The synchronous mapper warns above ten waiting scans. A dash for peak means no warning was observed. |
+
+**CSV recording** saves a numeric summary roughly once per second on
+the laptop under `~/.local/state/ugv02/slam/` or
+`$XDG_STATE_HOME/ugv02/slam/`. The connection log names the file.
+For a long drive compare similar moving sections at 5, 15, 30 and 45
+minutes. Look at peak pose delay, new queue warnings and changes in TF
+fallbacks alongside speed, CPU load, temperature and power flags. The
+[previous drive](development_history.md#2026-12-25--long-drive-slam-backlog)
+first showed queue warnings around minute 27.
+
+Reader counters reset when the ROS observer reconnects. **CSV gaps** or
+**CSV error** indicate a problem with the local recording. Live monitoring
+continues. No images, scan points or position coordinates are saved in
+this file. Set `UGV_SLAM_LOG=0 ugvsession drive` or
+`UGV_SLAM_LOG=0 ugvsession live` to disable recording.
+
 ## Plan and test a mission
 
 Run `ugvsession sim` and select **Missions**. The editor starts with a

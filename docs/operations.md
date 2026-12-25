@@ -109,7 +109,12 @@ not while a mission or Nav2 goal is active.
 
 ## 4. Mapping (SLAM)
 
-In manual GUI mode, the SLAM map appears on **Monitor**. Follow
+In manual GUI mode, the SLAM map appears on **Monitor**. Allow about
+three seconds for a fresh occupancy grid after mapping new space. The
+live LiDAR overlay and position can update between grid rebuilds.
+If the points move away from existing walls, check the
+[SLAM timing and queue indicators](operator_console.md#slam-performance).
+Before saving, wait for any backlog to drain and for a new grid to appear. Follow
 [Save and finish](operator_console.md#save-and-finish) to save it from a
 container shell before stopping the launch. For the standard session, use
 the following procedure.
