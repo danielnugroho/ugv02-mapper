@@ -1,6 +1,6 @@
 # UGV02 operator console
 
-**Updated 26 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
+**Updated 25 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
 
 Use **Monitor** for the live camera, SLAM map, two dashboards and control stick. The simulator opens on **Drive** with a sample image and simulated sensors. It runs without ROS or a connected rover.
 
@@ -51,10 +51,6 @@ Keep the source checkout together. The console links to the rover's
 Open **Missions** in `ugvsession sim` to [edit and preview a route](../../docs/operator_console.md#plan-and-test-a-mission).
 Visual and Script views edit one local text file. The file stores radio-loss and
 failure behaviour. Supervised radio and pause on failure are the defaults.
-**Obstacle recovery** defaults to **Pause for operator**. For supervised
-Nav2 goals you can save [automatic recovery](../../docs/operator_console.md#automatic-obstacle-recovery)
-with the plan. It can reverse up to 25 cm before requesting a new path.
-Install the matching rover build before using it. Preview omits recoveries.
 
 In `ugvsession drive`, select **Missions** to see the editor or follow the
 uploaded plan. Choose **Mission control** for [live execution](../../docs/operator_console.md#run-a-managed-mission).

@@ -11,8 +11,7 @@ Run `ugvsession sim` and select **Missions** to open the
 shows `G` targets as schematic straight legs. The editor saves the radio-loss
 and failure preferences in `# UGV02 radio_loss=...` and `# UGV02 on_failure=...`.
 The [managed GUI mission session](operator_console.md#run-a-managed-mission)
-also supports `# UGV02 obstacle_recovery=auto` for [supervised Nav2 goals](operator_console.md#automatic-obstacle-recovery).
-Open it with `ugvsession drive`, then **Missions** and **Mission control**.
+uses both. Open it with `ugvsession drive`, then **Missions** and **Mission control**.
 The terminal command below keeps its legacy behaviour. It ignores
 these comments and may skip a failed Nav2 goal. Do not run both executors.
 

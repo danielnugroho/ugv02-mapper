@@ -346,7 +346,7 @@ graph. Copy them out of the container afterwards (§4.1).
 |---|---|---|
 | Controller | Regulated Pure Pursuit | desired 0.3 m/s; lookahead 0.75 m (0.25–1.5, velocity-scaled); max angular 0.25 rad/s, accel 0.1 |
 | Planner | SmacPlanner2D | on the 5 cm SLAM grid, no downsampling |
-| Global costmap | static + nearby `/scan` obstacles + inflation | frame `map`, 1 Hz, robot radius 0.18 m |
+| Global costmap | static + inflation | frame `map`, robot radius 0.18 m |
 | Local costmap | obstacle (from `/scan`) + inflation | frame `odom`, rolling 3 × 3 m |
 | Behaviours | BackUp, Wait (Spin defined but not used by the BT) | |
 | Navigator | bt_navigator with `ugv02_nav_to_pose.xml` | goal topic `/goal_pose`, action `/navigate_to_pose` |
@@ -359,22 +359,6 @@ recovery is a Spin (a full pivot — exactly what browns out the chassis
 battery). Recovery uses clear-costmap, **BackUp 0.50 m at 0.15 m/s wrapped
 in ForceSuccess** (so a blocked backup does not abort the recovery), and Wait
 2 s after clearing. Top-level retries: 4 (default 6).
-
-For [supervised automatic recovery](operator_console.md#automatic-obstacle-recovery),
-the bridge selects [ugv02_supervised_goal.xml](../ugv_bot/src/ugv_bringup/config/ugv02_supervised_goal.xml)
-through the [Jazzy NavigateToPose action](https://github.com/ros-navigation/navigation2/blob/jazzy/nav2_msgs/action/NavigateToPose.action).
-That tree plans and follows a path without additional backups, spins or
-costmap clears. The [bridge](drive_controller.md#supervised-front-stops)
-owns the short retreat. The navigator allows 250 ms for a cancelled action
-to return its result across the 10 Hz controller cycles. The drive gate
-brakes before the cancellation request.
-
-All Nav2 goals use the 1 Hz global costmap with a live obstacle layer.
-It marks LiDAR hits within 3 m and ray-clears to 3.5 m between SLAM grid
-updates. [Combination method 2](https://github.com/ros-navigation/navigation2/blob/jazzy/nav2_costmap_2d/src/costmap_layer.cpp)
-preserves unknown cells and static walls. The local costmap still runs at
-5 Hz. A new plan can only detour through known space. Neither layer sees
-obstacles outside the scan plane through this source.
 
 ### 7.2 Sending goals
 

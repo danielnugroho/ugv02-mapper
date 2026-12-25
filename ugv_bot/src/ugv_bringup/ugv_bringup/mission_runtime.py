@@ -4,17 +4,14 @@ The bridge's existing single-threaded executor owns all transitions. There
 are no sleeps, spin-until-complete calls or blocking action waits here.
 """
 import math
-import os
 import time
 
-from ament_index_python.packages import get_package_share_directory
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.time import Time
-from rclpy.qos import qos_profile_action_status_default, qos_profile_sensor_data
-from sensor_msgs.msg import LaserScan
+from rclpy.qos import qos_profile_action_status_default
 from tf2_ros import Buffer, TransformListener, TransformException
 
 from .drive_policy import SENSORS
@@ -35,9 +32,6 @@ class MissionRuntime:
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, node)
         self.odom = node.create_subscription(Odometry, c.TOPIC_ODOM_FILTERED, self.on_odom, 1)
-        self.scan = node.create_subscription(LaserScan, c.TOPIC_SCAN, self.on_scan, qos_profile_sensor_data)
-        self.recovery_tree = os.path.join(get_package_share_directory('ugv_bringup'),
-                                          'config', 'ugv02_supervised_goal.xml')
         self.client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
         self.foreign = set()
         self.motion_actions = set()
@@ -75,14 +69,6 @@ class MissionRuntime:
                 self.foreign.discard(action)
         return observe
 
-    def on_scan(self, msg):
-        recovery = self.supervisor.recovery
-        if not recovery:
-            return
-        stamp = Time.from_msg(msg.header.stamp)
-        age = (self.node.get_clock().now().nanoseconds - stamp.nanoseconds)/1e9
-        recovery.observe_scan(self.gate, msg, time.monotonic(), age)
-
     def on_odom(self, msg):
         pose = msg.pose.pose
         xy = pose.position
@@ -115,18 +101,12 @@ class MissionRuntime:
     def still(self, now):
         return not self.gate.ramp_direction and self.gate.get('moving', now) is False
 
-    def can_recover(self, now):
-        g = self.gate
-        return (self.handle is not None and not self.cancelling and g.owner == 'drive/nav2'
-                and g.paused and g.reason == 'Front blocked' and g.rear_ok
-                and not self.fault(True, now, check_pause=False))
-
-    def fault(self, nav, now, *, check_pause=True):
+    def fault(self, nav, now):
         g = self.gate
         g.check(now)
         if self.foreign:
             return 'Another Nav2 goal is active'
-        if check_pause and g.paused:
+        if g.paused:
             return g.reason or 'Protective stop'
         why = g.fault(now)
         if why:
@@ -178,18 +158,12 @@ class MissionRuntime:
                      and not self.cancelling and not self.nav_error)
         names = {'drive/nav2':'controller_server', 'drive/behavior':'behavior_server'}
         valid = False
-        # The controller may publish until its cancellation completes. Drop
-        # only verified in-flight output, never transfer it to the retreat.
-        draining = (s.recovery is not None and self.cancelling and self.nav_busy
-                    and source == 'drive/nav2')
-        if (permitted or draining) and source in names and writers == 1:
+        if permitted and source in names and writers == 1:
             endpoints = self.node.get_publishers_info_by_topic(source)
             valid = bool(endpoints) and all(
                 e.node_name == names[source] and e.node_namespace == self.node.get_namespace()
                 for e in endpoints)
-        if valid and draining:
-            return
-        if not valid or (source == 'drive/behavior' and s.plan and s.plan.get('recovery')):
+        if not valid:
             if msg.linear.x or msg.angular.z:
                 self.gate.conflict(now)
             return
@@ -204,8 +178,6 @@ class MissionRuntime:
         if yaw is None:
             return False
         goal = NavigateToPose.Goal()
-        if self.supervisor.plan.get('recovery') == 'auto':
-            goal.behavior_tree = self.recovery_tree
         goal.pose.header.frame_id = c.FRAME_MAP
         goal.pose.header.stamp = self.node.get_clock().now().to_msg()
         goal.pose.pose.position.x = float(x)

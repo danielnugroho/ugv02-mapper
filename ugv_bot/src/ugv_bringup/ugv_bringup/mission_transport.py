@@ -93,11 +93,6 @@ class MissionSocket:
         # Pre-handover tickets are discarded on completion.
         if action != 'manual' and msg.get('epoch') != s.epoch:
             raise ValueError('State changed. Review the current step.')
-        # An older console can still stop the rover or take manual control,
-        # but cannot authorize motion without showing the recovery policy.
-        if (action in ('start','resume','restart','retry','continue','skip')
-                and s.plan and s.plan.get('recovery') and msg.get('recovery') != s.plan['recovery']):
-            raise ValueError('Confirm automatic recovery with an updated console.')
         if action == 'stage':
             s.stage(msg.get('plan'))
         else:

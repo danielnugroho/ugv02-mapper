@@ -8,7 +8,6 @@ import math
 import secrets
 
 from . import mission_motion
-from .mission_recovery import ATTEMPTS, Phase, Recovery
 from .utils import constants as c
 
 RADIO_TIMEOUT = 1.0
@@ -18,7 +17,7 @@ FAILURES = ('pause', 'abort', 'skip')
 
 
 def validate(plan):
-    if not isinstance(plan, dict) or set(plan) - {'recovery'} != {'radio', 'failure', 'steps'}:
+    if not isinstance(plan, dict) or set(plan) != {'radio', 'failure', 'steps'}:
         raise ValueError('Expected a mission with both policies')
     if plan['radio'] not in ('supervised', 'independent') or plan['failure'] not in FAILURES:
         raise ValueError('Invalid mission policy')
@@ -40,9 +39,6 @@ def validate(plan):
             raise error
         if op == 'R' and (not i or i != len(steps)-1 or v < 0 or int(v) != v or i*(1+v) > 2048):
             raise error
-    if 'recovery' in plan and (plan['recovery'] != 'auto' or plan['radio'] != 'supervised'
-                               or not any(row[0] == 'G' for row in steps)):
-        raise ValueError('Automatic recovery requires a supervised Nav2 plan')
     return plan
 
 
@@ -59,8 +55,6 @@ class Supervisor:
         self.link_until = self.settle = self.elapsed = 0.
         self.started = self.last_tick = self.origin = None
         self.retry = self.nav_sent = False
-        self.recovery = None
-        self.attempts = 0
         self.after = self.deferred = None
         self.speed = c.SPEED_FORWARD
 
@@ -128,8 +122,7 @@ class Supervisor:
             if self.state == 'stopping' and self.after == 'aborted':
                 self.stop('aborted', self.reason, now)
             else:
-                reason = self.reason if self.state in ('paused', 'stopping') else ''
-                self.stop('paused', reason or 'Manual takeover', now)
+                self.stop('paused', self.reason or 'Manual takeover', now)
         else:
             self.io.brake()
             self.io.cancel()
@@ -187,7 +180,6 @@ class Supervisor:
         elif self.retry or self.row[0] == 'G' or self.relative is not None:
             # A new Nav2 attempt or rebased motion gets a full attempt timeout.
             self.elapsed = 0.
-            self.attempts = 0
             self.retry = False
         self.transition('running')
         self.last_tick = now
@@ -195,8 +187,6 @@ class Supervisor:
 
     def reset_step(self):
         self.relative = self.origin = self.started = None
-        self.recovery = None
-        self.attempts = 0
         self.nav_sent = self.retry = False
         self.elapsed = 0.
 
@@ -205,7 +195,6 @@ class Supervisor:
         if after == 'paused' and self.state == 'stopping' and self.after in ('next', 'skip'):
             self.deferred = self.after
         self.after = after
-        self.recovery = None
         self.transition('stopping', reason)
         if after == 'next' and self.row[0] in ('D','T'):
             self.io.coast(now)
@@ -218,9 +207,6 @@ class Supervisor:
     def fail(self, reason, now):
         self.last_failure = f'Step {self.index+1} · {reason}'
         self.retry = True
-        if self.attempts:
-            self.stop('paused', reason, now)
-            return
         after = {'abort':'aborted', 'pause':'paused', 'skip':'skip'}[self.plan['failure']]
         self.stop(after, reason, now)
 
@@ -242,20 +228,6 @@ class Supervisor:
         self.reset_step()
         self.transition('running')
         self.last_tick = now
-
-    def recover(self, now):
-        if self.attempts >= ATTEMPTS:
-            self.stop('paused', 'Front blocked · recovery limit reached', now)
-            return
-        self.nav_sent = False
-        self.io.brake()
-        self.io.cancel()
-        self.attempts += 1
-        self.recovery = Recovery(now)
-        self.report_recovery()
-
-    def report_recovery(self):
-        self.transition('running', f'Recovery {self.attempts}/{ATTEMPTS} · {self.recovery.phase.value}')
 
     def tick(self, now):
         self.check_link(now)
@@ -288,10 +260,6 @@ class Supervisor:
         op, v, *extra = self.row
         fault = self.io.fault(op == 'G', now)
         if fault:
-            if (fault == 'Front blocked' and op == 'G' and self.nav_sent
-                    and self.plan.get('recovery') == 'auto' and self.io.can_recover(now)):
-                self.recover(now)
-                return
             # A protective stop always overrides a permissive failure policy.
             self.stop('paused', fault, now)
             return
@@ -306,27 +274,11 @@ class Supervisor:
             self.elapsed += now-self.last_tick
         self.last_tick = now
         if op == 'G':
-            if self.attempts and self.elapsed >= NAV_TIMEOUT:
-                self.stop('paused', 'Nav2 timeout during recovery', now)
-                return
-            if self.recovery:
-                phase = self.recovery.phase
-                why = self.recovery.tick(self.io, now)
-                if why:
-                    self.stop('paused', why, now)
-                    return
-                if self.recovery.phase != Phase.READY:
-                    if phase != self.recovery.phase:
-                        self.report_recovery()
-                    return
-                self.recovery = None
             if not self.nav_sent:
                 if not self.io.navigate(v, extra[0], extra[1] if len(extra)>1 else None):
                     self.fail('Nav2 goal unavailable', now)
                     return
                 self.nav_sent = True
-                if self.attempts:
-                    self.transition('running', f'Nav2 retry {self.attempts}/{ATTEMPTS}')
             if self.io.result == 'success':
                 self.stop('next', '', now)
             elif self.io.result:
@@ -361,11 +313,10 @@ class Supervisor:
         relative = (self.distance_left() if self.state == 'paused' and not self.deferred
                     and self.row[0] in ('D','T') else None)
         return dict(mode=self.mode, switching=self.switching, relative=relative,
-                    recovery_supported=True, recovering=bool(self.recovery),
                     state=self.state, reason=self.reason, revision=self.revision,
                     epoch=self.epoch, step=self.index+1 if plan else 0, lap=self.lap,
                     last_failure=self.last_failure, skipped=self.skipped,
-                    deferred=bool(self.deferred), cancelling=(self.state == 'stopping' or bool(self.recovery)) and self.io.nav_busy,
+                    deferred=bool(self.deferred), cancelling=self.state == 'stopping' and self.io.nav_busy,
                     inhibit=self.io.ready(bool(plan and any(s[0]=='G' for s in plan['steps'])), now)
                     if self.mode == 'mission' and not self.switching and self.state in ('ready','paused','idle') else '',
                     remaining=self.io.remaining if self.nav_sent else None)

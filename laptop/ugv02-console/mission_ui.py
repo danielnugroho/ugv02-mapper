@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (
     QStackedWidget, QDialog, QLineEdit, QMessageBox, QFileDialog, QSlider, QSizePolicy,
 )
 
-from mission import COMMANDS, EXAMPLES, POLICIES, FAILURES, RECOVERY, MAX_BYTES, pack, unpack, parse, parse_step
+from mission import COMMANDS, EXAMPLES, POLICIES, FAILURES, MAX_BYTES, pack, unpack, parse, parse_step
 from mission_preview import Preview, Player
 from hardware_profile import ORIGINAL
 from mission_map import MissionMap
@@ -179,7 +179,7 @@ class MissionEditor(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(33)
         self.timer.timeout.connect(self.tick)
-        self.path, self.saved = None, ('', 'supervised', 'pause', 'pause')
+        self.path, self.saved = None, ('', 'supervised', 'pause')
         self.directory = Path.home() / 'Documents'
         self.plan = self.player = None
         self.loading = False
@@ -201,13 +201,7 @@ class MissionEditor(QWidget):
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.status.setMinimumWidth(110)
         self.check = button('Validate', self.validate)
-        self.recovery = combo(['Pause for operator', 'Automatic recovery'])
-        self.recovery.setToolTip('Supervised Nav2 goals only. A front stop can trigger a slow reverse\n'
-                                 'of up to 25 cm and a new route, up to 3 times per goal.\n'
-                                 'The offline preview does not simulate recovery.')
-        self.recovery.currentIndexChanged.connect(self.update_title)
-        footer = row(root, self.check, self.status, label('Obstacle recovery', 'caption'), self.recovery,
-                     label('OFFLINE    /    Route preview', 'caption'))
+        footer = row(root, self.check, self.status, label('OFFLINE    /    Route preview', 'caption'))
         footer.setStretch(1, 1)
         for keys, action in (('Ctrl+N', self.new), ('Ctrl+O', self.open), ('Ctrl+S', self.save),
                              ('Ctrl+Shift+S', lambda: self.save(True))):
@@ -247,7 +241,7 @@ class MissionEditor(QWidget):
         self.radio.currentIndexChanged.connect(self.rebuild)
         self.failure = combo(['Pause', 'Abort', 'Skip'])
         self.failure.setToolTip('On step failure, pause for intervention, abort the mission, or skip the step.\n'
-                                'Obstacle recovery is separate. The terminal executor ignores this setting.')
+                                'Protective stops always pause. The legacy terminal executor ignores this setting.')
         self.failure.currentIndexChanged.connect(self.update_title)
         self.save_button = button('Save', self.save)
         self.save_as = button('Save as…', lambda: self.save(True))
@@ -330,16 +324,14 @@ class MissionEditor(QWidget):
     @property
     def document(self):
         return (self.script.toPlainText(), POLICIES[self.radio.currentIndex()],
-                FAILURES[self.failure.currentIndex()], RECOVERY[self.recovery.currentIndex()])
+                FAILURES[self.failure.currentIndex()])
 
     def payload(self):
         if self.plan.errors:
             return None
-        _, radio, failure, recovery = self.document
-        plan = dict(radio=radio, failure=failure, steps=[[s.op, *s.args] for s in self.plan.steps])
-        if recovery == 'auto':
-            plan['recovery'] = recovery
-        return plan
+        _, radio, failure = self.document
+        return dict(radio=radio, failure=failure,
+                    steps=[[s.op, *s.args] for s in self.plan.steps])
 
     @property
     def dirty(self):
@@ -350,12 +342,11 @@ class MissionEditor(QWidget):
         self.title.setText(('• ' if self.dirty else '') + name)
         self.title.setToolTip(str(self.path or self.name))
 
-    def load(self, text, policy='supervised', path=None, name='Untitled', failure='pause', recovery='pause'):
+    def load(self, text, policy='supervised', path=None, name='Untitled', failure='pause'):
         self.loading = True
         self.name, self.path = name, path
         self.radio.setCurrentIndex(POLICIES.index(policy))
         self.failure.setCurrentIndex(FAILURES.index(failure))
-        self.recovery.setCurrentIndex(RECOVERY.index(recovery))
         self.script.setPlainText(text)
         self.saved = self.document
         self.loading = False
@@ -389,12 +380,12 @@ class MissionEditor(QWidget):
         path = Path(filename)
         try:
             with path.open('rb') as f:
-                text, policy, failure, recovery = unpack(f.read(MAX_BYTES+1).decode('utf-8'), with_recovery=True)
+                text, policy, failure = unpack(f.read(MAX_BYTES+1).decode('utf-8'), with_failure=True)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, 'Cannot open mission', str(exc))
             return
         self.directory = path.parent
-        self.load(text, policy, path, failure=failure, recovery=recovery)
+        self.load(text, policy, path, failure=failure)
 
     def save(self, choose=False):
         self.pause()
@@ -534,14 +525,10 @@ class MissionEditor(QWidget):
         if self.loading:
             return
         self.timer.stop()
-        text, policy, _, _ = self.document
+        text, policy, _ = self.document
         workshop = bool(self.floor.currentIndex())
         self.last_visit = None
         self.plan = plan = Preview(text, workshop, getattr(self.window(), 'profile', ORIGINAL))
-        eligible = policy == 'supervised' and any(s.op == 'G' for s in plan.steps)
-        self.recovery.setEnabled(eligible)
-        if not eligible:
-            self.recovery.setCurrentIndex(0)
         self.player = Player(plan, policy)
         self.map.load(self.player, workshop)
         self.loss.setChecked(False)
@@ -734,8 +721,7 @@ class RunView(QWidget):
             text = '\n'.join(row[0]+':'+','.join(map(str, row[1:])) for row in plan['steps'])
             self.player = Player(Preview(text, profile=getattr(self.window(), 'profile', ORIGINAL)), plan['radio'])
             self.map.load(self.player, False)
-            self.policy.setText(f"Radio loss   /   {plan['radio'].title()}      Failure   /   {plan['failure'].title()}"
-                                + ('      Automatic recovery' if plan.get('recovery') else ''))
+            self.policy.setText(f"Radio loss   /   {plan['radio'].title()}      Failure   /   {plan['failure'].title()}")
             self.steps.clear()
             for step in self.player.plan.steps:
                 item = QListWidgetItem()
@@ -753,5 +739,4 @@ class RunView(QWidget):
             if visit:
                 self.player.seek(visit.start)
                 self.map.update()
-        self.event.setText(status['reason'] if status.get('recovering') else
-                           status['last_failure'] or 'The rover keeps its own copy. Your editor draft is preserved.')
+        self.event.setText(status['last_failure'] or 'The rover keeps its own copy. Your editor draft is preserved.')
