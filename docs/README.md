@@ -9,7 +9,8 @@ the order you will usually need them.
 | Understand the whole system as it is **today** | [system_documentation.md](system_documentation.md) |
 | Install the console, run the simulator, build the Python app or run its tests | [Console README](../laptop/ugv02-console/README.md) |
 | Understand the shared controller, switch between manual and ROS modes or diagnose a stop | [drive_controller.md](drive_controller.md) |
-| Drive with the Python GUI, recover from a pause or understand the 500 ms timeout | [operator_console.md](operator_console.md) |
+| Drive with the Python GUI, recover from a pause or distinguish the 500 ms command and 1,000 ms video deadlines | [operator_console.md](operator_console.md) |
+| Check video lag, compare UDP and TCP or apply the Pi camera settings | [Camera indicators and stationary test](operator_console.md#camera-and-map) · [MediaMTX configuration](operations.md#camera-server-settings) |
 | Print the daily commands, driving controls, mission handover and shutdown | [Driving reference (PDF)](UGV02-driving-reference.pdf) |
 | Drive the rover / run a session / map / send goals | [operations.md](operations.md) |
 | Set up a **new operator computer** (laptop, desktop) | [laptop_setup.md](laptop_setup.md) |
@@ -37,7 +38,7 @@ the order you will usually need them.
 | UGV02_System_Documentation_v2.0.docx | Historical snapshot (Feb 2026). Superseded by system_documentation.md; kept for reference. |
 | UGV02_SOP.md | Rebuild SOP written Jan 2026. Still the step-by-step for OS/Docker setup; sections superseded by newer docs are flagged at the top of the file. |
 | wiring_reference.md | Current (rev 2.1). Authoritative for pins. |
-| operator_console.md, laptop_setup.md, operations.md, development_history.md | Updated 24 Dec 2026 for the five daily commands and mission handover. |
+| operator_console.md, laptop_setup.md, operations.md, development_history.md | Updated 25 Dec 2026 for video freshness and camera setup. |
 | Console README and printable driving reference | Included with the source in December 2026. |
 | hardware_guide.md, roadmap.md | Nov 2026. |
 | calibration_reference.md, mission_executor_reference.md | Current; reviewed against the code Nov 2026. |

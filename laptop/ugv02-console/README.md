@@ -1,6 +1,6 @@
 # UGV02 operator console
 
-**Updated 24 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
+**Updated 25 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
 
 Use **Monitor** for the live camera, SLAM map, two dashboards and control stick. The simulator opens on **Drive** with a sample image and simulated sensors. It runs without ROS or a connected rover.
 
@@ -12,7 +12,7 @@ there. Otherwise create an environment outside the checkout.
 
 ```bash
 cd laptop/ugv02-console
-python3 -m venv ~/.venvs/ugv02-console
+python3 -m venv --system-site-packages ~/.venvs/ugv02-console
 source ~/.venvs/ugv02-console/bin/activate
 python3 -m pip install -r requirements.txt
 python3 console.py
@@ -22,7 +22,7 @@ python3 console.py
 
 See the simulated [Missions](../../docs/console-previews/missions.png) and
 [Session](../../docs/console-previews/session.png) screens. Live operation
-also needs the [workstation SSH and FFmpeg setup](../../docs/laptop_setup.md#python-console-on-the-host).
+also needs the [workstation SSH and video setup](../../docs/laptop_setup.md#python-console-on-the-host).
 Run the commands below from `laptop/ugv02-console`. Use `../ugvsession`
 if you have no `ugvsession` alias. You can still use the standard launcher on its own.
 
@@ -74,7 +74,7 @@ Upgrade the Pi and workstation to M3.5 together.
 | Drive | Restored the rover's tuned straight, arc and one-sided pivot commands. The stock bridge manages the ramp through normal input changes and release. |
 | Stop and disarm | **Stop motion** stops while armed. **Space** or **Esc** stops and locks. Leaving the window, opening **Missions**, **Sensors**, **Session** or **Hardware**, or encountering a directional obstruction also disarms. No idle disarm timer. |
 | Link interruptions | **Command timed out** means a 500 ms renewal deadline expired. Release the input, stay on **Monitor**, wait for **Drive armed** and give a new input. Old packets cannot hide the reason for a stop. |
-| Camera | The low-delay decoder retains 320 × 240 at 15 fps. The measured median improvement was 1.266 s over the earlier GUI decoder. See [camera delay](#camera-delay) for the test conditions. |
+| Camera | The original low-delay test used 320 × 240 at 15 fps. The measured median improvement was 1.266 s over the earlier GUI decoder. See [camera delay](#camera-delay) for the test conditions. |
 
 ## Manual driving on the real rover
 
@@ -101,7 +101,7 @@ Within a manual session, **Drive locked** means you need to click **Arm drive** 
 
 There is no idle disarm timer. Expanding the camera or map releases the current direction and keeps the controls armed. Use the expand button again to return. Esc always disarms.
 
-**Armed · paused** means the wheels have been commanded to stop and the controls remain armed. Brief video jitter and late dashboard updates do not cancel a valid drive command. A failed camera stream, an interruption to the drive link, expired control messages, missing safety readings on the rover, low chassis battery, an active Pi thermal limit or competing velocity traffic can pause motion. The message below the stick gives the current reason. The **Session** connection log records pauses and disarms.
+**Armed · paused** means the wheels have been commanded to stop and the controls remain armed. Brief video jitter and late dashboard updates do not cancel a valid drive command. A failed camera stream, video age of 1,000 ms or more, a video timing fault, an interruption to the drive link, expired control messages, missing safety readings on the rover, low chassis battery, an active Pi thermal limit or competing velocity traffic can pause motion. The message below the stick gives the current reason. The **Session** connection log records pauses and disarms.
 
 Pi low-voltage, frequency cap and throttling warnings appear in **Rover health**. They do not pause motion or require rearming.
 
@@ -152,11 +152,11 @@ Omit `--live` for the offline simulator. Its **Live monitor** button switches to
 
 ### Live data path
 
-The laptop needs Python 3.10+, PyQt6, OpenSSH and FFmpeg with H.264 support. The default target is `ugv02.local`, using the same `UGV_USER`, `UGV_HOST` and `UGV_REPO` settings as the existing launcher. SSH uses your known host and unlocked agent, in batch mode. No keys are bundled. If SSH is refused, run `ugvsession status` in your normal terminal to unlock the agent, then press **Reconnect feeds**. On a new boot the sensor launch must already be running. The read-only viewer never starts or stops ROS, Docker or the rover.
+The laptop needs Python 3.10+, PyQt6, OpenSSH and GStreamer 1.22+ or FFmpeg with H.264 support. The default target is `ugv02.local`, using the same `UGV_USER`, `UGV_HOST` and `UGV_REPO` settings as the existing launcher. SSH uses your known host and unlocked agent, in batch mode. No keys are bundled. If SSH is refused, run `ugvsession status` in your normal terminal to unlock the agent, then press **Reconnect feeds**. On a new boot the sensor launch must already be running. The read-only viewer never starts or stops ROS, Docker or the rover.
 
 1. `ros_reader.py` runs temporarily in the existing `ugv_brain` container via SSH. It subscribes to ROS 2 Jazzy telemetry, wheel and filtered odometry, IMU, proximity, clearance, scan, map and command topics. The local-to-rover subscriber avoids intermittent laptop DDS discovery. It sends snapshots at up to 5 Hz, plus the compressed occupancy grid on new messages. Scan projection uses the actual static laser transform and the available map or odometry transforms. The console avoids overlaying scans in the wrong frame.
 2. `host_reader.py` runs under the Pi login. It samples the existing `utilities/rover_health.sh`, Linux counters and the UPS monitor every two seconds. The INA219 calibration register read zero during the December test. The reader leaves it untouched and derives signed current from the shunt voltage using the 0.01 Ω shunt and computes signed watts. Negative is the observed shunt polarity. Charging direction has not been independently verified. Battery percentages are approximate linear estimates from 9.0 to 12.6 V.
-3. `video.py` decodes `rtsp://ugv02.local:8554/cam` over TCP at the rover's native 320 × 240 and 15 fps. The viewer keeps the newest complete frame and does not record video. Two seconds without a decoded frame clears the image. This does not bound camera-to-screen latency.
+3. `video.py` receives `rtsp://ugv02.local:8554/cam` at 320 × 240 and 10 fps with a 670 kbps H.264 target. The console tries TCP first with a UDP startup fallback. Only the newest complete frame waits for Qt. No video is recorded. See [camera indicators and the parked test](../../docs/operator_console.md#camera-and-map).
 4. `live.py` owns two SSH processes, independent expiry and retries. No reader files are installed on the Pi. A lifetime signal keeps the readers alive while the viewer is present. They exit on EOF or after a missing heartbeat. Sensor values expire independently, typically after 1.5 seconds, host data after 6 seconds, and maps after 10 seconds. The monitor also rejects obviously delayed transport packets. Keep chrony synchronised on both machines. Arrival times cannot prove a physical sensor is functioning.
 
 The simulator remains available independently of the rover. It does not feed sample values into live panels. The camera-only option in the simulator allows a read-only RTSP check and disables simulated motion. The live monitor is the place to view all feeds together.
@@ -165,7 +165,39 @@ The simulator remains available independently of the rover. It does not feed sam
 
 ### Camera delay
 
-The original `ugvsession` launcher opens WebRTC in a browser. The integrated viewer uses MediaMTX's RTSP output. The first GUI version used FFmpeg's default threading. [FFmpeg documents the extra delay from frame threading](https://ffmpeg.org/ffmpeg-codecs.html#Codec-Options). This version uses one decoder thread and one raw video output thread, requests low-delay decoding, limits startup probing, passes through the frame timing and flushes each frame to Qt.
+The background receiver in `video.py` drains the decoder independently of
+Qt. Each connection has its own one-frame slot. GUI refreshes consume that
+slot without queuing per-frame events. The counter tracks replacements in
+this slot and missing timestamps after synchronisation. The decoder can drop other frames before that point.
+
+- `UGV_VIDEO_TRANSPORT=auto|udp|tcp` selects the RTSP media transport.
+  Auto starts with TCP and tries UDP on startup failure. GStreamer uses an
+  80 ms jitter window. Only UDP drops compressed packets on overflow.
+  TCP preserves H.264 dependencies through late bursts. Both paths keep
+  just the latest decoded picture. FFmpeg's UDP reordering is limited to 80 ms and
+  32 packets. Neither setting bounds total latency.
+- `UGV_VIDEO_BACKEND=auto|gst|ffmpeg` selects the receiver. Auto prefers
+  GStreamer with a one-buffer dropping sink and one H.264 decoder thread.
+  [GStreamer reference timestamps](https://gstreamer.freedesktop.org/documentation/rtpmanager/rtpjitterbuffer.html#rtpjitterbuffer:property:add-reference-timestamp-meta)
+  use the RTP mapping in [MediaMTX sender reports](https://mediamtx.org/docs/features/absolute-timestamps).
+  Sender age assumes synchronised clocks and may exclude camera and encoder
+  latency. Local age starts at decode and cannot detect upstream backlog.
+  The receiver switches to sender time when available and then discards
+  frames missing timing metadata. A timestamp more than 50 ms ahead blocks
+  manual motion.
+- The host reader checks the mounted MediaMTX version through the existing
+  SSH connection. Only v1.9.3 gets a correction for
+  [gortsplib v4.11.1](https://github.com/bluenviron/gortsplib/blob/v4.11.1/pkg/rtcpsender/rtcpsender.go).
+  Its RTCP reports use nanoseconds in the low word instead of the
+  [NTP binary fraction](https://www.rfc-editor.org/rfc/rfc3550.html#section-4).
+  For each matching report the receiver adds `fraction / 1e9 - fraction / 2**32`
+  seconds to GStreamer's frame time. There is no fixed latency subtraction.
+  Other or unknown versions retain standard timing.
+- The console warns at 250 ms, hides the image and inhibits manual motion
+  at 1,000 ms, and fails the stream after two seconds without usable frames.
+  The sender and local checks use monotonic elapsed time after receipt.
+
+The original `ugvsession` launcher opens WebRTC in a browser. The integrated viewer uses MediaMTX's RTSP output. The first GUI version used FFmpeg's default threading. [FFmpeg documents the extra delay from frame threading](https://ffmpeg.org/ffmpeg-codecs.html#Codec-Options). The FFmpeg fallback uses one decoder thread and one raw video output thread, requests low-delay decoding, limits startup probing, passes through the frame timing and flushes each frame to the background reader.
 
 On 23 December 2026, a live comparison on the operator laptop matched identical frames in memory using monotonic timestamps. For 155 matching frames, the updated FFmpeg settings delivered the same frame a median **1.266 seconds earlier** than the first GUI decoder. The offscreen Qt monitor sustained 15 fps. Its median time from receiving a full RGB frame to completing the paint was 11 ms. These tests measure the improvement on the laptop. They exclude the physical display and cannot determine total camera-to-screen delay. No video was retained.
 
@@ -229,14 +261,14 @@ The [standard launcher](../../laptop/ugvsession) remains available separately.
 | WASD teleop | Hold a direction on **Monitor** in manual mode. Other velocity publishers inhibit this mode. |
 | RViz | The GUI overlays laser hits and pose on the map. Use RViz for costmaps and detailed diagnostics. |
 | Goals and missions | Use **Mission control** for onboard execution. **Take manual control** pauses the plan. Save maps and pose graphs from the container shell. |
-| Camera | The GUI embeds RTSP over TCP. The standard browser uses WebRTC. |
+| Camera | The GUI embeds RTSP over UDP or TCP. The standard browser uses WebRTC. |
 
 ## Files and checks
 
 - [Operator guide](../../docs/operator_console.md) covers the daily operating procedure and troubleshooting.
 - `console.py` handles startup, keys, pointer and window events. `ui.py`, `live_ui.py`, `instruments.py` and `paint.py` draw the interface.
 - `drive_client.py` sends manual requests through `mission_client.py` to the installed [relay](../../ugv_bot/src/ugv_bringup/ugv_bringup/mission_relay.py). The rover's [drive policy](../../ugv_bot/src/ugv_bringup/ugv_bringup/drive_policy.py) applies to both manual and ROS motion.
-- `live.py`, `ros_reader.py` and `host_reader.py` provide live data. `video.py` manages the FFmpeg child process.
+- `live.py`, `ros_reader.py` and `host_reader.py` provide live data. `video.py` manages frame delivery and age. `video_sources.py` handles GStreamer and FFmpeg.
 - `mission_client.py` and `mission_dock.py` handle the supervisor connection and live controls.
 - `mission.py` reads and validates the text format. `mission_preview.py` models nominal motion, waits and playback. `mission_ui.py` and `mission_map.py` implement the editor and route canvas. The offline tests compare the bundled examples and preview constants with the checkout.
 - `model.py` simulates the demo. `workshop.png` is an AI-generated sample still. [CAMERA.md](CAMERA.md) records its origin.

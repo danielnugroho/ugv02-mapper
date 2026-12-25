@@ -222,15 +222,19 @@ class Feed(QObject):
         now = time.monotonic()
         for reader in self.readers.values():
             reader.tick(now)
+        host = self.get('host')
+        if host is not None:
+            camera.clock.version = host.get('mediamtx', '')
         streams = {'Host': self.get('host') is not None, 'Chassis': self.get('telemetry') is not None,
-                   'Camera': camera.state=='live', 'Scan': self.get('scan') is not None,
+                   'Camera': not camera.issue, 'Scan': self.get('scan') is not None,
                    'SLAM': self.get('grid') is not None and self.get('pose') is not None}
         if not self.verified and all(streams.values()) and self.get('ekf') and self.get('host',{}).get('brain') and self.get('sonar_left') and self.get('sonar_right'):
             self.verified = True
             print('UGV02 live monitor receiving camera, map, pose, odometry, scan, sonar, chassis, UPS and host health.', flush=True)
         for k, state in streams.items():
             if state != self.last_state.get(k, False):
-                self.log(k, 'Receiving updates.' if state else 'Updates stopped.')
+                reason = camera.issue if k == 'Camera' else 'Updates stopped.'
+                self.log(k, 'Receiving updates.' if state else reason)
             self.last_state[k] = state
 
     def close(self):

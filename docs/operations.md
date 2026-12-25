@@ -185,6 +185,57 @@ ugvsession stop
   [laptop_setup.md § Updating the workstation repo](laptop_setup.md#7-updating-the-workstation-repo).
 - ESP32 firmware: not managed yet, see [roadmap.md](roadmap.md).
 
+### Camera server settings
+
+You can test the new receiver with the existing camera server first.
+The [MediaMTX configuration](../videolink/mediamtx.yml) in this checkout
+is a template. Docker mounts **`~/videolink/mediamtx.yml` on the Pi**
+as `/root/mediamtx.yml`. A Git pull or ROS rebuild alone leaves that file
+unchanged.
+
+From the workstation repository root, compare the deployed file with
+the template. Replace the host if needed.
+
+```bash
+ssh ugv02.local 'cat ~/videolink/mediamtx.yml' | diff -u - videolink/mediamtx.yml
+```
+
+Park, save any required map, coordinate with other operators and stop the
+launch with `ugvsession stop`. On the Pi, back up the deployed file and
+merge just these changes, preserving site-specific settings and the
+installed MediaMTX version's syntax.
+
+```bash
+cd ~/videolink
+cp -p mediamtx.yml "mediamtx.yml.bak.$(date +%Y%m%d-%H%M%S)"
+nano mediamtx.yml
+```
+
+- Change the global `writeQueueSize` from 512 to **128** outgoing packets.
+  This affects all readers. A smaller queue can drop packets on busy links.
+- Under `paths` → `cam`, set `rpiCameraFPS: 10`, `rpiCameraIDRPeriod: 10`
+  and `rpiCameraBitrate: 670000`. This keeps one refresh frame per second
+  and reduces the bitrate target from 1 Mbps to 670 kbps. Actual traffic
+  depends on the scene and protocol overhead. Keep 320 × 240, software
+  H.264 and both UDP and TCP enabled.
+
+The receiver uses the timestamp reported by MediaMTX. Versions that
+support [original camera timestamps](https://mediamtx.org/docs/features/absolute-timestamps)
+can preserve them with `useAbsoluteTimestamp: true` on the camera path.
+Check the installed version's configuration reference first. The template
+omits that option for compatibility with older servers. Always compare
+against a visible stopwatch to include camera and physical display delay.
+
+Check the file visible to the container with
+`docker exec ugv_brain grep -E 'writeQueueSize|rpiCamera(IDRPeriod|FPS|Bitrate)' /root/mediamtx.yml`.
+The default IDR value can still be 60. Check the **cam** override.
+If the mount shows old values after an editor replaced the file, restart
+the idle container with `docker restart ugv_brain` and check again.
+Start the normal launch with drive locked and repeat the
+[stationary test](operator_console.md#check-camera-delay-while-parked).
+To roll back, stop the launch, restore the saved file, verify the mount
+and relaunch. No ROS rebuild is needed for these settings.
+
 ## 8. Several workstations
 
 Any workstation on the LAN with the setup from

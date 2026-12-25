@@ -177,9 +177,10 @@ If your Python already has the version of PyQt6 in
 skip the virtual environment and pip steps.
 
 ```bash
-sudo apt install python3-venv openssh-client ffmpeg
+sudo apt install python3-venv openssh-client ffmpeg python3-gi gir1.2-gstreamer-1.0 \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
 cd laptop/ugv02-console
-python3 -m venv ~/.venvs/ugv02-console
+python3 -m venv --system-site-packages ~/.venvs/ugv02-console
 source ~/.venvs/ugv02-console/bin/activate
 python3 -m pip install -r requirements.txt
 python3 console.py
@@ -191,12 +192,23 @@ opening another mode. For a live connection, check the SSH login in §0
 and run these checks from `laptop/ugv02-console`.
 
 ```bash
+python3 -c 'from video_sources import gstreamer; g = gstreamer(); print(g.version_string() if g else "FFmpeg fallback")'
 ffmpeg -version
 ../ugvsession status
 ```
 
-For shared manual and mission control, [update the Pi checkout and rebuild](operations.md#7-updating-the-rover-software) before using the matching console. The [installed controller](drive_controller.md) owns all motor commands. The GUI reads telemetry and sends manual input over SSH. The camera uses
-RTSP over TCP and needs FFmpeg with H.264 decoding and `-fps_mode`.
+For shared manual and mission control, [update the Pi checkout and rebuild](operations.md#7-updating-the-rover-software) before using the matching console. The [installed controller](drive_controller.md) owns all motor commands. The GUI reads telemetry and sends manual input over SSH.
+
+The default video receiver uses GStreamer 1.22+ with H.264 and RTCP sender
+timing. The virtual environment needs access to the system GI bindings.
+An existing isolated environment can still use FFmpeg with H.264 decoding
+and `-fps_mode`. That fallback only measures local frame age.
+Set `UGV_VIDEO_BACKEND=gst` to require GStreamer or
+`UGV_VIDEO_BACKEND=ffmpeg` to force FFmpeg. The default `auto` picks
+GStreamer when the bindings and plugins are present. TCP is tried first.
+Use `UGV_VIDEO_TRANSPORT=udp ugvsession live` to compare UDP. See the
+[stationary camera test](operator_console.md#check-camera-delay-while-parked).
+
 If the key is locked, unlock it in the workstation's SSH agent. Use that
 same terminal to launch the GUI. The target defaults to `ugv02.local`
 with the workstation username. Export `UGV_HOST` or `UGV_USER` if needed.

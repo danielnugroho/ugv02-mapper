@@ -1,6 +1,6 @@
 # UGV02 operator console
 
-**Operator guide · 24 December 2026**
+**Operator guide · 25 December 2026**
 
 [Setup](laptop_setup.md#python-console-on-the-host) · [Printable driving reference](UGV02-driving-reference.pdf) · [Console source and tests](../laptop/ugv02-console/README.md)
 
@@ -35,7 +35,7 @@ For [onboard execution](#run-a-managed-mission), use **Missions** and
 **Mission control** in `ugvsession drive`.
 
 The [workstation setup](laptop_setup.md#python-console-on-the-host) covers
-Python, PyQt6, OpenSSH and FFmpeg. See [compatibility commands](laptop_setup.md#compatibility-and-terminal-tools)
+Python, PyQt6, OpenSSH and the video receiver. See [compatibility commands](laptop_setup.md#compatibility-and-terminal-tools)
 for older shortcuts and [single-file app instructions](../laptop/ugv02-console/README.md#build-the-single-file-app)
 for a portable console.
 
@@ -105,7 +105,9 @@ Read the message under the stick first. **Session → Connection log** records t
 | **Command timed out** | The rover received no valid renewal by its 500 ms deadline. Release the control. Wait for recovery, then give a fresh input. A timeout alone does not identify the source of delay. |
 | **Stale command** in an older log | Earlier builds could overwrite the cause of a stop with this message. The current bridge ignores expired movement requests and preserves the reason for the stop. |
 | **Drive link delayed**, **Waiting for drive link** or **Drive link lost** | The GUI is waiting for control updates. It retries a dropped connection to the same bridge. If this persists, park and check SSH and `ugvsession status`. |
-| **Waiting for camera** | Check the stream. Brief frame jitter leaves the drive armed. A failed stream pauses motion. The viewer retries automatically, or use **Retry camera**. |
+| **Waiting for camera** | Manual drive needs a working stream. The viewer retries a failed connection, or use **Retry camera**. |
+| **Stale video** | The current frame is at least 1,000 ms old. Release the control. The console hides the picture and pauses manual drive. Wait for fresh video and **Drive armed**, then give a new input. |
+| **Check clocks** | The sender timestamp is over 50 ms in the future. Manual motion pauses. Check `chronyc tracking` on the Pi and laptop. |
 | **Waiting for standstill** or a named sensor | Let the wheels stop. If the message persists, inspect **Sensors** and check that the named feed is updating. |
 | **Front blocked** or **Rear blocked** | The drive is locked. Check the obstruction and clearance readings. Rear blockage prevents reverse and both pivots. Rearm only when you have a clear direction. |
 | **Other velocity source** | Quit terminal teleop and cancel any mission or Nav2 goal. The controller in manual mode treats even an idle velocity publisher as a conflict. |
@@ -119,9 +121,62 @@ After a pause, the same focused console can recover once the fault clears and th
 
 ## Camera and map
 
-The GUI reads the IMX296 feed at **320 × 240 and 15 fps** from `rtsp://ugv02.local:8554/cam` over TCP. The browser opened by `ugvsession` uses WebRTC at `http://ugv02.local:8889/cam`. The GUI keeps the newest complete frame and clears it after two seconds without decoded frames. A live indicator cannot tell you the age of the scene.
+The IMX296 supplies **320 × 240 at 10 fps**. The H.264 encoder targets
+670 kbps with one keyframe per second. The console reads
+`rtsp://ugv02.local:8554/cam`. A background reader continually replaces the
+pending picture. After a slow redraw the GUI takes the newest complete
+frame. The footer shows UDP or TCP, decoded frames received in the past
+second and the number of skipped frames. **Skipped** counts frames replaced
+before Qt collected them and frames without timestamps after timing began.
+It resets on reconnect and excludes network loss and decoder drops.
+
+| Camera indicator | How to read it |
+|---|---|
+| Green **Sender** | Estimated time from the MediaMTX timestamp to the console. Keep the Pi and laptop clocks synchronised. Encoding before that timestamp and physical display delay can be missing. |
+| Blue **Local** | Time since this laptop received the decoded frame. This appears before the first RTCP timing report, when sender time is unavailable, or with FFmpeg. A small number here cannot rule out queued network video. |
+| Amber **Delayed** | Frame age is 250 to under 1,000 ms. Check the actual scene and connection. |
+| Red **Stale video** | At 1,000 ms the image is hidden and manual drive pauses. This uses the indicated time source. Two seconds without a usable frame triggers stream failure. |
+
+After the first sender report, a frame with missing timing is skipped.
+The last verified picture continues to age, so a sustained gap still
+triggers the 1,000 ms video pause. The independent command deadline stays
+at 500 ms. With MediaMTX v1.9.3, use **live** or **drive**
+with working host telemetry. The console needs the server version from
+the Pi to correct a timestamp encoding error. The simulator's camera-only
+preview has no SSH telemetry and cannot identify that version.
+
+These camera checks apply to **manual console control**. They do not stop
+a running mission or terminal teleop. The Pi's independent command and
+sensor deadlines still apply. A stationary image can also be re-encoded
+with new timestamps. Keep the rover in sight.
 
 Use the map to follow SLAM pose and laser returns. The GUI displays the map while the launch runs. Save it separately before stopping or changing launches.
+
+### Check camera delay while parked
+
+1. Leave drive locked. With an existing launch, open `ugvsession live`.
+   Point the camera at a running stopwatch. Compare the actual stopwatch
+   with the one on screen at startup, after a minute and while the map
+   redraws. A photo of both readings together makes the gap easy to read.
+2. Check **Session** for receiver and transport. With GStreamer, allow
+   time for **Local** to change to **Sender**. Compare with the browser
+   [WebRTC feed](http://ugv02.local:8889/cam) from the same camera.
+3. If only the GUI lags, compare the commands below one at a time. If both
+   feeds lag, check Wi-Fi, CPU and throttling in **Session**. If video stays
+   stale, park and use **Reconnect feeds**. Entering **Session** disarms
+   manual control.
+
+```bash
+UGV_VIDEO_TRANSPORT=udp ugvsession live
+UGV_VIDEO_TRANSPORT=tcp ugvsession live
+```
+
+The default `auto` starts on TCP and tries UDP if TCP fails before the first
+frame or takes over nine seconds. TCP gave steadier video on the rover's
+Wi-Fi. A lost UDP packet can interrupt decoding until the next keyframe.
+An explicit transport stays selected.
+The same variables work with `ugvsession drive`. See [receiver setup](laptop_setup.md#python-console-on-the-host)
+and [Pi camera settings](operations.md#camera-server-settings).
 
 ## Plan and test a mission
 

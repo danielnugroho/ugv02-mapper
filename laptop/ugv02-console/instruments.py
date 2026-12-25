@@ -6,6 +6,7 @@ from PyQt6.QtGui import QPolygonF
 from paint import (BG, CARD, RECESS, EDGE, DIV, MID, TEXT, SOFT, DIM, LIME, MINT,
                    BLUE, AMBER, RED, Pt, Rect, alpha, grad, pen, point)
 from model import PROFILES, SEGMENTS, OUTLINE, FIXTURES
+from video import WARN_AGE
 
 # Stick sectors map to the SIX existing key profiles. No arbitrary wheel mixing.
 DIRECTIONS = {'W': -90, 'A': -135, 'D': -45, 'Q': 180, 'E': 0, 'S': 90}
@@ -29,16 +30,26 @@ CLOUD = wall_cloud()
 
 
 class Instruments:
+    def camera_color(self):
+        cam = self.a.camera
+        if cam.state == 'connecting':
+            return AMBER
+        if cam.issue:
+            return RED
+        if cam.age >= WARN_AGE:
+            return AMBER
+        return MINT if cam.timed else BLUE
+
     def camera_panel(self, x, y, w, h):
         cam = self.a.camera
         cy = self.panel(x, y, w, h, 'camera', 'Front camera')
         self.expand(x+w-28, cy, 'camera')
         state = dict(sample='Sample', connecting='Linking', live='Live RTSP', failed='Offline')[cam.state]
         if self.a.live is not None:
-            self.status(x+w-65, cy, state, MINT if cam.state == 'live' else AMBER)
+            self.status(x+w-65, cy, cam.status, self.camera_color())
         else:
             self.button(x+w-166, cy-15, 108, 30, 'source', state, tail='down',
-                        dot=LIME if cam.state == 'live' else (RED if cam.state == 'failed' else AMBER),
+                        dot=AMBER if cam.state == 'sample' else self.camera_color(),
                         tip='Choose the sample still or the read-only rover stream')
         self.line(x+w-49, cy-10, x+w-49, cy+10, MID)
         self.clip(x+1, y+1, w-2, h-2, 11)
@@ -48,7 +59,13 @@ class Instruments:
         cx, cy = x+w/2, y+h/2
         if cam.state in ('sample', 'live'):
             frame = self.a.photo if cam.state == 'sample' else cam.frame
-            if not frame.isNull():
+            if cam.state == 'live' and cam.issue:
+                self.icon('camera', cx, cy-32, 36, RED)
+                self.label(cx, cy+8, cam.issue, 19, RED, 600, 'center')
+                origin = 'Sender' if cam.timed else 'Local'
+                note = 'Check time sync and RTCP' if cam.fault else f'{origin} age {cam.age:.2f} s'
+                self.label(cx, cy+38, note, 14, SOFT, 500, 'center')
+            elif not frame.isNull():
                 # Never crop a live feed. A sample can fill the panel at laptop aspect ratios.
                 fit = max if cam.state == 'sample' and not self.a.full else min
                 k = fit(w/frame.width(), h/frame.height())
@@ -61,14 +78,18 @@ class Instruments:
                 self.circle(cx, cy, 1.7, '#ffffff')
             self.rect(x, y+h-76, w, 76, 0, grad(x, y+h-76, x, y+h,
                                                   alpha('#05080b', 0), alpha('#05080b', 185)))
-            self.label(x+18, y+h-23, 'IMX296', 13, '#ffffff', 700, mono=True, track=.6)
-            self.circle(x+83, y+h-23, 1.7, '#d6dcdf')
-            self.label(x+96, y+h-23, '320 × 240', 13, '#ffffff', 500, mono=True)
-            self.label(x+w-18, y+h-23, 'SAMPLE FRAME' if cam.state == 'sample' else ('LIVE CAMERA' if self.a.controller else 'VIEW ONLY'),
-                       12, '#ffffff', 700, 'right', True, .8)
+            if cam.state == 'sample':
+                info, caption = 'IMX296  ·  320 × 240', 'SAMPLE FRAME'
+            else:
+                info = f'{cam.transport.upper()}  ·  {cam.fps} fps  ·  {cam.skipped} skipped'
+                caption = 'MANUAL' if self.a.controller else 'VIEW ONLY'
+                if self.a.live is None:
+                    self.status(x+w-18, y+h-51, cam.status, self.camera_color())
+            self.label(x+18, y+h-23, info, 13, '#ffffff', 600, mono=True)
+            self.label(x+w-18, y+h-23, caption, 12, '#ffffff', 700, 'right', True, .8)
         else:
             self.icon('camera', cx, cy-46, 37, DIM)
-            self.label(cx, cy-6, 'Connecting to MediaMTX…' if cam.state == 'connecting'
+            self.label(cx, cy-6, f'Connecting via {cam.transport.upper()}…' if cam.state == 'connecting'
                        else 'Camera unavailable', 18, TEXT, 600, 'center')
             self.label(cx, cy+24, f'rtsp://{self.a.host}:8554/cam', 14, SOFT, 500, 'center', True, limit=int(w-40))
             if cam.state == 'failed':

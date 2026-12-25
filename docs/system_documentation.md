@@ -580,8 +580,9 @@ session. Several workstations can be connected at once. Only one may drive.
 The [PyQt6 console](../laptop/ugv02-console/README.md) runs on the
 workstation. See the [operator guide](operator_console.md) for daily use.
 The console reads ROS telemetry and Pi health over SSH. It uses
-MediaMTX's RTSP stream over TCP
-at 320 × 240 and 15 fps. The standard launcher opens WebRTC in a browser.
+MediaMTX's [RTSP video](operator_console.md#camera-and-map) at 320 × 240
+and 10 fps. The console tries TCP then UDP at startup. A background reader
+keeps one pending frame. Manual driving pauses at 1,000 ms of measured video age. The standard launcher opens WebRTC in a browser.
 `ugvsession live` opens a read-only viewer of a running launch. It leaves the rover services unchanged.
 
 Open **Missions** in `ugvsession sim` to [edit and test plans](operator_console.md#plan-and-test-a-mission)

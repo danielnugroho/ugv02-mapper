@@ -1,11 +1,15 @@
 """Offline tests. These never contact a rover, even when UGV_HOST is set."""
 import math
 import os
+import select
 import shutil
+import struct
 import subprocess
+import sys
+import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PyQt6.QtCore import QEvent, QPointF, Qt
@@ -15,7 +19,9 @@ from PyQt6.QtWidgets import QApplication
 from console import Console
 from model import NAV2_TEST, PROFILES, Rover, battery_pct
 from instruments import DIRECTIONS
-from video import Camera, FRAME_BYTES, ffmpeg_args
+from video import Camera, Receiver
+from video_sources import (FRAME_BYTES, NTP_EPOCH, SenderClock, ffmpeg_args, ffmpeg_frames, gst_frames,
+                           gst_pipeline, gstreamer)
 
 APP = QApplication.instance() or QApplication([])
 LEFT = Qt.MouseButton.LeftButton
@@ -190,9 +196,9 @@ class UITest(unittest.TestCase):
         self.assertEqual(self.w.tab, 'Session')
 
     def test_camera_simulation_interlock(self):
-        self.assertIsNone(self.w.camera.proc)
+        self.assertIsNone(self.w.camera.reader)
         self.click('source')
-        with patch('video.shutil.which', return_value=None):
+        with patch('video.gstreamer', return_value=None), patch('video.shutil.which', return_value=None):
             self.click('cam_live')
         self.assertEqual(self.w.camera.state, 'failed')
         self.assertTrue(self.r.observing)
@@ -206,7 +212,7 @@ class UITest(unittest.TestCase):
 
 class CameraTest(unittest.TestCase):
     def test_low_delay_options_apply_to_input_and_output(self):
-        args = ffmpeg_args('ugv02.local')
+        args = ffmpeg_args('rtsp://ugv02.local:8554/cam', 'udp')
         i = args.index('-i')
         self.assertEqual(args[i+1], 'rtsp://ugv02.local:8554/cam')
         for opts in (args[:i], args[i+2:]):
@@ -214,58 +220,212 @@ class CameraTest(unittest.TestCase):
         self.assertIn('+low_delay', args[:i])
         self.assertEqual(args[args.index('-fps_mode')+1], 'passthrough')
         self.assertEqual(args[args.index('-flush_packets')+1], '1')
-        with self.assertRaises(ValueError):
-            ffmpeg_args('invalid/path')
+        self.assertIn('udp', args)
+        self.assertEqual(args[args.index('-max_delay')+1], '80000')
+        self.assertIn('-reorder_queue_size', args)
+        tcp = ffmpeg_args('rtsp://example.invalid:8554/cam', 'tcp')
+        self.assertIn('tcp', tcp)
+        self.assertNotIn('-max_delay', tcp)
+
+    def test_invalid_source_never_opens(self):
+        for host, env in [('invalid/path', {}), ('ok', {'UGV_VIDEO_TRANSPORT':'other'}),
+                          ('ok', {'UGV_VIDEO_BACKEND':'other'})]:
+            c = Camera(host)
+            with patch.dict(os.environ, env), patch('video.Receiver.start') as start:
+                c.open()
+                start.assert_not_called()
+                self.assertEqual(c.state, 'failed')
+
+    def test_transport_fallback_only_during_startup(self):
+        def quiet(stop, command):
+            stop.wait(3.)
+            yield b'', None
+        with patch('video.ffmpeg_frames', quiet), patch('video.gstreamer',return_value=None), \
+             patch('video.shutil.which',return_value='ffmpeg'), \
+             patch.dict(os.environ, UGV_VIDEO_BACKEND='auto', UGV_VIDEO_TRANSPORT='auto'):
+            c = Camera('unused.invalid')
+            self.addCleanup(c.close)
+            c.open()
+            self.assertEqual((c.backend,c.transport),('FFmpeg','tcp'))
+            first = c.reader
+            c.last -= 10
+            c.check()
+            self.assertFalse(first.is_alive())
+            self.assertEqual((c.transport,c.state),('udp','connecting'))
+            c.last -= 10
+            c.check()
+            self.assertEqual(c.state,'failed')
+            with patch.dict(os.environ, UGV_VIDEO_TRANSPORT='tcp'):
+                c.open()
+                c.last -= 10
+                c.check()
+                self.assertEqual(c.state,'failed')
+            c.open()
+            c.state = 'live'
+            c.last -= 3
+            c.check()
+            self.assertEqual(c.state,'failed')
 
     @unittest.skipUnless(shutil.which('ffmpeg'), 'Optional FFmpeg unavailable')
     def test_h264_first_frame_without_waiting_for_future_video(self):
         # A short burst, followed by an open but silent pipe. A decoder
-        # buffering a second at 15 fps will never output its first frame.
+        # buffering a second at 10 fps will never output its first frame.
         exe = shutil.which('ffmpeg')
         encoders = subprocess.check_output([exe,'-hide_banner','-encoders'],timeout=5)
         if b' libx264 ' not in encoders:
             self.skipTest('Test source needs libx264')
         burst = subprocess.check_output([
-            exe, '-loglevel','error','-f','lavfi','-i','testsrc2=size=320x240:rate=15',
+            exe, '-loglevel','error','-f','lavfi','-i','color=red:size=320x240:rate=10',
             '-frames:v','7','-c:v','libx264','-preset','ultrafast','-tune','zerolatency',
             '-f','h264','pipe:1'], timeout=5)
-        args = ffmpeg_args('test.invalid')
+        args = ffmpeg_args('rtsp://test.invalid:8554/cam', 'tcp')
         i = args.index('-rtsp_transport')
         args[i:i+2] = ['-f','h264']
         args[args.index('-i')+1] = 'pipe:0'
-        c = Camera('test.invalid')
-        try:
-            c._run(exe,args)
-            self.assertEqual(c.proc.write(burst),len(burst))
-            for _ in range(100):
-                QTest.qWait(20)
-                if c.state != 'connecting':
-                    break
-            self.assertEqual(c.state,'live',c.detail)
-            self.assertEqual(c.frame.sizeInBytes(),FRAME_BYTES)
-        finally:
-            c.close()
+        with subprocess.Popen([exe,*args], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            try:
+                proc.stdin.write(burst)
+                proc.stdin.flush()
+                deadline = time.monotonic()+3
+                size = 0
+                while size < FRAME_BYTES:
+                    readable, _, _ = select.select([proc.stdout], [], [], max(0.,deadline-time.monotonic()))
+                    self.assertTrue(readable)
+                    chunk = os.read(proc.stdout.fileno(), FRAME_BYTES-size)
+                    self.assertTrue(chunk)
+                    size += len(chunk)
+            finally:
+                proc.kill()
 
-    def test_partial_and_stale_frames(self):
-        c = Camera('rover.invalid')
-        c.feed(b'\x00'*3)
-        self.assertTrue(c.frame.isNull())
-        c.feed(bytes(FRAME_BYTES-3)+b'\xff\0\0'*(FRAME_BYTES//3)+b'abc')
-        self.assertEqual(c.frame.pixelColor(100, 120).red(), 255)
-        self.assertEqual(c.buffer, b'abc')
-        c.last = time.monotonic()-5
+    def test_stalled_gui_takes_only_latest_complete_frame(self):
+        # Large writes force multiple pipe reads. Leave a partial next frame.
+        producer = ('import sys,time; b=sys.stdout.buffer; '
+                    f'[b.write(bytes([i])*{FRAME_BYTES}) for i in range(16)]; '
+                    'b.write(b"abc"); b.flush(); time.sleep(5)')
+        reader = Receiver(ffmpeg_frames, [sys.executable, '-c', producer])
+        c = Camera('unused.invalid')
+        self.addCleanup(c.close)
+        c._start(reader)
+        # No Qt event processing while the worker drains the pipe.
+        deadline = time.monotonic()+3
+        while reader.skipped < 15 and time.monotonic()<deadline:
+            time.sleep(.01)
         c.check()
-        self.assertEqual(c.state, 'failed')
+        self.assertEqual(c.skipped,15)
+        self.assertEqual(c.fps,16)
+        self.assertEqual(c.frame.pixelColor(100,120).red(),15)
+        self.assertIsNone(reader.take())
+        self.assertTrue(c.status.startswith('Local'))
+        changes = []
+        c.changed.connect(lambda: changes.append(c.status))
+        with patch('video.time.monotonic',return_value=c.last+.250):
+            c.check()
+            c.check()
+        with patch('video.time.monotonic',return_value=c.last+.999):
+            c.check()
+            self.assertFalse(c.issue)
+        with patch('video.time.monotonic',return_value=c.last+1.000):
+            c.check()
+            c.check()
+        self.assertEqual(changes, ['Delayed · Local 250 ms', 'Stale video'])
+        c.last -= 3
+        c.check()
+        self.assertEqual(c.state,'failed')
         self.assertTrue(c.frame.isNull())
+        self.assertFalse(reader.is_alive())
+
+    def test_sender_age_and_future_timing(self):
+        def frames(stop):
+            for stamp in stamps:
+                yield bytes(FRAME_BYTES), stamp
+        for stamps, issue in [([time.time()-1.5], 'Stale video'),
+                              ([time.time()+10], 'Check clocks')]:
+            c = Camera('unused.invalid')
+            reader = Receiver(frames)
+            c._start(reader)
+            reader.join(1.)
+            c.check()
+            self.assertEqual(c.issue, issue)
+            self.assertTrue(c.timed)
+            c.close()
+            self.assertEqual((c.skipped,c.timed,c.state),(0,False,'sample'))
+
+    def test_missing_metadata_does_not_replace_or_refresh_verified_frame(self):
+        def frames(stop):
+            yield bytes(FRAME_BYTES), time.time()-.1
+            yield b'\xff'*FRAME_BYTES, None
+            stop.wait(3.)
+        c = Camera('unused.invalid')
+        self.addCleanup(c.close)
+        reader = Receiver(frames)
+        c._start(reader)
+        deadline = time.monotonic()+1
+        while not reader.skipped and time.monotonic() < deadline:
+            time.sleep(.005)
+        c.check()
+        self.assertTrue(c.timed)
+        self.assertEqual(c.frame.pixelColor(0,0).red(), 0)
+        self.assertFalse(c.issue)
+        with patch('video.time.monotonic', return_value=c.source_time+1.000):
+            c.check()
+            self.assertEqual(c.issue,'Stale video')
+
+    def test_legacy_sender_fraction_and_real_backlog(self):
+        # The Pi's observed v1.9.3 report has a 629 ms encoding error.
+        sec, frac, ssrc = 4007163463, 820086714, 123
+        report = Mock()
+        report.get_size.return_value = 28
+        report.extract_dup.return_value = struct.pack('!BBHIII',128,200,6,ssrc,sec,frac)
+        clock = SenderClock()
+        clock.report(None,report,ssrc)
+        # A normal sender can legitimately use the same low 32 bits. Only
+        # apply the workaround when the Pi has identified its binary.
+        for offset in (0., .45, 1.25):
+            ns = round((sec + frac/2**32 + offset) * 1e9)
+            for version in ('', 'v1.12.0', 'v1.9.3'):
+                clock.version = version
+                divisor = 1e9 if version=='v1.9.3' else 2**32
+                expected = sec - NTP_EPOCH + frac/divisor + offset
+                self.assertAlmostEqual(clock.unix_time(ns), expected, places=5)
+        # A real 750 ms delay is still visible after correcting the report.
+        now = sec - NTP_EPOCH + frac/1e9 + 2
+        self.assertAlmostEqual(now-clock.unix_time(ns), .75, places=5)
+        report.extract_dup.return_value = struct.pack('!BBHIII',128,200,6,ssrc,sec,2**31)
+        clock.report(None,report,ssrc+1)
+        self.assertGreater(clock.correction,.62)
+        clock.report(None,report,ssrc)
+        self.assertEqual(clock.correction,0.)
+
+    def test_gstreamer_sender_timestamp(self):
+        gst = gstreamer()
+        if not gst:
+            self.skipTest('GStreamer RTSP receiver unavailable')
+        for transport in ['udp', 'tcp']:
+            desc = gst_pipeline('rtsp://unused.invalid:8554/cam', transport)
+            pipe = gst.parse_launch(desc)  # never set PLAYING with a network source
+            self.assertEqual(pipe.get_by_name('stream').get_property('drop-on-latency'), transport=='udp')
+            self.assertEqual(pipe.get_by_name('frames').get_property('max-buffers'), 1)
+        pipe = gst.parse_launch('appsrc name=source ! appsink name=frames sync=false')
+        data = gst.Buffer.new_allocate(None, FRAME_BYTES, None)
+        expected = time.time()-.125
+        data.add_reference_timestamp_meta(gst.Caps.from_string('timestamp/x-ntp'),
+                                          round((expected+NTP_EPOCH)*gst.SECOND), gst.CLOCK_TIME_NONE)
+        pipe.get_by_name('source').emit('push-buffer',data)
+        pipe.get_by_name('source').emit('end-of-stream')
+        with patch.object(gst,'parse_launch',return_value=pipe):
+            samples = list(gst_frames(threading.Event(),gst,'local test',SenderClock()))
+        self.assertEqual(len(samples),1)
+        self.assertEqual(len(samples[0][0]), FRAME_BYTES)
+        self.assertAlmostEqual(samples[0][1], expected, places=5)
 
     @unittest.skipUnless(shutil.which('ffmpeg'), 'Optional FFmpeg unavailable')
     def test_ffmpeg_local_frames(self):
         c = Camera('test.invalid')
         try:
             # Local synthetic video input only. No socket or network transport.
-            c._run(shutil.which('ffmpeg'), ['-nostdin', '-hide_banner', '-loglevel', 'error',
-                  '-re', '-f', 'lavfi', '-i', 'color=red:size=320x240:rate=15',
-                  '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'])
+            c._start(Receiver(ffmpeg_frames, [shutil.which('ffmpeg'), '-nostdin', '-hide_banner', '-loglevel', 'error',
+                  '-re', '-f', 'lavfi', '-i', 'color=red:size=320x240:rate=10',
+                  '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1']))
             for i in range(100):
                 QTest.qWait(25)
                 if c.state in ('live', 'failed'):
@@ -274,7 +434,7 @@ class CameraTest(unittest.TestCase):
             self.assertGreater(c.frame.pixelColor(2, 2).red(), 240)
         finally:
             c.close()
-        self.assertIsNone(c.proc)
+        self.assertIsNone(c.reader)
 
 
 if __name__ == '__main__':

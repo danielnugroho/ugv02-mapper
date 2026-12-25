@@ -174,6 +174,7 @@ class LiveMission(unittest.TestCase):
         self.assertFalse(w.controller.armed)
         self.assertFalse(d.buttons['resume'].isEnabled())
         self.assertIn('0.62 m',d.detail.text())
+        w.camera.last = time.monotonic()
         w.camera.state = 'live'
         w.action('arm_drive')
         self.assertEqual(self.raw[-1]['intent'],'ARM')

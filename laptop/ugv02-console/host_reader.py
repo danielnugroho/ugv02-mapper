@@ -60,7 +60,18 @@ def stat_cpu():
     return sum(v), v[3]+v[4]
 
 
+def camera_version():
+    """Identify the mounted server binary once per host-reader connection."""
+    try:
+        return subprocess.check_output(
+            ['docker', 'exec', 'ugv_brain', '/root/mediamtx', '--version'],
+            stderr=subprocess.DEVNULL, text=True, timeout=2).strip()
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
 def observe(repo):
+    version = camera_version()
     last = stat_cpu()
     path = Path.home() / repo / 'utilities' / 'rover_health.sh'
     heartbeat = time.monotonic()
@@ -97,7 +108,8 @@ def observe(repo):
         mem = {l.split(':')[0]: int(l.split()[1]) for l in Path('/proc/meminfo').read_text().splitlines()
                if l.startswith(('MemTotal:', 'MemAvailable:'))}
         disk = shutil.disk_usage('/')
-        out.update(ram=[(mem['MemTotal']-mem['MemAvailable'])/2**20, mem['MemTotal']/2**20],
+        out.update(mediamtx=version,
+                   ram=[(mem['MemTotal']-mem['MemAvailable'])/2**20, mem['MemTotal']/2**20],
                    disk=[disk.used/2**30, disk.total/2**30],
                    uptime=float(Path('/proc/uptime').read_text().split()[0]), load=os.getloadavg())
         try:

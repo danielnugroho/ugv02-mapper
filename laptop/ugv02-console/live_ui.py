@@ -39,7 +39,7 @@ class LiveView(View):
         self.r = SimpleNamespace(ranges=[get(n) for n in ('front','left','rear','right')],
                                  sonar=[get('sonar_left'),get('sonar_right')],
                                  front_block=False, rear_block=False)
-        self.online = bool(self.pack and self.host and get('scan') and a.camera.state == 'live')
+        self.online = bool(self.pack and self.host and get('scan') and not a.camera.issue)
         self.graph = get('graph', [])
 
     def draw(self):
@@ -472,7 +472,12 @@ class LiveView(View):
                    'Mission session over SSH and RTSP' if a.mission_link else 'Read-only monitoring over SSH and RTSP',14,SOFT)
         for i,(label,key) in enumerate((('ROS 2 Jazzy','telemetry'),('Pi health','host'),('Camera','video'))):
             b = 260+34*i
-            ok = self.a.camera.state=='live' if key=='video' else f.get(key) is not None
+            if key == 'video':
+                cam = a.camera
+                self.label(41,b,f'Camera · {cam.backend} {cam.transport.upper()}',14,SOFT)
+                self.status(438,b,cam.status,self.camera_color())
+                continue
+            ok = f.get(key) is not None
             self.label(41,b,label,14,SOFT)
             self.status(438,b,'Receiving' if ok else 'Waiting',MINT if ok else AMBER)
         self.line(41,355,439,355)

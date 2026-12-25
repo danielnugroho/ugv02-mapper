@@ -47,12 +47,13 @@ class DriveLink(QObject):
                 self.stop(state.get('why') or 'New drive session', notify=False)
             return
         if not self.armed:
-            if self.pending and not self.focus_issue():
+            if self.pending and not self.focus_issue() and not self.ui.camera.issue:
                 self.pending = 0.
                 self.armed = True
                 self.problem = ''
                 self.log('Drive armed by operator')
             else:
+                self.pending = 0.
                 self.send('STOP')
                 return
         if state['paused']:
@@ -83,8 +84,8 @@ class DriveLink(QObject):
             return 'Waiting for drive link'
         if not self.state.get('ready'):
             return self.state.get('inhibit') or 'Waiting for rover'
-        if a.camera.state != 'live':
-            return 'Waiting for camera'
+        if issue := a.camera.issue:
+            return issue
         if not a.live:
             return 'No live feed'
         return ''

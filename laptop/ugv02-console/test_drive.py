@@ -118,6 +118,7 @@ class LocalControls(unittest.TestCase):
         self.arm()
         QTest.keyPress(self.w,Qt.Key.Key_W)
         t = self.c.last
+        self.w.camera.last = t+.4  # Keep video fresh while testing only the drive lease.
         with patch('drive_client.time.monotonic',return_value=t+.499):
             self.c.tick(t+.499)
             self.assertEqual(self.out[-1],'W')
@@ -141,11 +142,49 @@ class LocalControls(unittest.TestCase):
         self.assertEqual(self.out[-1],'STOP')
         self.assertFalse(self.c.armed)
         self.arm()
-        self.w.camera.last-=1.
+        self.w.camera.last = time.monotonic()-.3
         self.c.tick(time.monotonic())
         self.assertTrue(self.c.armed)
         self.assertFalse(self.c.hold_reason)
         self.assertEqual(self.out[-1],'IDLE')
+
+    def test_stale_sender_pauses_and_requires_new_input(self):
+        self.arm()
+        self.c.move('W')
+        cam = self.w.camera
+        cam.timed = True
+        for age in (.249, .250, .500, .999, 1.000):
+            cam.last = self.c.last = 100.
+            cam.source_time = 100.-age
+            with patch('drive_client.time.monotonic',return_value=100.):
+                self.c.tick(100.)
+                self.assertEqual(self.out[-1], 'W' if age < 1. else 'BRAKE')
+                self.assertEqual('Delayed' in cam.status, .25 <= age < 1.)
+        self.assertEqual(self.c.hold_reason,'Stale video')
+        self.assertEqual(self.c.key,'')
+        self.status(paused=True)
+        cam.last = time.monotonic()
+        cam.source_time = cam.last - 1
+        self.c.tick(time.monotonic())
+        self.assertNotIn('NEUTRAL',self.out)
+        cam.source_time = cam.last
+        self.c.tick(time.monotonic())
+        self.assertEqual(self.out[-1],'NEUTRAL')
+        self.status()
+        self.c.tick(time.monotonic())
+        self.assertEqual(self.out[-1],'IDLE')
+
+    def test_local_stale_prevents_arm_and_late_ack(self):
+        cam = self.w.camera
+        cam.last -= 1.
+        self.c.arm()
+        self.assertFalse(self.out)
+        cam.last = time.monotonic()
+        self.c.arm()
+        cam.last -= 1.
+        self.status()
+        self.assertEqual(self.out,['ARM','STOP'])
+        self.assertFalse(self.c.armed or self.c.pending)
 
     def test_missions_disarm_and_remain_local(self):
         self.arm()

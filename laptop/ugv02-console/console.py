@@ -70,7 +70,6 @@ class Console(QWidget):
 
     def tick(self):
         now = time.monotonic()
-        self.camera.check()
         if self.live is not None:
             self.live.tick(self.camera)
             if self.mission_link:

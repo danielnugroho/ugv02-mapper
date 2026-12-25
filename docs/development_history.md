@@ -236,3 +236,49 @@ no previous ROS setup).
   wheel odometry and Nav2. Existing protections remain on the rover.
 - Added profile, GUI and handover tests. Compared 1,196 relative mission
   motor frames against the previous build with identical output.
+
+### 2026-12-25 — Camera latency and manual driving
+
+- Reproduced growing delay with a synthetic H.264 stream and slow Qt
+  rendering. The background reader now keeps a single pending frame.
+  The initial [console](operator_console.md#camera-and-map) tried UDP first,
+  reported skipped frames and distinguished sender timing from local age.
+- Added a 250 ms warning and a 500 ms manual pause. The onboard command
+  lease, safety sensors, mission policy and browser viewer are unchanged.
+- Reduced the [MediaMTX template](operations.md#camera-server-settings)
+  to 128 queued packets and one IDR per second on the camera path. The
+  deployed configuration lives outside the Pi checkout.
+- Tested both receivers and transports with a synthetic loopback camera.
+  During a 900 ms GUI interruption the UDP receiver skipped 13 pending
+  frames. TCP with a simulated 1.25 s sender delay triggered stale video
+  despite continuous 15 fps delivery.
+
+### 2026-12-25 — Live camera timing correction
+
+- On the rover, MediaMTX v1.9.3 reported about 630 ms of delay even to a
+  client on the Pi itself. Its [RTCP sender](https://github.com/bluenviron/gortsplib/blob/v4.11.1/pkg/rtcpsender/rtcpsender.go)
+  encodes nanoseconds in the NTP fraction field. The console now checks
+  the server version over the existing host connection and corrects each
+  report for v1.9.3. The 500 ms manual pause threshold is unchanged.
+- UDP had decoded frame gaps up to 3.69 s with the deployed four-second
+  keyframe interval. Default to TCP, retain UDP as a startup fallback and
+  skip isolated frames missing timing after synchronisation. The last
+  verified frame continues to age.
+- In a 65 s read-only run against the rover with map and telemetry, the
+  offscreen console saw no stale or timing faults. Median sender age at Qt
+  receipt was 18 ms. The longest frame gap was 462 ms. This excludes
+  capture, encoding before MediaMTX timestamps and physical display delay.
+  The Pi still used its original camera settings. No motor commands were sent.
+
+### 2026-12-25 — 10 fps camera and one-second video pause
+
+- Set the camera path to 10 fps and 670 kbps at 320 × 240 in the template
+  and the Pi's mounted configuration. A 10-frame IDR interval gives one
+  refresh per second. The Pi's global write queue was left at 512.
+- The console warns at 250 ms and pauses manual drive at 1,000 ms of
+  measured video age. The 500 ms motor command deadline, 450 ms sensor
+  check and two-second video outage timeout are unchanged.
+- Verified 10.0 fps, 667.8 kbps of H.264 RTP payload and 10 keyframes
+  over 10.1 seconds in a temporary Pi loopback session. The camera test
+  left ROS and the motors untouched. Offline tests cover continued input
+  at 999 ms and a brake request at 1,000 ms with a fresh command link.

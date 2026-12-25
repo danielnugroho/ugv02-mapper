@@ -814,8 +814,14 @@ Copy `mediamtx.yml` to `~/videolink/`. Key settings for low-bandwidth teleop:
 | `source` | `rpiCamera` | Use libcamera |
 | `rpiCameraWidth` | `320` | Low bandwidth |
 | `rpiCameraHeight` | `240` | Matching aspect ratio |
-| `rpiCameraFPS` | `15` | Reduced for WiFi |
+| `rpiCameraFPS` under `paths.cam` | `10` | Reduced for WiFi |
+| `rpiCameraBitrate` under `paths.cam` | `670000` | Target 670 kbps for H.264 |
 | `rpiCameraCodec` | `softwareH264` | Software encoding |
+| `rpiCameraIDRPeriod` under `paths.cam` | `10` | Refresh every second at 10 fps |
+| Global `writeQueueSize` | `128` | Limit outgoing packet backlog |
+
+For an existing installation, [merge the camera settings](operations.md#camera-server-settings)
+and verify the mounted file before relaunching.
 
 ## 10.3 Update docker-compose.yaml Volume Mounts
 

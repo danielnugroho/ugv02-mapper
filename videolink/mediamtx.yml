@@ -19,7 +19,8 @@ readTimeout: 10s
 writeTimeout: 10s
 # Size of the queue of outgoing packets.
 # A higher value allows to increase throughput, a lower value allows to save RAM.
-writeQueueSize: 512
+# Limit per-reader backlog on the rover Wi-Fi link (packets, not frames).
+writeQueueSize: 128
 # Maximum size of outgoing UDP packets.
 # This can be decreased to avoid fragmentation on networks with a low UDP MTU.
 udpMaxPayloadSize: 1472
@@ -713,9 +714,10 @@ paths:
 
     rpiCameraWidth: 320
     rpiCameraHeight: 240
-    rpiCameraFPS: 15
-
-
+    rpiCameraFPS: 10
+    # Keep one IDR per second and roughly the previous bits per frame.
+    rpiCameraIDRPeriod: 10
+    rpiCameraBitrate: 670000
 
     # --- COMPRESSION SETTINGS ---
     # Codec: 'h264' (Standard), 'h265' (Better compression, higher CPU), 'mjpeg' (Low CPU, high bandwidth)

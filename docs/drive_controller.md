@@ -101,8 +101,13 @@ prevent the bridge from opening the motor port.
 ## Recover from a stop
 
 For manual driving use the [operator guide](operator_console.md#recover-from-a-pause).
-Focus, tab changes, keys and video availability are operator interface checks.
-They do not control a ROS mission.
+Focus, tab changes, keys and [video freshness](operator_console.md#camera-and-map)
+are console checks. At 1,000 ms of frame age, or on a timing fault, the GUI
+blocks manual arming and requests a brake if armed. The reading uses sender
+time when available and local decode time otherwise. Recovery requires the
+existing standstill and neutral exchange followed by fresh operator input.
+The video check is separate from the Pi command lease and does not control
+a ROS mission.
 
 For ROS, inspect **Sensors → Rover drive controller** or run
 `ros2 topic echo /safety/drive_state --once` in the container. Check the
@@ -172,7 +177,8 @@ testing motion.
 ### Managed mission tests
 
 From `ugv_bot/src/ugv_bringup` run
-`python3 -B -m unittest test.test_drive_policy test.test_mission_supervisor`.
+`python3 -B -m unittest discover -s test -p 'test_[dmh]*.py'`
+for the drive, mission and hardware profile tests.
 The workstation console tests include the live strip with a mock connection.
 
 The two additional Jazzy checks run **only inside a disposable container
