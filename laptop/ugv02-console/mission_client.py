@@ -22,6 +22,7 @@ class MissionLink(QObject):
         self.owner = uuid.uuid4().hex
         self.drive = DriveLink(window, self)
         self.requested = ''
+        self._reconnect_view = None
         self.proc = self.plan = None
         self.status = {}
         self.error = ''
@@ -69,6 +70,9 @@ class MissionLink(QObject):
         if self.proc is proc:
             self.proc = None
             self.drive.lost()
+            # Keep only a view preference. Never resend a handover on reconnect.
+            if self.requested and not self.closed:
+                self._reconnect_view = (self.status['revision'], self.requested)
             self.requested = ''
             self.retry = time.monotonic()+1.5
             self.error = self.error or 'Control link closed'
@@ -172,12 +176,19 @@ class MissionLink(QObject):
         elif self.ui.controller:
             self.drive.deselect()
             self.ui.controller = None
-        if self.requested and not switching and (self.requested == mode or self.error):
-            if self.requested == mode:
+        # A reattached bridge can report a handover still in progress or
+        # already complete. Discard the hint on a different plan or outcome.
+        if self._reconnect_view and self._reconnect_view != (packet['revision'], switching or mode):
+            self._reconnect_view = None
+        if not switching:
+            if self.requested == mode or self._reconnect_view is not None:
+                self._reconnect_view = None
+                self.requested = ''
                 self.ui.live_action('Monitor' if manual else 'Missions')
                 if manual:
                     self.ui.setFocus()
-            self.requested = ''
+            elif self.error:
+                self.requested = ''
         # Manual intent already keeps the relay alive. Avoid doubling the
         # upstream packet rate during a drive, especially on a weak link.
         if not manual or self.last-max(self.drive.sent, self.last_echo) > .5:

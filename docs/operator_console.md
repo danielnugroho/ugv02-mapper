@@ -305,6 +305,14 @@ Read the bottom strip before driving. Select **Missions** between **Monitor**
 and **Sensors** to open the editor or follow the active mission. The tabs
 change the view. The blue button changes who can move the rover.
 
+The console opens **Monitor** when the rover confirms manual control
+and **Missions** when it confirms mission control. If the control link
+drops mid-switch, the same window waits for confirmation after reconnecting.
+It follows the switch once for the same plan. If the rover still reports
+the original mode with no switch underway, or the plan changed, the tab
+stays put. Check the bottom strip before requesting another switch.
+Reconnecting never repeats the handover, arms the drive or resumes a mission.
+
 1. Choose **Take manual control** on any tab, even during an independent
    mission. The rover brakes and cancels any pending or active navigation.
    Wait for **Manual** and **Drive locked**. A lost link cannot confirm

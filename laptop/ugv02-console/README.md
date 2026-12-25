@@ -63,7 +63,10 @@ A new `ugvsession drive` session starts locked. Rejoining keeps the current
 mode and plan. Use
 **Take manual control** to stop, cancel navigation and open Monitor with
 drive locked. Arm deliberately and reposition. **Mission control** stops
-manual driving. You can now retry, finish a relative move, skip, restart
+manual driving and opens Missions on confirmation. If the control link
+drops during either switch, the console remembers which view to open
+for the same plan revision. It waits for the rover to confirm the mode
+without sending another request. You can retry, finish a relative move, skip, restart
 or abort without losing the map. See the [handover guide](../../docs/operator_console.md#switch-control-without-losing-the-map).
 Upgrade the Pi and workstation to M3.5 together.
 

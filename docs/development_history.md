@@ -304,3 +304,16 @@ no previous ROS setup).
   detected an injected 1.35 s pose delay and two queue warnings. These
   short tests leave sustained performance and corner accuracy to be
   checked on the next long drive.
+
+### 2026-12-25 — Restore the requested tab after a control link interruption
+
+- Reproduced a handover where the strip showed the confirmed control mode
+  but the previous tab stayed open. The same interruption affected the
+  pre-video, video and SLAM builds.
+- The laptop remembers the requested view for the same plan revision
+  through a reconnect. Confirmation opens Monitor or Missions once. A
+  different plan or an unconfirmed switch leaves the tab alone. The
+  console sends no second handover, arm or mission resume request.
+- Tested both directions with simulated rover feedback, including delayed
+  confirmation, repeated disconnects and rejoining a different plan.
+  See the [handover guide](operator_console.md#switch-control-without-losing-the-map).

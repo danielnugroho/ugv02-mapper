@@ -159,6 +159,75 @@ class LiveMission(unittest.TestCase):
         self.status('paused', mode='manual', relative=.62,
                     drive=dict(ticket=self.ticket+1, ready=True, paused=False, armed=armed))
 
+    def reconnect(self):
+        self.link.end(self.link.proc)
+        self.assertFalse(self.link.requested)
+        with patch('mission_client.QProcess') as process:
+            proc = process.return_value
+            proc.bytesToWrite.return_value = 0
+            proc.write.side_effect = lambda data: self.raw.append(json.loads(data)) or len(data)
+            self.link.tick(self.link.retry + .1)
+            self.assertEqual(self.raw[-1]['action'], 'hello')
+            self.assertFalse(self.raw[-1]['resume'])
+
+    def test_takeover_confirmed_after_reconnect_opens_monitor_once(self):
+        plan = self.e.payload()
+        self.status('running', plan=plan)
+        self.dock.buttons['manual'].click()
+        self.assertEqual(self.raw[-1]['action'], 'manual')
+        self.status('stopping', switching='manual', cancelling=True)
+        self.reconnect()
+        self.assertEqual(self.w.live_view, 'Missions')
+        self.status('paused', plan=plan, mode='manual',
+                    drive=dict(ticket=self.ticket+1, ready=True, paused=False, armed=False))
+        self.assertEqual(self.w.live_view, 'Monitor')
+        self.assertFalse(self.e.isVisible())
+        self.assertFalse(self.w.controller.armed)
+        self.w.action('Sensors')
+        self.manual_status()
+        self.assertEqual(self.w.live_view, 'Sensors')
+        self.assertEqual([m['action'] for m in self.raw if m['action'] != 'heartbeat'],
+                         ['manual', 'hello'])
+
+    def test_return_to_missions_waits_through_reconnect_without_resuming(self):
+        plan = self.e.payload()
+        self.status('paused', plan=plan)
+        self.manual_status()
+        self.w.action('Monitor')
+        self.dock.buttons['mission'].click()
+        self.assertEqual(self.raw[-1]['action'], 'mission')
+        self.reconnect()  # No switching status arrived before the link dropped.
+        self.status('paused', plan=plan, mode='manual', switching='mission')
+        self.assertEqual(self.w.live_view, 'Monitor')
+        self.assertIsNone(self.w.controller)
+        self.reconnect()
+        self.status('paused', plan=plan)
+        self.assertEqual(self.w.live_view, 'Missions')
+        self.assertTrue(self.e.isVisible())
+        self.assertTrue(self.dock.buttons['resume'].isEnabled())
+        actions = [m.get('intent', m['action']) for m in self.raw if m['action'] != 'heartbeat']
+        self.assertEqual(actions, ['STOP', 'mission', 'hello', 'hello'])
+
+    def test_unconfirmed_handover_cannot_redirect_later_mode_changes(self):
+        plan = self.e.payload()
+        self.status('paused', plan=plan)
+        self.dock.buttons['manual'].click()
+        self.reconnect()
+        self.status('paused', plan=plan)  # Rejoined in the original mode.
+        self.assertTrue(self.dock.buttons['manual'].isEnabled())
+        self.manual_status()
+        self.assertEqual(self.w.live_view, 'Missions')
+
+    def test_new_plan_after_reconnect_does_not_inherit_view_request(self):
+        plan = self.e.payload()
+        self.status('paused', plan=plan)
+        self.dock.buttons['manual'].click()
+        self.reconnect()
+        self.status('idle', plan=None, revision='new-session', mode='manual',
+                    drive=dict(ticket=self.ticket+1, ready=True, paused=False, armed=False))
+        self.assertEqual(self.w.live_view, 'Missions')
+        self.assertFalse(self.w.controller.armed)
+
     def test_takeover_keeps_readers_and_excludes_manual_keys_during_switch(self):
         w, d = self.w, self.dock
         readers = (w.live, w.camera, self.link.proc)
