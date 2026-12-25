@@ -66,7 +66,7 @@ class ObstacleRecovery(unittest.TestCase):
         self.s.request('start', self.now)
         self.tick(.3)
 
-    def tick(self, dt=.05, **samples):
+    def tick(self, dt=.05, *, scan=None, age=0., **samples):
         self.now += dt
         g = self.io.gate
         inputs = dict(front=.28, laser_front=False, sonar_front=True, left_sonar=1.,
@@ -75,6 +75,8 @@ class ObstacleRecovery(unittest.TestCase):
         inputs.update(samples)
         for name, value in inputs.items():
             g.sample(name, value, self.now)
+        if scan is not None:
+            self.s.recovery.observe_scan(g, scan, self.now, age)
         g.refresh(self.now)
         self.s.heartbeat(self.now)
         self.s.tick(self.now)
@@ -161,6 +163,84 @@ class ObstacleRecovery(unittest.TestCase):
                 self.stopped()
                 self.tick(2.1, **data)
                 self.held()
+
+    @staticmethod
+    def wall_scan(distance, degrees=range(361)):
+        # A planar surface perpendicular to the rover, with all other
+        # ranges at 2 m. The first rays point forward and to the left.
+        ranges = [2.]*361
+        for i in degrees:
+            projection = math.cos(math.radians(i))
+            if projection > .5:
+                ranges[i] = distance/projection
+        return SimpleNamespace(header=SimpleNamespace(frame_id='laser'), ranges=ranges,
+                               range_min=.05, range_max=8., angle_min=-math.pi, angle_increment=math.pi/180)
+
+    def sonar_stop(self, scan, left=.28, right=1., **samples):
+        self.stopped()
+        front, _ = scan_clearance(scan)
+        self.assertGreater(front, .35)
+        self.tick(2.1, scan=scan, laser_front=True, front=front, sonar_front=False,
+                  left_sonar=left, right_sonar=right, **samples)
+
+    def test_sonar_wall_seen_outside_laser_stop_distance(self):
+        # Both the measured 15 cm gap and the nominal 17 cm joint spacing.
+        for gap, echo in ((.15,.22), (.15,.28), (.15,.30), (.17,.20), (.17,.28), (.17,.30)):
+            with self.subTest(gap=gap, echo=echo):
+                self.setUp()
+                wall = gap + echo*math.cos(.26)
+                self.sonar_stop(self.wall_scan(wall), echo, echo)
+                self.assertFalse(self.io.gate.front_ok)
+                self.assertEqual(self.io.target, (-.08, 0.))
+                self.io.pose = (-.233, 0., 0.)
+                self.clear(3.)
+                self.assertEqual(self.io.target, (0.,0.))
+                self.clear(1.3)
+                self.assertEqual(self.io.goal, (1,2,30))
+                self.assertTrue(self.s.nav_sent)
+
+    def test_each_blocked_sonar_needs_a_match_on_its_own_side(self):
+        for degrees, left, right in ((range(15,22), .28, 1.), (range(339,346), 1., .28)):
+            scan = self.wall_scan(.44, degrees)
+            self.setUp()
+            self.sonar_stop(scan, left, right)
+            self.assertEqual(self.io.target, (-.08,0.))
+            for echoes in ((right,left), (.28,.28)):
+                self.setUp()
+                self.sonar_stop(scan, *echoes)
+                self.held()
+                self.assertIn('No LiDAR match', self.s.reason)
+
+    def test_distant_unrelated_or_isolated_laser_points_cannot_confirm_sonar(self):
+        for scan in (self.wall_scan(1.), self.wall_scan(.44, range(6)),
+                     self.wall_scan(.44, (14,16,18,20,22)), self.wall_scan(.44, (17,18))):
+            self.setUp()
+            self.sonar_stop(scan)
+            self.held()
+            self.assertIn('sonar L 0.28', self.s.reason)
+        self.setUp()
+        self.sonar_stop(self.wall_scan(.44), left=.12)
+        self.held()
+
+    def test_matching_echo_cannot_override_scan_age_or_rear_reserve(self):
+        for samples in (dict(age=.46), dict(age=-.01), dict(rear=.64)):
+            self.setUp()
+            self.sonar_stop(self.wall_scan(.44), **samples)
+            self.held()
+        self.setUp()
+        scan = self.wall_scan(.44)
+        scan.ranges[180] = .5
+        self.sonar_stop(scan)
+        self.held()
+
+    def test_expired_or_replaced_match_does_not_persist_through_wait(self):
+        self.stopped()
+        self.tick(1.85, scan=self.wall_scan(.44), laser_front=True, front=.44,
+                  left_sonar=.28, sonar_front=False)
+        self.assertEqual(self.io.target, (0.,0.))
+        self.tick(.2, scan=self.wall_scan(1.), laser_front=True, front=1.,
+                  left_sonar=.28, sonar_front=False)
+        self.held()
 
     def test_reverse_must_stop_before_same_goal_reissued(self):
         self.reverse()

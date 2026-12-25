@@ -438,6 +438,13 @@ operator**. Both laptop and Pi need the update. The Pi package must be rebuilt.
    the path from the new position. It may choose either side or the same
    route. Recovery never commands a spin. The one-sided turn limit stays on.
 
+The front sonars sit about 15 cm ahead of the laser. A wall that trips
+a sonar at 28 cm can appear about 42 cm away on the live scan. Recovery
+can now match the two readings even when the wall is outside the 35 cm
+LiDAR stop zone. **No LiDAR match** shows the nearest front LiDAR range
+and both sonar readings at the decision. Check the live scan and the ground
+ahead. An obstacle on the stored map alone cannot authorize a retreat.
+
 There are at most three automatic attempts per goal, including waits that
 clear on their own. They share the original 120 s deadline. If a replan
 fails, the obstacle persists after reversing, or a limit is reached, the

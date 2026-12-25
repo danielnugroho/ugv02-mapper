@@ -333,3 +333,14 @@ no previous ROS setup).
   after about 5 cm and held the goal. Tests also covered supervision
   loss, takeover, missing data and retry limits.
   Physical stopping distance and Pi load remain unmeasured.
+
+### 2026-12-26 — Match sonar and LiDAR ranges during front-stop recovery
+
+- Reproduced a stop where sonar saw a wall at 28 cm and the LiDAR saw it
+  beyond 35 cm. The original recovery check rejected this combination.
+- The [recovery check](drive_controller.md#supervised-front-stops) accounts
+  for the measured 15 cm separation and the two sonar angles. It retains
+  the existing drive thresholds, rear checks and SLAM transforms.
+- Added tests for both 15 cm and 17 cm spacing, unmatched or stale scans,
+  isolated hits, wrong-side returns and insufficient rear clearance.
+  A failed match now shows the sensor ranges in the console.

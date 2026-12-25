@@ -18,7 +18,6 @@ from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformListener, TransformException
 
 from .drive_policy import SENSORS
-from .mission_recovery import scan_clearance
 from .mission_supervisor import Supervisor
 from .mission_transport import MissionSocket
 from .utils import constants as c
@@ -77,14 +76,12 @@ class MissionRuntime:
         return observe
 
     def on_scan(self, msg):
-        if not self.supervisor.recovery:
+        recovery = self.supervisor.recovery
+        if not recovery:
             return
         stamp = Time.from_msg(msg.header.stamp)
         age = (self.node.get_clock().now().nanoseconds - stamp.nanoseconds)/1e9
-        front, rear = scan_clearance(msg) if 0 <= age <= SENSORS else (None, None)
-        now = time.monotonic()
-        self.gate.sample('recovery_front', front, now, age)
-        self.gate.sample('recovery_rear', rear, now, age)
+        recovery.observe_scan(self.gate, msg, time.monotonic(), age)
 
     def on_odom(self, msg):
         pose = msg.pose.pose

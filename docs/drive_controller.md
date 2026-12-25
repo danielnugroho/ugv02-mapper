@@ -173,8 +173,22 @@ must both permit reverse. The rear zone distance alone can report maximum
 range when a sector lacks returns. The extra check requires a valid return
 in each 10° slice of the rear ±30° sector and checks the minimum over ±45°.
 The initial minimum is 0.65 m. During reverse the minimum is 0.40 m plus
-the remaining retreat. The front must have a LiDAR return, including for
-a persistent sonar alert. A sonar-only obstacle cannot guide a detour.
+the remaining retreat.
+
+For a persistent front stop, a fresh LiDAR hit within the 35 cm front
+threshold still confirms the obstruction. A sonar can trigger its 30 cm
+stop earlier. In that case the bridge compares the latest front scan with
+each blocked sonar after the stationary wait. It projects scan points into
+the sonar's horizontal frame using the measured 15 cm fore-aft separation,
+7.5 cm lateral offset and 0.26 rad outward angle. The [URDF joint origins](../ugv_bot/src/ugv_bringup/urdf/ugv02.urdf)
+are 17 cm apart along X. The correction applies only to range comparisons.
+The TF used by SLAM and the drive stop thresholds are unchanged.
+
+Each blocked side needs three adjacent LiDAR samples in the front sector
+within ±15° of its sonar axis and 5 cm of its measured range. These are
+matching tolerances. The two sensors scan at different heights and the
+test cannot establish that they see the same surface. A missing match
+holds the mission and reports the front, left and right readings.
 
 The bridge sends straight reverse through its existing mission input, at
 the lower of the profile reverse speed and 0.08 m/s. EKF travel of 0.23 m
@@ -227,6 +241,8 @@ python3 -B test/mission_ros_smoke.py
 python3 -B test/mission_nav2_smoke.py --handover
 python3 -B test/mission_nav2_smoke.py
 python3 -B test/mission_nav2_smoke.py --recovery
+python3 -B test/mission_nav2_smoke.py --sonar-recovery
+python3 -B test/mission_nav2_smoke.py --sonar-only
 python3 -B test/mission_nav2_smoke.py --rear-blocked
 ```
 
@@ -235,7 +251,10 @@ The Nav2 checks exercise a takeover and replan on a straight leg and a
 separate obstacle detour on a synthetic map with nominal movement.
 `--recovery` introduces a post absent from the static grid, checks the
 cancelled goal and reverse limits, then requires a new path around it
-and completion of the original mission. `--rear-blocked` introduces another
+and completion of the original mission. `--sonar-recovery` presents a post
+that trips the right sonar while the laser sees it beyond 35 cm. The same
+sonar echo with no matching scan in `--sonar-only` must leave the rover
+stationary. `--rear-blocked` introduces another
 obstacle behind the rover during the retreat and requires a stationary
 pause on the original goal. All record
 serial output in memory. They do not measure physical braking, tyre slip

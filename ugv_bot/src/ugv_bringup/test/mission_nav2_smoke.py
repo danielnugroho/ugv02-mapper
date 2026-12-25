@@ -16,19 +16,20 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 
+def post_range(dx, dy, angle):
+    """Cast a ray at a 9 cm radius post from a sensor's own origin."""
+    proj = dx*math.cos(angle) + dy*math.sin(angle)
+    cross = dx*math.sin(angle) - dy*math.cos(angle)
+    return proj-math.sqrt(.09**2-cross**2) if proj > 0 and abs(cross) < .09 else 9.
+
+
 def obstacle_scan(x, y, yaw, obstacle):
     """Ray-cast a post absent from the static map, using the rear-facing laser."""
     if obstacle is None:
         return [9.]*361
     dx = obstacle[0] - x + .09*math.cos(yaw)
     dy = obstacle[1] - y + .09*math.sin(yaw)
-    ranges = []
-    for degree in range(361):
-        a = yaw + math.radians(degree)
-        proj = dx*math.cos(a) + dy*math.sin(a)
-        cross = dx*math.sin(a) - dy*math.cos(a)
-        ranges.append(proj-math.sqrt(.09**2-cross**2) if proj > 0 and abs(cross) < .09 else 9.)
-    return ranges
+    return [post_range(dx, dy, yaw + math.radians(degree)) for degree in range(361)]
 
 
 def main():
@@ -53,7 +54,9 @@ def main():
         from ugv_bringup import serial_bridge
     handover = '--handover' in sys.argv
     rear_blocked = '--rear-blocked' in sys.argv
-    recovery = rear_blocked or '--recovery' in sys.argv
+    sonar_only = '--sonar-only' in sys.argv
+    sonar_stop = sonar_only or '--sonar-recovery' in sys.argv
+    recovery = sonar_stop or rear_blocked or '--recovery' in sys.argv
     # Exercise the original detour independently of the return-to-goal
     # scenario. The latter uses a straight leg in open space.
     goal = .9 if handover else 1.8 if recovery else 3.3
@@ -66,6 +69,7 @@ def main():
     # to finish bringing up the whole stack instead of guessing a startup time.
     lifecycle = sim.create_client(Trigger, 'lifecycle_manager_navigation/is_active')
     query = None
+    query_deadline = 0.
     active = False
     executor = SingleThreadedExecutor()
     executor.add_node(sim)
@@ -130,18 +134,28 @@ def main():
             x, y = x+v*math.cos(yaw)*dt, y+v*math.sin(yaw)*dt
             yaw += w*dt
             g = bridge.gate
-            front = rear = 3.
+            front = rear = right = 3.
             if recovery:
                 if obstacle is None and x > .30:
-                    obstacle = (x+.31, -.05)
-                scan.ranges = obstacle_scan(x, y, yaw, obstacle)
+                    obstacle = (x+.418, -.170) if sonar_stop else (x+.31, -.05)
+                scan.ranges = obstacle_scan(x, y, yaw, None if sonar_only else obstacle)
                 front = min(*scan.ranges[:31], *scan.ranges[-31:])
+                if sonar_stop and obstacle:
+                    # The sonar face is 15 cm ahead of the laser at x=-.09.
+                    # It trips at ~28 cm. The laser sees the post at ~45 cm,
+                    # or misses it entirely in the low-obstacle scenario.
+                    dx = obstacle[0]-x-.06*math.cos(yaw)-.075*math.sin(yaw)
+                    dy = obstacle[1]-y-.06*math.sin(yaw)+.075*math.cos(yaw)
+                    right = min(3., post_range(dx, dy, yaw-.26))
+                    if reverse_x is None:
+                        assert front > .35 and .24 < right < .30, (front, right)
                 if rear_blocked and retreat > .05:
                     # Above the normal 35 cm stop but too little remaining
                     # space to complete the retreat with its reserve.
                     rear = .46
                     scan.ranges[180] = rear
                 if v < 0:
+                    assert not sonar_only
                     assert g.owner == 'drive/mission' and not bridge.mission.nav_busy
                     assert v >= -.08 and abs(w) < .001 and obstacle
                     if reverse_x is None:
@@ -153,7 +167,7 @@ def main():
             if g.key:
                 seen.add(g.owner)
             for k, val in dict(chassis=12., moving=bool(v or w), laser_front=front >= .35, laser_rear=True,
-                               sonar_front=True, front=front, rear=rear, left_sonar=3., right_sonar=3.).items():
+                               sonar_front=right > .30, front=front, rear=rear, left_sonar=3., right_sonar=right).items():
                 g.sample(k, val, now)
             stamp = sim.get_clock().now().to_msg()
             m = Odometry()
@@ -224,6 +238,11 @@ def main():
                 takeover_x = x
                 request.update(action='manual')
             elif state == 'paused':
+                if sonar_only:
+                    assert status['reason'].startswith('No LiDAR match'), status
+                    assert not (g.armed or v or w or bridge.mission.nav_busy or retreat)
+                    print('PASS Sonar-only stop held without reversing.')
+                    return
                 if rear_blocked:
                     assert status['reason'] == 'Insufficient space behind rover', status
                     assert .05 < retreat < .08 and not replanned
@@ -244,14 +263,20 @@ def main():
                 if query and query.done():
                     active = query.result().success
                     query = None
+                elif query and now >= query_deadline:
+                    # Discovery can outlive a previous test. Retry only the
+                    # read-only readiness check, never the mission request.
+                    query.cancel()
+                    query = None
                 if active:
                     request.update(action='start')
                 elif query is None and lifecycle.service_is_ready():
                     query = lifecycle.call_async(Trigger.Request())
+                    query_deadline = now + 2.
             if state == 'waiting':
                 request.update(action='continue')
             if state == 'completed':
-                assert not rear_blocked
+                assert not (rear_blocked or sonar_only)
                 assert not g.armed and x > goal-.3
                 if recovery:
                     assert replanned and path_offset > .18, (replanned, path_offset)
@@ -281,6 +306,8 @@ def main():
         bridge.destroy_node()
         sim.destroy_node()
         rclpy.try_shutdown()
+        for process in processes:
+            process.wait(timeout=5.)
 
 
 if __name__ == '__main__':

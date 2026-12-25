@@ -47,6 +47,12 @@ Positions relative to `base_link` (chassis centre at ground level), from
 | IMU | −0.02 | +0.07 | see URDF | Y-forward mount, corrected in software |
 | GPS | — | — | — | placeholder `gps_link`, commented out |
 
+The measured fore-aft gap between the sonars and laser is about 15 cm.
+[Supervised obstacle recovery](drive_controller.md#supervised-front-stops)
+uses this distance to compare range readings. The joint origins above
+remain the reference for SLAM. If a sensor moves, also check the offsets
+in [mission_recovery.py](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_recovery.py).
+
 If you move a sensor, update the joint `<origin>` (not the visual origin) and
 re-run the checks in §5. The LiDAR sees the WiFi antenna at ~70°; that sector
 is masked in `laser_safety` (exclusion < 0.20 m).
