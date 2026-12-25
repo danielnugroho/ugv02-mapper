@@ -138,12 +138,14 @@ current spikes cannot reset the computer.
 
 ### 2.5 Networking
 
-- **(changed)** Internal Pi WiFi is **enabled** and is `wlan0` (5 GHz;
-  `ugv02.local` resolves to it). The USB dongle (USB ID `2357:010c`,
-  reported by `lsusb` as TP-Link TL-WN722N v2/v3, RTL8188EUS; earlier docs
-  call it TL-WN725N) is `wlan1` (2.4 GHz, external antenna). Both get DHCP
-  addresses. v2.0 said internal WiFi was disabled via
-  `dtoverlay=disable-wifi`; that line is not present today.
+- On 26 December 2026 the Pi used its internal `wlan0` radio at 2.4 GHz.
+  The optional USB adapter (`2357:010c`, RTL8188EUS, previously `wlan1`)
+  was absent. The radio and band can differ from older installations.
+- For single-access-point operation, the active NetworkManager profile
+  pins the connected radio's BSSID. A Pi dispatcher script also sets
+  `disable_btm=1` on that profile to stop scans requested by the access
+  point. [Check or undo both settings](operations.md#pi-wi-fi-and-command-timeouts)
+  before replacing the router, switching bands or enabling roaming.
 - Docker uses `network_mode: host`, so ROS 2 DDS traffic goes straight onto the LAN.
 - ROS 2 discovery: default Fast DDS multicast, `ROS_DOMAIN_ID` unset (= 0).
 - Time: chrony on the rover syncs to the Debian NTP pool (internet). The
@@ -422,6 +424,9 @@ Long-form version with screenshots-level detail: [UGV02_SOP.md](UGV02_SOP.md).
    Compose v2 comes with it (`docker compose`).
 6. Optional low-power halt for `piwake`: `sudo rpi-eeprom-config --edit` → `POWER_OFF_ON_HALT=1`.
 7. Reboot.
+8. For the single-access-point setup, reconnect to the intended radio and
+   [restore the Pi Wi-Fi settings](operations.md#pi-wi-fi-and-command-timeouts).
+   Both settings live on the host and need restoring after an SD card reimage.
 
 ### 9.2 Code, udev, MediaMTX
 

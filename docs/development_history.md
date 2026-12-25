@@ -317,3 +317,25 @@ no previous ROS setup).
 - Tested both directions with simulated rover feedback, including delayed
   confirmation, repeated disconnects and rejoining a different plan.
   See the [handover guide](operator_console.md#switch-control-without-losing-the-map).
+
+### 2026-12-26 — Pi Wi-Fi and command timeouts
+
+- The Pi logged 35 manual **Command timed out** stops in six bursts about
+  23 seconds apart. Later monitoring showed `wlan0` starting a scan every
+  22.8 seconds. Each scan lasted about 4.7 seconds.
+- Pinning the current 2.4 GHz radio in NetworkManager removed the roaming
+  scan setting, but four scans still ran in 110 seconds. The Pi's
+  `wpa_supplicant` trace showed access-point steering requests triggering
+  a new scan when cached candidates did not match.
+- Kept the BSSID pin and disabled BSS Transition Management on this
+  profile with a [Pi dispatcher script](operations.md#pi-wi-fi-and-command-timeouts).
+  Verified that reconnecting applied both settings. No scans or disconnects
+  occurred in 102 seconds of monitoring or in 125 seconds after reconnecting.
+- In separate 69-second tests a Qt client echoed dummy timestamps over SSH
+  and Docker every 50 ms. With the pin alone, the last valid timestamp
+  reached 3.4 seconds of age after a missed deadline during a scan.
+  With steering disabled, peak age was 200 ms and 250 ms after reconnecting.
+  Both runs stayed within 500 ms. The latter tests ran with ROS stopped.
+  These were stationary link tests. They sent no motor commands and leave
+  the result under driving load to be confirmed. The drive and video
+  deadlines remain 500 ms and 1,000 ms respectively.

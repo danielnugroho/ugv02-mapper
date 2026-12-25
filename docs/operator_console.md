@@ -1,6 +1,6 @@
 # UGV02 operator console
 
-**Operator guide · 25 December 2026**
+**Operator guide · 26 December 2026**
 
 [Setup](laptop_setup.md#python-console-on-the-host) · [Printable driving reference](UGV02-driving-reference.pdf) · [Console source and tests](../laptop/ugv02-console/README.md)
 
@@ -102,7 +102,7 @@ Read the message under the stick first. **Session → Connection log** records t
 
 | Message or symptom | Meaning and action |
 |---|---|
-| **Command timed out** | The rover received no valid renewal by its 500 ms deadline. Release the control. Wait for recovery, then give a fresh input. A timeout alone does not identify the source of delay. |
+| **Command timed out** | The rover received no valid renewal by its 500 ms deadline. Release the control, wait for **Drive armed** and give a fresh input. If bursts repeat about every 23 seconds, park and [check the Pi's Wi-Fi scans](operations.md#pi-wi-fi-and-command-timeouts). Other delays can produce the same message. |
 | **Stale command** in an older log | Earlier builds could overwrite the cause of a stop with this message. The current bridge ignores expired movement requests and preserves the reason for the stop. |
 | **Drive link delayed**, **Waiting for drive link** or **Drive link lost** | The GUI is waiting for control updates. It retries a dropped connection to the same bridge. If this persists, park and check SSH and `ugvsession status`. |
 | **Waiting for camera** | Manual drive needs a working stream. The viewer retries a failed connection, or use **Retry camera**. |

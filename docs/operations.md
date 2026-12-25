@@ -241,6 +241,111 @@ Start the normal launch with drive locked and repeat the
 To roll back, stop the launch, restore the saved file, verify the mount
 and relaunch. No ROS rebuild is needed for these settings.
 
+### Pi Wi-Fi and command timeouts
+
+On 26 December 2026, **Command timed out** appeared 35 times in six bursts.
+While parked we found that the access point was asking the Pi to look for
+another radio. A scan started about every 23 seconds and lasted about
+4.7 seconds. During one scan a separate test missed the 500 ms renewal
+deadline. See the [measurements and limitations](development_history.md#2026-12-26--pi-wi-fi-and-command-timeouts).
+Other delays can cause the same warning.
+
+The rover uses two settings on the Pi host. Neither changes the 500 ms
+drive deadline, the 1,000 ms video check or the ROS launch.
+
+1. [NetworkManager's BSSID setting](https://networkmanager.dev/docs/api/latest/settings-802-11-wireless.html)
+   pins the Wi-Fi profile to the current access point's radio and suppresses
+   normal roaming scans. **Pinning alone left the periodic scans running.**
+2. A [NetworkManager dispatcher script](https://networkmanager.dev/docs/api/latest/NetworkManager-dispatcher.html)
+   disables 802.11v BSS Transition Management (BTM) in `wpa_supplicant`
+   when that profile connects on `wlan0`. This stops the Pi acting on the
+   access point's steering requests. The script restores BTM on disconnect.
+
+**Changing routers or bands?** [Undo both settings](#restore-roaming) first. Two radios can
+share a network name and have different BSSIDs. If the pinned radio is
+unavailable, use Ethernet or a local Pi terminal. Keep network names,
+radio addresses and profile UUIDs out of the public repo.
+
+#### Verify while parked
+
+Run on the Pi host. Compare the saved BSSID to the address after
+`Connected to`. Expect `disable_btm` to read `1`. The last command listens
+for 90 seconds without requesting a scan. Look for a repeating pattern.
+Scans during connection or a manually requested search are still possible.
+
+```bash
+profile=$(nmcli -g GENERAL.CON-UUID device show wlan0)
+nmcli -e no -g 802-11-wireless.bssid connection show uuid "$profile"
+/usr/sbin/iw dev wlan0 link
+sudo /usr/sbin/wpa_cli -i wlan0 get disable_btm
+timeout 90s stdbuf -oL /usr/sbin/iw event -t | grep -E 'wlan0 .*scan (started|finished|aborted)'
+```
+
+#### Restore after a Pi reimage
+
+Park and disarm before changing Wi-Fi. Use a Pi terminal or Ethernet
+because reconnecting interrupts wireless access. These steps assume the
+tested setup with NetworkManager, `wpa_supplicant`, `iw` and one preferred
+radio. Connect to that radio first. Check that `get disable_btm` above
+returns `0` on the fresh installation. The script below skips unrelated
+profiles. It refuses to overwrite an existing dispatcher file.
+
+```bash
+(
+  set -eu
+  sudo -v
+  radio=$(/usr/sbin/iw dev wlan0 link | awk '$1=="Connected" && $2=="to" {print $3}')
+  test -n "$radio"
+  profile=$(nmcli -g GENERAL.CON-UUID device show wlan0)
+  printf '%s\n' "$profile" | grep -Eq '^[0-9a-fA-F-]{36}$' || exit 1
+  hook=/etc/NetworkManager/dispatcher.d/90-ugv02-wifi
+  test ! -e "$hook" && test ! -L "$hook" || exit 1
+  sed "s/PROFILE_UUID/$profile/" <<'SCRIPT' | sudo -n install -o root -g root -m 0755 /dev/stdin "$hook"
+#!/bin/sh
+# Pi host only. Ignore AP steering on this rover profile and restore it on disconnect.
+[ "$1" = wlan0 ] && [ "$CONNECTION_UUID" = "PROFILE_UUID" ] || exit 0
+case "$2" in
+    up)   disabled=1 ;;
+    down) disabled=0 ;;
+    *)    exit 0 ;;
+esac
+/usr/sbin/wpa_cli -i wlan0 set disable_btm "$disabled" | /usr/bin/grep -qx OK
+SCRIPT
+  sudo nmcli connection modify uuid "$profile" 802-11-wireless.bssid "$radio"
+  sudo nmcli connection up uuid "$profile" ifname wlan0
+)
+```
+
+Repeat the parked checks after reconnection. No ROS rebuild is needed.
+
+#### Restore roaming
+
+On the Pi host, list the saved profiles and copy the affected Wi-Fi
+profile's UUID. This works even if the old access point is gone. Move
+the dispatcher out of its directory before clearing the pin. This procedure
+checks the UUID against the installed hook and resets the live BTM setting
+only if that profile is active.
+
+```bash
+(
+  set -eu
+  nmcli -f NAME,UUID,TYPE connection show
+  read -r -p "Rover Wi-Fi profile UUID? " profile
+  printf '%s\n' "$profile" | grep -Eq '^[0-9a-fA-F-]{36}$' || exit 1
+  test "$(nmcli -g connection.type connection show uuid "$profile")" = 802-11-wireless
+  hook=/etc/NetworkManager/dispatcher.d/90-ugv02-wifi
+  grep -Fq "$profile" "$hook" || exit 1
+  sudo mv --backup=numbered "$hook" /root/90-ugv02-wifi.disabled
+  if [ "$(nmcli -g GENERAL.CON-UUID device show wlan0)" = "$profile" ]; then
+    sudo /usr/sbin/wpa_cli -i wlan0 set disable_btm 0
+  fi
+  sudo nmcli connection modify uuid "$profile" 802-11-wireless.bssid ""
+  sudo nmcli connection up uuid "$profile" ifname wlan0
+)
+```
+
+Confirm the saved BSSID is empty and `get disable_btm` returns `0`.
+
 ## 8. Several workstations
 
 Any workstation on the LAN with the setup from
@@ -272,7 +377,7 @@ Any workstation on the LAN with the setup from
 | `/dev/rplidar` missing, container won't start | Replug LiDAR, or `sudo udevadm trigger --action=add --subsystem-match=tty` (never bare) |
 | Ultrasonics stuck at 2.0/4.0 m | Blinka/gpiozero conflict ([system_documentation §10.1](system_documentation.md#101-blinka-vs-gpiozero-gpio-conflict)) or wiring |
 | Health window shows UNDER-VOLTAGE NOW | Brain pack can't supply full load; plug in a 5 V/5 A supply, charge, or stop Nav2 |
-| GUI shows **Command timed out** | Stay on **Monitor**, release and wait for **Drive armed**. Give a fresh input. For repeated pauses, check the [recovery guide](operator_console.md#recover-from-a-pause). Opening **Session** to read the log disarms the drive. |
+| GUI shows **Command timed out** | Stay on **Monitor**, release and wait for **Drive armed**. Give a fresh input. For recurring bursts, check [Pi Wi-Fi scans](#pi-wi-fi-and-command-timeouts) and the [recovery guide](operator_console.md#recover-from-a-pause). Opening **Session** to read the log disarms the drive. |
 | GUI reports **No shared console socket** or missing relay | Check the launch mode. Update the rover package and the GUI together. Save the map before stopping any launch. |
 | ROS drive paused or **Other velocity source** | Inspect `/safety/drive_state`, stop competing publishers and follow the [recovery procedure](drive_controller.md#recover-from-a-stop). |
 | RViz: yellow fog / giant shapes | Odometry covariance drawing on; disable it (layouts ship with it off) |
