@@ -106,12 +106,9 @@
 #   3. No "wait then replan" logic — the default BT never pauses to let
 #      the costmap stabilize before replanning.
 #
-#   Our custom BT recovery order (least disruptive first):
-#     1. Wait 3s → let obstacles settle in costmap → replan
-#     2. Backup 0.3m → create physical clearance → replan
-#     3. Clear all costmaps + wait 2s → nuclear reset → replan
-#     Total retries: 4 (not 6 — fail faster, conserve battery)
-#     NO SPIN — eliminated for brownout safety.
+#   The default rover tree allows four recovery retries with 0.50 m backups.
+#   Supervised goals opting into automatic front-stop recovery use a separate
+#   tree without backups, spins or costmap clears. The bridge owns the retreat.
 # =============================================================================
 
 bt_navigator:
@@ -120,6 +117,9 @@ bt_navigator:
     global_frame: map
     robot_base_frame: base_link
     odom_topic: /odometry/filtered
+    # Wait for the terminal action result across 10 Hz controller cycles.
+    # The bridge has already braked before requesting cancellation.
+    default_cancel_timeout: 250  # ms
 
     # Custom behavior tree — tailored for UGV02 brownout constraints.
     # Place ugv02_nav_to_pose.xml in your config directory alongside
@@ -329,7 +329,7 @@ planner_server:
 # COSTMAP CONFIGURATION
 # =============================================================================
 # Two costmaps:
-#   1. GLOBAL: Uses the /map from SLAM for long-range planning.
+#   1. GLOBAL: Uses the /map from SLAM plus nearby live /scan obstacles.
 #              Updated infrequently (1 Hz) to save CPU.
 #   2. LOCAL:  Uses live /scan data for real-time obstacle avoidance.
 #              A rolling 3m x 3m window around the rover.
@@ -378,13 +378,29 @@ global_costmap:
       # Track the rover's position for correct obstacle placement
       track_unknown_space: true
 
-      # Costmap layers: static map + inflation buffer
-      plugins: ["static_layer", "inflation_layer"]
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
 
       # STATIC LAYER — loads the occupancy grid from /map (SLAM output)
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: true       # Reliable map delivery
+
+      # Let Smac plan around recent obstacles between SLAM grid updates.
+      # Never turn unknown cells into free space or clear static walls.
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        combination_method: 2
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: "LaserScan"
+          max_obstacle_height: 0.5
+          clearing: true
+          marking: true
+          raytrace_min_range: 0.15
+          raytrace_max_range: 3.5
+          obstacle_min_range: 0.15
+          obstacle_max_range: 3.0
 
       # INFLATION LAYER — expands obstacles by a soft cost gradient
       inflation_layer:
@@ -469,7 +485,7 @@ local_costmap:
 #   Configured with VERY low angular velocity just in case.
 #
 # BACKUP BEHAVIOR:
-#   Primary physical recovery. Reverses the rover 0.3m at 0.15 m/s
+#   Default tree recovery. Reverses the rover 0.50 m at 0.15 m/s
 #   to create clearance from obstacles. Conservative speed maintains
 #   odometry accuracy and avoids brownout.
 #
@@ -509,13 +525,12 @@ behavior_server:
     backup:
       plugin: "nav2_behaviors::BackUp"
       # Slow reverse to maintain odometry accuracy and avoid brownout.
-      # Custom BT uses backup_dist=0.3m, backup_speed=0.15 m/s.
+      # Default rover BT uses backup_dist=0.50 m, backup_speed=0.15 m/s.
       time_allowance: 10.0
 
     wait:
       plugin: "nav2_behaviors::Wait"
-      # Custom BT uses wait_duration=3s (first recovery) and 2s (after
-      # costmap clearing). This time_allowance is the server-side max.
+      # Default rover BT waits 2 seconds after clearing the costmaps.
       time_allowance: 10.0
 
 

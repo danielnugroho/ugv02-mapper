@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from ugv_bringup.drive_policy import Gate
 from ugv_bringup.manual_input import ManualInput
+from ugv_bringup.mission_recovery import scan_clearance
 from ugv_bringup.utils import constants as c
 from ugv_bringup.mission_supervisor import Supervisor, validate
 from ugv_bringup.mission_transport import MissionSocket
@@ -51,6 +52,225 @@ class FakeIO:
 
 def plan(steps, radio='supervised', failure='pause'):
     return dict(radio=radio, failure=failure, steps=steps)
+
+
+class ObstacleRecovery(unittest.TestCase):
+    def setUp(self):
+        self.now = 10.
+        self.io = FakeIO()
+        self.io.gate = Gate(c, 'ros')
+        self.io.can_recover = lambda now: self.io.nav_busy
+        self.s = Supervisor(self.io)
+        self.s.stage(dict(plan([['G',1,2,30],['D',1]], failure='skip'), recovery='auto'))
+        self.s.heartbeat(self.now)
+        self.s.request('start', self.now)
+        self.tick(.3)
+
+    def tick(self, dt=.05, **samples):
+        self.now += dt
+        g = self.io.gate
+        inputs = dict(front=.28, laser_front=False, sonar_front=True, left_sonar=1.,
+                      right_sonar=1., rear=1., laser_rear=True, moving=False,
+                      recovery_front=.28, recovery_rear=1.)
+        inputs.update(samples)
+        for name, value in inputs.items():
+            g.sample(name, value, self.now)
+        g.refresh(self.now)
+        self.s.heartbeat(self.now)
+        self.s.tick(self.now)
+
+    def block(self):
+        self.io.problem = 'Front blocked'
+        self.tick()
+        self.io.problem = ''
+        self.assertTrue(self.io.cancelled)
+        self.assertFalse(self.s.nav_sent)
+        self.assertEqual(self.io.target, (0.,0.))
+
+    def stopped(self):
+        self.block()
+        self.io.nav_busy, self.io.result = False, 'Nav2 cancelled'
+        self.tick()
+
+    def reverse(self):
+        self.stopped()
+        self.tick(2.01)
+        self.assertEqual(self.io.target, (-.08,0.))
+        self.assertTrue(self.s.status(self.now)['recovering'])
+
+    def clear(self, dt):
+        self.tick(dt, laser_front=True, front=1., recovery_front=1.)
+
+    def held(self):
+        self.assertEqual(self.io.target, (0.,0.))
+        self.assertFalse(self.s.recovery or self.s.nav_sent)
+        self.io.nav_busy = False
+        self.tick(.3)
+        self.assertEqual((self.s.state, self.s.index, self.s.skipped), ('paused',0,0))
+
+    def test_strict_opt_in_only(self):
+        for invalid in (dict(radio='independent'),dict(recovery=True),dict(recovery='always'),
+                        dict(steps=[['T',90]]),dict(unknown=True)):
+            with self.assertRaises(ValueError):
+                validate(dict(self.s.plan, **invalid))
+        for step, auto in (('G', False), ('D', True), ('T', True)):
+            with self.subTest(step=step):
+                self.s = Supervisor(self.io)
+                self.io.nav_busy = False
+                mission = plan([['G',1,2]] if step=='G' else [[step,1],['G',1,2]], failure='skip')
+                if auto:
+                    mission.update(recovery='auto')
+                self.s.stage(mission)
+                self.s.heartbeat(self.now)
+                self.s.request('start', self.now)
+                self.tick(.3)
+                self.io.problem = 'Front blocked'
+                self.tick()
+                self.io.problem = ''
+                self.held()
+
+    def test_cancel_and_standstill_then_transient_clear(self):
+        self.block()
+        self.clear(1.)
+        self.assertTrue(self.s.status(self.now)['cancelling'])
+        self.io.nav_busy, self.io.result, self.io.stationary = False, 'Nav2 cancelled', False
+        self.clear(1.)
+        self.io.stationary = True
+        self.clear(.05)
+        self.clear(1.9)
+        self.assertFalse(self.s.nav_sent)
+        self.clear(.15)
+        self.assertEqual(self.io.target, (0.,0.))
+        self.assertTrue(self.s.nav_sent)
+        self.assertEqual(self.io.goal, (1,2,30))
+
+    def test_no_terminal_cancel_or_stuck_action(self):
+        for busy, result in ((True, None), (False,'Nav2 aborted'), (False,None)):
+            self.setUp()
+            self.block()
+            self.io.nav_busy, self.io.result = busy, result
+            self.tick(4.1 if busy else .1)
+            self.held()
+
+    def test_sensor_failures_and_insufficient_rear_space(self):
+        for data in (dict(rear=.64),dict(recovery_rear=.64),dict(recovery_rear=None),
+                     dict(recovery_front=None),dict(laser_rear=False),
+                     dict(laser_front=True,front=1.,recovery_front=1.,left_sonar=.24)):
+            with self.subTest(data=data):
+                self.setUp()
+                self.stopped()
+                self.tick(2.1, **data)
+                self.held()
+
+    def test_reverse_must_stop_before_same_goal_reissued(self):
+        self.reverse()
+        self.io.pose = (-.14,0.,0.)
+        self.clear(1.9)
+        self.assertEqual(self.io.target, (-.08,0.))
+        self.io.pose = (-.232,0.,0.)
+        self.clear(1.1)
+        self.assertEqual(self.io.target, (0.,0.))
+        self.io.stationary = False
+        self.clear(1.25)
+        self.assertFalse(self.s.nav_sent)
+        self.io.stationary = True
+        self.clear(.1)
+        self.assertTrue(self.s.nav_sent)
+        self.assertEqual(self.io.goal, (1,2,30))
+        self.io.nav_busy, self.io.result = False, 'Nav2 aborted'
+        self.tick()
+        self.held()
+
+    def test_during_retreat_new_faults_always_brake(self):
+        for why in ('Chassis battery low','Other velocity source','Waiting for fresh EKF odometry',
+                    'Rear blocked','Command timed out','Front blocked','Waiting for map to base_link transform'):
+            with self.subTest(why=why):
+                self.setUp()
+                self.reverse()
+                self.io.problem = why
+                self.tick()
+                self.held()
+        for samples in (dict(rear=.48),dict(recovery_rear=None),dict(moving=None)):
+            self.setUp()
+            self.reverse()
+            self.tick(**samples)
+            self.held()
+
+    def test_bad_motion_or_timeout(self):
+        for dt, pose in ((.1,(.03,0.,0.)),(.1,(-.02,.05,0.)),(.1,(0.,0.,.3)),
+                         (1.1,(0.,0.,0.)),(3.2,(-.2,0.,0.)),(3.,(-.26,0.,0.))):
+            self.setUp()
+            self.reverse()
+            self.io.pose = pose
+            self.tick(dt)
+            self.held()
+
+    def test_persistent_block_after_retreat(self):
+        self.reverse()
+        self.io.pose = (-.234,0.,0.)
+        self.tick(3.)
+        self.tick(1.3)
+        self.held()
+
+    def test_manual_pause_abort_and_link_loss_preempt_reverse(self):
+        for action in ('pause', 'manual', 'abort', 'disconnect', 'expired'):
+            with self.subTest(action=action):
+                self.setUp()
+                self.reverse()
+                if action == 'disconnect':
+                    self.s.lost(self.now)
+                elif action == 'expired':
+                    self.now += 1.01
+                    self.s.tick(self.now)
+                else:
+                    self.s.request(action, self.now)
+                self.assertEqual(self.io.target, (0.,0.))
+                self.clear(.3)
+                self.assertEqual(self.s.state, 'aborted' if action=='abort' else 'paused')
+                self.assertEqual(self.s.mode, 'manual' if action=='manual' else 'mission')
+                self.assertFalse(self.s.nav_sent or self.s.recovery)
+
+    def test_budget_and_original_goal_timeout(self):
+        for number in (1,2,3):
+            self.stopped()
+            self.clear(2.1)
+            self.assertTrue(self.s.nav_sent)
+            self.assertEqual(self.s.attempts, number)
+        self.block()
+        self.held()
+        self.s.request('resume', self.now)
+        self.tick(.3)
+        self.assertEqual(self.s.attempts, 0)
+        self.s.elapsed = 119.
+        self.stopped()
+        self.clear(2.1)
+        self.held()
+
+    def test_legacy_console_can_stop_but_not_resume_auto_plan(self):
+        self.s.request('pause', self.now)
+        self.held()
+        ticket = int(self.now*1e6)
+        ch = SimpleNamespace(supervisor=self.s, manual=SimpleNamespace(owner='unit'), tickets=[ticket])
+        msg = dict(version=2, action='resume', ticket=ticket, revision=self.s.revision, epoch=self.s.epoch)
+        with self.assertRaises(ValueError):
+            MissionSocket.receive(ch,msg,self.now)
+        MissionSocket.receive(ch,dict(msg,recovery='auto'),self.now)
+        self.assertEqual(self.s.state, 'running')
+        MissionSocket.receive(ch,dict(msg,action='pause'),self.now)
+        self.held()
+
+    def test_raw_scan_requires_finite_rear_coverage(self):
+        scan = SimpleNamespace(header=SimpleNamespace(frame_id='laser'), ranges=[2.]*361,
+                               range_min=.05, range_max=10., angle_min=-math.pi, angle_increment=math.pi/180)
+        scan.ranges[0], scan.ranges[142] = .24, .47
+        self.assertEqual(scan_clearance(scan), (.24,.47))
+        scan.ranges[160:187] = [math.inf]*27
+        self.assertEqual(scan_clearance(scan), (.24,None))
+        scan.ranges = [scan.range_max]*361
+        self.assertEqual(scan_clearance(scan), (None,None))
+        scan.header.frame_id = 'base_link'
+        scan.ranges = [1.]*361
+        self.assertEqual(scan_clearance(scan), (None,None))
 
 
 class Sequencing(unittest.TestCase):

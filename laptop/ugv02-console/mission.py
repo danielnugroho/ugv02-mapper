@@ -6,7 +6,8 @@ import re
 
 POLICIES = ('supervised', 'independent')
 FAILURES = ('pause', 'abort', 'skip')
-DIRECTIVE = re.compile(r'^#\s*UGV02\s+(radio_loss|on_failure)\b', re.I)
+RECOVERY = ('pause', 'auto')
+DIRECTIVE = re.compile(r'^#\s*UGV02\s+(radio_loss|on_failure|obstacle_recovery)\b', re.I)
 MAX_BYTES = 256 * 1024
 MAX_STEPS = 512
 MAX_VISITS = 2048
@@ -56,7 +57,7 @@ class Step:
         return f'{abs(v):g}' + {'D': ' m', 'P': ' s', 'W': ' s max', 'T': '°', 'S': ' m/s'}[self.op]
 
 
-def unpack(text, *, with_failure=False):
+def unpack(text, *, with_failure=False, with_recovery=False):
     """Missing settings use supervised control and pause for intervention."""
     if len(text.encode('utf-8')) > MAX_BYTES or '\0' in text:
         raise ValueError('Expected a UTF-8 mission of at most 256 KiB.')
@@ -66,7 +67,7 @@ def unpack(text, *, with_failure=False):
         match = DIRECTIVE.match(line.strip())
         if match:
             key = match.group(1).lower()
-            options = POLICIES if key == 'radio_loss' else FAILURES
+            options = dict(radio_loss=POLICIES, on_failure=FAILURES, obstacle_recovery=RECOVERY)[key]
             value = line.strip()[match.end():].strip().lower()
             if key in settings or not value.startswith('=') or value[1:].strip() not in options:
                 raise ValueError(f'Line {number} has a duplicate or invalid {key} setting.')
@@ -74,6 +75,11 @@ def unpack(text, *, with_failure=False):
         else:
             lines.append(line)
     body = ('\n'.join(lines), settings.get('radio_loss', 'supervised'))
+    recovery = settings.get('obstacle_recovery', 'pause')
+    if recovery == 'auto':
+        check_recovery(parse(body[0])[0], body[1], recovery)
+    if with_recovery:
+        return (*body, settings.get('on_failure', 'pause'), recovery)
     return (*body, settings.get('on_failure', 'pause')) if with_failure else body
 
 
@@ -142,14 +148,24 @@ def parse(text):
     return steps, errors
 
 
-def pack(text, policy, failure='pause'):
+def check_recovery(steps, policy, recovery):
+    if recovery not in RECOVERY:
+        raise ValueError('Unknown obstacle recovery policy.')
+    if recovery == 'auto' and (policy != 'supervised' or not any(s.op == 'G' for s in steps)):
+        raise ValueError('Automatic recovery requires a supervised mission with a Nav2 goal.')
+
+
+def pack(text, policy, failure='pause', recovery='pause'):
     """The rover skips whole-line comments, but won't parse trailing comments."""
-    _, errors = parse(text)
+    steps, errors = parse(text)
     if errors or policy not in POLICIES:
         raise ValueError(errors[0][1] if errors else 'Unknown radio policy.')
     if failure not in FAILURES:
         raise ValueError('Unknown failure policy.')
     lines = [f'# UGV02 radio_loss={policy}', f'# UGV02 on_failure={failure}']
+    check_recovery(steps, policy, recovery)
+    if recovery == 'auto':
+        lines.append('# UGV02 obstacle_recovery=auto')
     for raw in text.split('\n'):
         code, sep, note = raw.partition('#')
         if sep and code.strip():

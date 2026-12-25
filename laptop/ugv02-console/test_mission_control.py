@@ -58,13 +58,64 @@ class LiveMission(unittest.TestCase):
             doc = self.e.document
             text = pack(*doc)
             self.assertIn('# UGV02 on_failure='+setting, text)
-            self.assertEqual(unpack(text, with_failure=True), doc)
+            self.assertEqual(unpack(text, with_failure=True), doc[:3])
+            self.assertEqual(unpack(text, with_recovery=True), doc)
         for invalid in ('# UGV02 on_failure=fly', '# UGV02 on_failure=abort\n# UGV02 on_failure=skip'):
             with self.assertRaises(ValueError):
                 unpack(invalid, with_failure=True)
         self.e.load('D:1')
-        self.assertEqual(self.e.document, ('D:1','supervised','pause'))
-        self.assertEqual(unpack('D:1', with_failure=True), self.e.document)
+        self.assertEqual(self.e.document, ('D:1','supervised','pause','pause'))
+        self.assertEqual(unpack('D:1', with_recovery=True), self.e.document)
+        self.assertNotIn('recovery', self.e.payload())
+
+    def test_recovery_requires_supervised_goal_and_survives_save(self):
+        e = self.e
+        self.assertFalse(e.recovery.isEnabled())
+        e.load('D:1\nG:2,3')
+        self.assertTrue(e.recovery.isEnabled())
+        e.recovery.setCurrentIndex(1)
+        self.assertTrue(e.dirty)
+        self.assertEqual(e.payload()['recovery'], 'auto')
+        text = pack(*e.document)
+        self.assertEqual(unpack(text, with_recovery=True), e.document)
+        e.radio.setCurrentIndex(1)
+        self.assertFalse(e.recovery.isEnabled())
+        self.assertNotIn('recovery', e.payload())
+        e.radio.setCurrentIndex(0)
+        self.assertNotIn('recovery', e.payload())
+        for invalid in (text.replace('supervised','independent'), text.replace('G:2,3','T:1'),
+                        text.replace('auto','yes'), text+text):
+            with self.assertRaises(ValueError):
+                unpack(invalid, with_recovery=True)
+
+    def test_recovery_capability_confirmation_and_progress(self):
+        e, d = self.e, self.dock
+        e.load('G:1,0', recovery='auto')
+        d.refresh()
+        self.assertFalse(d.buttons['stage'].isEnabled())
+        self.assertIn('Update', d.note.text())
+        self.status('idle', plan=None, recovery_supported=True)
+        d.buttons['stage'].click()
+        plan = self.raw[-1]['plan']
+        self.assertEqual(plan['recovery'], 'auto')
+        self.status('ready', plan=plan, recovery_supported=True)
+        with patch.object(d, 'ask', return_value=True) as ask:
+            d.buttons['start'].click()
+        self.assertIn('reverse up to 25 cm', ask.call_args.args[1])
+        self.assertEqual(self.raw[-1]['recovery'], 'auto')
+        self.status('running', recovering=True, reason='Recovery 1/3 · Backing up')
+        self.assertIn('RECOVERING', d.title.text())
+        self.assertIn('Backing up', d.note.text())
+        self.assertIn('Automatic recovery', e.run.policy.text())
+        for action in ('pause','abort','manual'):
+            self.assertTrue(d.buttons[action].isEnabled())
+        d.buttons['pause'].click()
+        self.assertEqual(self.raw[-1]['action'], 'pause')
+        self.status('paused', reason='Operator pause')
+        with patch.object(d, 'ask', return_value=False) as ask:
+            d.buttons['resume'].click()
+        self.assertIn('reverse up to 25 cm', ask.call_args.args[1])
+        self.assertNotIn('resume', [m['action'] for m in self.raw])
 
     def test_upload_and_start_are_distinct(self):
         e, d = self.e, self.dock

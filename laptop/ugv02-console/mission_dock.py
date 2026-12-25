@@ -110,7 +110,7 @@ class MissionDock(QWidget):
         plan = editor.payload() if action == 'stage' else None
         if action == 'stage':
             editor.pause()
-            if not plan or link.active:
+            if not plan or link.active or (plan.get('recovery') and s.get('recovery_supported') is not True):
                 return
         if action in ('start','resume','skip','continue','restart','retry'):
             if action == 'start' and (not self.ui.editing or editor.payload() != link.plan):
@@ -135,6 +135,9 @@ class MissionDock(QWidget):
                 warning += '\nIndependent mode can keep moving if radio contact is lost.'
             if mission['failure'] == 'skip':
                 warning += '\nA failed step can be skipped from an unexpected position.'
+            if mission.get('recovery'):
+                warning += ('\nAutomatic recovery can reverse up to 25 cm and replan up to 3 times'
+                            '\nper Nav2 goal. Watch the rear and keep the path clear.')
             if any(row[0]=='G' for row in mission['steps']):
                 warning += '\nNav2 may arrive at a different heading. Check any following relative moves.'
             if mission['steps'][-1] == ['R', 0]:
@@ -171,14 +174,17 @@ class MissionDock(QWidget):
         editor.observe(link)
         ready = online and not s.get('inhibit')
         draft = editor.payload() if self.ui.editing else None
+        unsupported = bool(draft and draft.get('recovery') and s.get('recovery_supported') is not True)
         title = 'MANUAL' if manual else 'MISSION    /    '+state.upper()
         if manual and link.active:
             title += '    /    MISSION PAUSED'
+        if s.get('recovering'):
+            title = 'MISSION    /    RECOVERING'
         if switching:
             title = 'SWITCHING TO '+switching.upper()
         self.title.setText(title if online else 'LINK UNCONFIRMED')
         self.title.setStyleSheet('font-size:14px; font-weight:700; color:'+(
-            RED if not online else AMBER if state in ('paused','stopping','waiting') else MINT))
+            RED if not online else AMBER if s.get('recovering') or state in ('paused','stopping','waiting') else MINT))
         detail = ''
         if plan:
             step = plan['steps'][s['step']-1]
@@ -188,6 +194,8 @@ class MissionDock(QWidget):
                       f"    /    {plan['radio'].title()}    /    Failure = {plan['failure']}")
             if s.get('remaining') is not None:
                 detail = f"Nav2 {s['remaining']:.2f} m left    /    " + detail
+            if plan.get('recovery'):
+                detail += '    /    Auto recovery'
             if s.get('relative') is not None and state == 'paused' and not s.get('deferred'):
                 detail = (f"Step {s['step']}/{count}    /    {self.remaining(s, step)} remaining"
                           f"    /    Pass {s['lap']}    /    {plan['radio'].title()}")
@@ -202,6 +210,8 @@ class MissionDock(QWidget):
             elif link.active:
                 note = 'Motion unconfirmed. '+('Independent mission may continue.' if plan['radio']=='independent'
                                                else 'Awaiting supervised stop status.')
+        elif s.get('recovering'):
+            note = s['reason'] + '    /    Space or Esc pauses'
         elif s.get('cancelling'):
             note = 'Motion inhibited. Waiting for Nav2 to confirm cancellation.'
         elif switching:
@@ -212,9 +222,11 @@ class MissionDock(QWidget):
                                   else 'Drive in Monitor. Select Mission control to upload or run a plan.')
         elif paused and not (s.get('inhibit') or link.error) and s.get('reason') == 'Manual takeover':
             note = 'Choose how to continue from this pose.'
+        elif unsupported and not link.active:
+            note = 'Update the rover to use automatic recovery, or choose Pause for operator.'
         elif plan and not link.active and self.ui.editing and plan != draft:
             note = 'Draft differs from rover.  '+note
-        elif state == 'running' and not s.get('last_failure'):
+        elif state == 'running' and not s.get('last_failure') and not s.get('reason'):
             note = 'Space or Esc pauses the rover. Monitor shows live video and SLAM.'
         self.note.setText(note)
         self.note.setToolTip(note + ('\n'+s['last_failure'] if s.get('last_failure') else ''))
@@ -228,7 +240,7 @@ class MissionDock(QWidget):
             elif step[0] == 'G':
                 resume = 'Retry goal'
         self.buttons['resume'].setText(resume)
-        enabled = dict(manual=mission, mission=manual, stage=bool(draft) and not link.active,
+        enabled = dict(manual=mission, mission=manual, stage=bool(draft) and not link.active and not unsupported,
                        start=ready and state == 'ready' and draft == plan and bool(draft),
                        pause=state in ('running','waiting','stopping'),
                        resume=ready and paused, skip=ready and paused and not s.get('deferred'),

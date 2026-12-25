@@ -24,6 +24,7 @@ the order you will usually need them.
 | Calibrate odometry | [calibration_reference.md](calibration_reference.md) |
 | Take manual control, reposition and resume a mission without restarting SLAM | [Switch control](operator_console.md#switch-control-without-losing-the-map) |
 | Execute and supervise a mission with Nav2 | [Managed missions](operator_console.md#run-a-managed-mission) |
+| Allow a short retreat and replan after a front stop | [Automatic obstacle recovery](operator_console.md#automatic-obstacle-recovery) |
 | Create and simulate a mission, including radio loss | [Mission editor](operator_console.md#plan-and-test-a-mission) |
 | Write or run a mission file | [mission_executor_reference.md](mission_executor_reference.md) |
 | See what changed and why (lessons learned over time) | [development_history.md](development_history.md) |

@@ -153,6 +153,41 @@ awaiting acceptance. New movement waits for a terminal result and standstill.
 A lost result can leave the run inhibited until the launch is restarted.
 See [operator controls and policies](operator_console.md#run-a-managed-mission).
 
+### Supervised front stops
+
+The optional [recovery policy](operator_console.md#automatic-obstacle-recovery)
+applies only to an accepted `G` goal owned by `drive/nav2`. The rover rejects
+an opt-in on independent plans or plans without a goal. Motion approvals
+must echo the preference, including when rejoining from another console.
+The usual policy and upload format remain the default.
+
+The [recovery sequence](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_recovery.py)
+runs on the 20 Hz bridge timer. It brakes and revokes controller input
+before cancelling. It requires a cancelled navigation result, no outstanding
+motion action and fresh stationary wheel data within 4 s. A timeout holds the
+mission and never grants permission to drive through an unresolved action.
+After at least 2 s stationary it can replan directly if clear.
+
+For a retreat, the ordinary drive gate and a fresh, timestamped `laser` scan
+must both permit reverse. The rear zone distance alone can report maximum
+range when a sector lacks returns. The extra check requires a valid return
+in each 10° slice of the rear ±30° sector and checks the minimum over ±45°.
+The initial minimum is 0.65 m. During reverse the minimum is 0.40 m plus
+the remaining retreat. The front must have a LiDAR return, including for
+a persistent sonar alert. A sonar-only obstacle cannot guide a detour.
+
+The bridge sends straight reverse through its existing mission input, at
+the lower of the profile reverse speed and 0.08 m/s. EKF travel of 0.23 m
+triggers a brake. A 0.25 m travel limit, time limit, lack of progress,
+unexpected drift, missing feedback, loss of supervision or any other drive
+fault halts the attempt. Standstill and clearance must be confirmed again
+after at least 1.2 s before resubmitting the goal. Actual stopping distance
+and surface grip need checking on the physical chassis.
+
+See [the Nav2 configuration](system_documentation.md#71-brownout-safe-behaviour-tree)
+for the dedicated tree and live obstacle layer. The 500 ms motor lease,
+1 s supervision deadline and one-sided pivot protection remain unchanged.
+
 The ROS network is trusted. Publisher names and action status checks are
 operational interlocks. They do not authenticate publishers. Keep unrelated goal clients,
 secondary controllers and teleop off the mission graph.
@@ -181,7 +216,7 @@ From `ugv_bot/src/ugv_bringup` run
 for the drive, mission and hardware profile tests.
 The workstation console tests include the live strip with a mock connection.
 
-The two additional Jazzy checks run **only inside a disposable container
+The additional Jazzy checks run **only inside a disposable container
 with networking disabled and no rover devices**. Place this package under
 `/root/ros2_ws/src/ugv_bringup` in that container, build it and source its
 install setup. From the package source directory run these commands.
@@ -191,11 +226,18 @@ export UGV_ISOLATED_TEST=1 ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALH
 python3 -B test/mission_ros_smoke.py
 python3 -B test/mission_nav2_smoke.py --handover
 python3 -B test/mission_nav2_smoke.py
+python3 -B test/mission_nav2_smoke.py --recovery
+python3 -B test/mission_nav2_smoke.py --rear-blocked
 ```
 
 The first uses a test action server and the real SSH relay over pipes.
 The Nav2 checks exercise a takeover and replan on a straight leg and a
-separate obstacle detour on a synthetic map with nominal movement. All record
+separate obstacle detour on a synthetic map with nominal movement.
+`--recovery` introduces a post absent from the static grid, checks the
+cancelled goal and reverse limits, then requires a new path around it
+and completion of the original mission. `--rear-blocked` introduces another
+obstacle behind the rover during the retreat and requires a stationary
+pause on the original goal. All record
 serial output in memory. They do not measure physical braking, tyre slip
 or the rover’s actual turning radius.
 

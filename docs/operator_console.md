@@ -1,6 +1,6 @@
 # UGV02 operator console
 
-**Operator guide · 25 December 2026**
+**Operator guide · 26 December 2026**
 
 [Setup](laptop_setup.md#python-console-on-the-host) · [Printable driving reference](UGV02-driving-reference.pdf) · [Console source and tests](../laptop/ugv02-console/README.md)
 
@@ -277,9 +277,11 @@ route starts at (0, 0) facing +X. The bright segment marks the current step.
 
 The file records the choice as `# UGV02 radio_loss=supervised` or
 `# UGV02 radio_loss=independent`. It also saves `# UGV02 on_failure=pause`,
-`abort` or `skip`. The [managed mission session](#run-a-managed-mission)
-uses both settings. The legacy terminal executor ignores these comments.
-**Lose link** affects only offline playback.
+`abort` or `skip`. Opting into [automatic recovery](#automatic-obstacle-recovery)
+adds `# UGV02 obstacle_recovery=auto`. Existing files default to a pause.
+The [managed mission session](#run-a-managed-mission) uses these settings.
+The legacy terminal executor ignores these comments. **Lose link** affects
+only offline playback. The preview does not simulate recovery or detours.
 
 ### Understand the estimates
 
@@ -359,8 +361,8 @@ viewer remain separate.
    beside **Monitor**. If the strip says **Manual**, choose **Mission control**.
    Rejoining never starts or resumes a plan.
    An independent mission may already be running when you rejoin.
-3. Open a validated plan in **Missions**. Choose **Radio loss** and
-   **Failure** and save the file if you want to keep these choices. For a
+3. Open a validated plan in **Missions**. Review **Radio loss**, **Failure**
+   and **Obstacle recovery**. Save the file to keep these choices. For a
    stationary check, use only `W:0` followed by `P:1`. Inspect **Monitor**
    for camera, map, clearance and power. Use **Session** for events.
 4. Click **Upload**. The Pi validates and holds one copy in memory.
@@ -389,7 +391,7 @@ viewer remain separate.
 *Example with simulated telemetry. The dashed legs show the plan, while
 the live strip reports the active goal and remaining distance.*
 
-### Choose both policies per plan
+### Choose mission policies
 
 | Setting | Behaviour on the rover |
 |---|---|
@@ -398,11 +400,13 @@ the live strip reports the active goal and remaining distance.*
 | Failure · **Pause** (default) | Hold a failed step for intervention. Inspect the reason and pose before deciding how to continue. |
 | Failure · **Abort** | Stop and end the mission on a step failure. |
 | Failure · **Skip** | After stopping, continue from the current position. The next relative step can begin somewhere unexpected. |
+| Obstacle recovery · **Pause for operator** (default) | A front stop holds the step until you intervene. |
+| Obstacle recovery · **Automatic recovery** | Allow a short reverse and replan for a supervised Nav2 goal. Review the limits below. |
 
 Step failures include rejected, aborted or unexpectedly cancelled goals,
-the 120 s Nav2 timeout and the 60 s relative motion timeout. **Protective
-stops always pause**, including obstacles, missing safety data, lost EKF
-feedback or conflicting drive sources. Unconfirmed cancellation inhibits
+the 120 s Nav2 timeout and the 60 s relative motion timeout. Protective
+stops override the failure setting. Only the specific front stop described
+below can trigger automatic movement. Unconfirmed cancellation inhibits
 new motion. The supervision deadline is separate from the unchanged 500 ms
 motor command deadline. A delayed video frame alone does not determine
 radio contact.
@@ -414,6 +418,40 @@ Nav2 goal checker allows 0.25 m position error and 6.28 radians of yaw
 error. It can accept a different heading. Check the actual pose before
 any following relative movement, for example by inserting `W:0` between
 a goal and a relative step. A fresh launch does not restore an old map.
+
+### Automatic obstacle recovery
+
+In **Missions**, choose **Supervised** and add a `G` goal. At the bottom
+of the editor, set **Obstacle recovery** to **Automatic recovery** before
+uploading. Review the reversing warning when you start or resume. Changing
+to **Independent** or removing the last goal resets recovery to **Pause for
+operator**. Both laptop and Pi need the update. The Pi package must be rebuilt.
+
+1. **Front blocked** brakes immediately. The rover cancels navigation,
+   confirms standstill, then waits at least 2 seconds. If the obstacle
+   clears, it requests a new path to the same goal without reversing.
+2. If LiDAR still sees the obstruction and there is at least 65 cm of
+   measured clearance behind the laser, the rover can reverse straight
+   at up to 0.08 m/s. It targets about 23 cm with a 25 cm odometry limit.
+   The strip shows **Recovering**, the attempt number and the current action.
+3. After braking again it checks standstill and clearance. Nav2 chooses
+   the path from the new position. It may choose either side or the same
+   route. Recovery never commands a spin. The one-sided turn limit stays on.
+
+There are at most three automatic attempts per goal, including waits that
+clear on their own. They share the original 120 s deadline. If a replan
+fails, the obstacle persists after reversing, or a limit is reached, the
+rover holds for you even with **Failure → Skip**. A deliberate **Retry goal**
+starts a new attempt budget. A persistent sonar-only stop, insufficient
+rear coverage, stale data or another drive fault also requires intervention.
+Relative moves, manual driving and independent plans retain their stop rules.
+
+**Watch the rear path throughout.** The rear check uses a single LiDAR plane.
+Low objects and drop-offs can be missed, and actual stopping distance can
+vary. Test in a clear, level area with a spotter and the power cutoff within
+reach. **Pause**, **Space**, **Esc**, **Abort** and **Take manual control**
+remain available. Losing supervision stops recovery. Reconnecting leaves
+the mission paused.
 
 ## Save and finish
 

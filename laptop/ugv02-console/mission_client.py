@@ -8,7 +8,7 @@ from PyQt6.QtCore import QObject, QProcess
 from drive_client import DriveLink
 from hardware_profile import validate
 from live import ssh_options
-from mission import FAILURES, POLICIES, parse
+from mission import FAILURES, POLICIES, check_recovery, parse
 
 ACTIVE = ('running', 'waiting', 'paused', 'stopping')
 VERSION = 2
@@ -153,6 +153,10 @@ class MissionLink(QObject):
                 steps, errors = parse(text)
                 if errors or [[step.op,*step.args] for step in steps] != plan['steps']:
                     raise ValueError('Invalid mission steps')
+                if 'recovery' in plan:
+                    if plan['recovery'] != 'auto' or packet.get('recovery_supported') is not True:
+                        raise ValueError('Invalid obstacle recovery policy')
+                    check_recovery(steps, plan['radio'], plan['recovery'])
         if ((packet['state']=='idle') != (plan is None)
                 or (plan and (type(packet['step']) is not int or not 1 <= packet['step'] <= len(plan['steps'])))
                 or type(packet['lap']) is not int or type(packet['reason']) is not str
@@ -203,6 +207,9 @@ class MissionLink(QObject):
                    epoch=s['epoch'], action=action)
         if plan is not None:
             msg['plan'] = plan
+        if (action in ('start','resume','restart','retry','continue','skip')
+                and self.plan and self.plan.get('recovery')):
+            msg['recovery'] = self.plan['recovery']
         if intent is not None:
             msg['intent'] = intent
         raw = (json.dumps(msg, allow_nan=False, separators=(',', ':'))+'\n').encode()

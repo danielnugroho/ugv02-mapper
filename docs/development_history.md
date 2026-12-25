@@ -317,3 +317,19 @@ no previous ROS setup).
 - Tested both directions with simulated rover feedback, including delayed
   confirmation, repeated disconnects and rejoining a different plan.
   See the [handover guide](operator_console.md#switch-control-without-losing-the-map).
+
+### 2026-12-26 — Optional recovery for supervised Nav2 front stops
+
+- Added [automatic obstacle recovery](operator_console.md#automatic-obstacle-recovery)
+  to the mission editor, saved plans, motion confirmations and live strip.
+  Pause for operator remains the default.
+- Added a bounded, supervised retreat with raw rear scan coverage checks
+  and EKF feedback. A dedicated navigation tree avoids extra backups and
+  spins. The global planner now sees nearby LiDAR hits between grid updates.
+- In an isolated Jazzy simulation a post appeared on a clear route. The
+  bridge braked, confirmed cancellation, waited and reversed about 23 cm.
+  Nav2 planned around the post and finished the mission. A second test
+  introduced an obstacle behind the rover during reverse. It stopped
+  after about 5 cm and held the goal. Tests also covered supervision
+  loss, takeover, missing data and retry limits.
+  Physical stopping distance and Pi load remain unmeasured.

@@ -25,6 +25,7 @@ setup(
 	
         # Config files (ekf.yaml, slam_toolbox_online_sync.yaml, rover_params.yaml)
         (os.path.join('share', package_name, 'config'), glob(os.path.join('config', '*.yaml'))),
+        (os.path.join('share', package_name, 'config'), glob(os.path.join('config', '*.xml'))),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
