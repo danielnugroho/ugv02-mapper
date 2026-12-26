@@ -111,6 +111,37 @@ class SessionTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def test_console_timing_windows_and_missing_observer(self):
+        f = Feed('example.invalid')
+        t = f.timing
+        for duration in (.003, .017):
+            t.paint(duration)
+        for gap in (.050, .160, .052):
+            t.control(gap)
+        t.write(.119)
+        t.command_age(235)
+        t.command_age(74)
+        f.record(t.start+1, dict(poses=5))
+        f.timing.control(.051)
+        with patch('live.Reader.tick'), patch('live.time.monotonic', return_value=t.start+2.6):
+            f.tick(Mock(issue=''))
+        f.close()
+        with f.slam_log.path.open() as stream:
+            normal, offline = list(csv.DictReader(stream))
+        self.assertEqual(normal['poses'], '5')
+        self.assertEqual(normal['gui_paints'], '2')
+        self.assertEqual(float(normal['paint_mean_ms']), 10)
+        self.assertEqual(float(normal['paint_max_ms']), 17)
+        self.assertEqual(normal['control_ticks'], '3')
+        self.assertEqual(float(normal['control_gap_max_ms']), 160)
+        self.assertEqual(normal['drive_writes'], '1')
+        self.assertEqual(float(normal['write_gap_max_ms']), 119)
+        self.assertEqual(normal['pi_command_age_max_ms'], '235')
+        self.assertEqual(float(offline['gui_window_s']), 1.6)
+        self.assertEqual(float(offline['control_gap_max_ms']), 51)
+        for name in ('poses', 'paint_max_ms', 'write_gap_max_ms', 'pi_command_age_max_ms'):
+            self.assertEqual(offline[name], '')
+
     def test_log_expires_and_omits_locations_and_untrusted_strings(self):
         f = Feed('example.invalid')
         stats = SlamStats(0)

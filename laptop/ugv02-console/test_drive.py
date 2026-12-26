@@ -17,6 +17,9 @@ APP = QApplication.instance() or QApplication([])
 
 class LocalControls(unittest.TestCase):
     def setUp(self):
+        logs = patch.dict(os.environ, UGV_SLAM_LOG='0')
+        logs.start()
+        self.addCleanup(logs.stop)
         self.w=Console('unused.invalid')
         self.w.timer.stop()
         self.w.show()
@@ -74,6 +77,113 @@ class LocalControls(unittest.TestCase):
         QTest.keyClick(self.w,Qt.Key.Key_Space)
         self.assertEqual(self.out[-1],'STOP')
         self.assertFalse(self.c.armed)
+
+    def test_camera_updates_are_coalesced_and_preserve_controls(self):
+        from live_ui import LiveView
+        self.arm()
+        w = self.w
+        controls = dict(w.zones)
+        with patch.object(LiveView, 'draw', autospec=True, side_effect=LiveView.draw) as full, \
+             patch.object(LiveView, 'camera_panel', autospec=True, side_effect=LiveView.camera_panel) as video:
+            for _ in range(5):
+                w.camera.changed.emit()
+            APP.processEvents()
+            self.assertEqual(video.call_count, 1)
+            full.assert_not_called()
+            self.assertEqual(controls, w.zones)
+            w.camera.state = 'failed'
+            w.camera.changed.emit()
+            APP.processEvents()
+            self.assertIn('cam_live', w.zones)
+            w.camera.state = 'live'
+            w.camera.changed.emit()
+            APP.processEvents()
+            self.assertNotIn('cam_live', w.zones)
+        w.action('expand_map')
+        APP.processEvents()
+        with patch.object(w, 'update') as repaint:
+            w.camera.changed.emit()
+            repaint.assert_not_called()
+
+    def test_panel_cache_tracks_data_controls_and_layout(self):
+        self.arm()
+        w = self.w
+        w.repaint()
+        before = dict(w.panels)
+        w.repaint()
+        for name in ('map', 'stick', 'near', 'health', 'power'):
+            self.assertIs(before[name], w.panels[name])
+        QTest.keyPress(w, Qt.Key.Key_W)
+        w.repaint()
+        self.assertIsNot(before['stick'], w.panels['stick'])
+        self.assertIs(before['map'], w.panels['map'])
+        stick = w.panels['stick']
+        w.live.accept('ros', dict(sent=time.time(), wheel=[0.,0.,0.,.3,.1],
+                                  sonar_left=.08, telemetry={'v':10.5}))
+        w.repaint()
+        self.assertIs(stick, w.panels['stick'])
+        self.assertIsNot(before['near'], w.panels['near'])
+        self.assertIsNot(before['power'], w.panels['power'])
+        w.live.values['scan'] = (time.monotonic()-2, ['odom',[0.,1.]])
+        w.repaint()
+        self.assertIsNot(before['map'], w.panels['map'])
+        old = w.map_transform
+        w.action('zoom_in')
+        w.repaint()
+        self.assertGreater(w.map_transform[2], old[2])
+        old = w.panels['map']
+        w.resize(1100,720)
+        w.repaint()
+        self.assertIsNot(old, w.panels['map'])
+        self.status(armed=False)
+        w.repaint()
+        self.assertNotIn('stick', w.zones)
+        self.assertIn('arm_drive', w.zones)
+
+    def test_control_precedes_display_and_stalled_gui_brakes(self):
+        self.arm()
+        w = self.w
+        QTest.keyPress(w, Qt.Key.Key_W)
+        w.last_tick = time.monotonic() - .12
+        w.last_refresh = time.monotonic() - .2
+        self.out.clear()
+        with patch.object(w.live, 'tick', side_effect=lambda _:self.out.append('feed')), \
+             patch.object(w.dock, 'refresh', side_effect=lambda:self.out.append('dock')):
+            w.tick()
+            self.assertEqual(self.out, ['W','feed'])
+            w.tick()
+            self.assertEqual(self.out[-3:], ['W','feed','dock'])
+            w.last_tick = time.monotonic() - self.c.link_timeout
+            w.tick()
+        self.assertEqual(self.out[-2:], ['BRAKE', 'feed'])
+        self.assertEqual(self.c.hold_reason, 'GUI delayed')
+        self.assertFalse(self.c.key)
+        self.assertGreaterEqual(w.live.timing.control_gap, self.c.link_timeout)
+        with patch.object(w, 'update') as repaint:
+            self.status(paused=True, why='Command timed out')
+            self.status(paused=True, why='Command timed out')
+            repaint.assert_not_called()
+
+    def test_diagnostics_count_successful_writes_and_optional_pi_ages(self):
+        self.arm()
+        del self.c.send  # Use the real DriveLink with the in-memory QProcess.
+        self.obj.write.side_effect = lambda data:len(data)
+        t = self.link.last
+        for i, age in enumerate((153, 20, None, 'invalid')):
+            self.c.accept(dict(ticket=20+i, armed=True, paused=False, ready=True, command_age_ms=age))
+        with patch('drive_client.time.monotonic', return_value=t+.05):
+            self.assertTrue(self.c.send('W'))
+        self.obj.write.return_value = -1
+        self.obj.write.side_effect = None
+        with patch('drive_client.time.monotonic', return_value=t+.10):
+            self.assertFalse(self.c.send('W'))
+        self.obj.write.side_effect = lambda data:len(data)
+        with patch('drive_client.time.monotonic', return_value=t+.25):
+            self.assertTrue(self.c.send('IDLE'))
+        timing = self.w.live.timing
+        self.assertEqual(timing.writes, 2)
+        self.assertAlmostEqual(timing.write_gap, .20)
+        self.assertEqual(timing.pi_age, 153)
 
     def test_live_thresholds_follow_pi_and_expire(self):
         from hardware_ui import HardwarePanel

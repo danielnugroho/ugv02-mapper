@@ -80,6 +80,10 @@ class MissionSocket:
             if s.mode != 'manual' or s.switching or msg.get('epoch') != s.epoch:
                 raise ValueError('Manual input unavailable')
             self.manual.gate.receive([ticket, msg.get('intent')], now)
+            # Both timestamps are Pi monotonic. Include late requests even when
+            # the gate declined them. Never use this measurement to renew motion.
+            age = round((now - ticket/1e6) * 1000)
+            self.manual.command_age_ms = max(self.manual.command_age_ms or 0, age)
             self.error = ''
             return
         # Pause and abort can only reduce authority for this particular run.
@@ -156,6 +160,8 @@ class MissionSocket:
         status = s.status(now)
         if manual and not s.switching:
             status['drive'] = self.manual.gate.status(now)
+            if self.manual.command_age_ms is not None:
+                status['drive']['command_age_ms'] = self.manual.command_age_ms
         ticket = int(now*1e6)
         status.update(version=VERSION, ticket=ticket, error=self.error, radio_timeout_s=RADIO_TIMEOUT)
         if self.sent_plan is None:
@@ -169,5 +175,6 @@ class MissionSocket:
         except OSError:
             return self.drop(now)
         self.tickets.append(ticket)
+        self.manual.command_age_ms = None
         self.sent = now
         self.sent_plan = s.revision

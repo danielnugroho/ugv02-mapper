@@ -195,6 +195,32 @@ The simulator remains available independently of the rover. It does not feed sam
 
 ## Validation
 
+### Dashboard and manual timing
+
+The existing Qt timer checks manual input first at the configured control
+rate (20 Hz by default). A missed tick can defer the next routine dashboard
+refresh so queued input and SSH events can run. Control state changes
+request an immediate update. Key release, focus loss and the 500 ms Pi
+deadline still work independently of the display refresh. A frozen GUI
+has no background sender to keep a held direction alive.
+
+On **Monitor**, each video frame requests just the visible camera rectangle.
+Qt combines overlapping requests. The console retains one image and its
+click targets for each cached instrument. The map updates for changes to
+its data, view or controls. Measured speeds update independently of the
+stick artwork. Expired readings, changed permissions and resizing invalidate
+the affected panels. The video receiver and the 1,000 ms video stop are
+unchanged.
+
+The [timing log](../../docs/operator_console.md#manual-control-timing)
+adds numeric columns to the session CSV. `gui_window_s` measures the local
+interval, which can differ from the Pi observer's `window_s`. `gui_paints`
+counts partial and full console paints. `control_ticks` and `drive_writes`
+count armed control checks and successful manual writes. Gap measurements
+span row boundaries while armed. The Pi sends an optional peak ticket age
+in manual status, using its own monotonic clock for both ends of the interval.
+No keystrokes or images are recorded.
+
 ### SLAM timing
 
 `ros_reader.py` counts callbacks before combining scans for the viewer.
@@ -205,8 +231,11 @@ Zero and future stamps give blank delays. Rates and map intervals use
 monotonic arrival times. The panel expires after 2.5 seconds without
 a summary. The separate **Sensors** ages describe telemetry freshness.
 
-`slam_log.py` writes one numeric row per received summary on a worker with
-a 32-row queue. The [operator guide](../../docs/operator_console.md#slam-performance)
+`slam_log.py` writes one numeric row per received summary on the existing
+worker with a 32-row queue. During armed control it also records local
+timing if a window reaches 1.5 seconds without a summary and on closing
+a partial drive window. These rows have blank SLAM fields.
+The [operator guide](../../docs/operator_console.md#slam-performance)
 covers file locations and the opt-out. Each viewer has its own file.
 
 - `elapsed_s` is viewer time. `observer_s` and cumulative counts restart on

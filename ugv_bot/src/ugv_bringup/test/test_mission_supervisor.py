@@ -1,8 +1,10 @@
 """Managed mission tests with a deterministic monotonic clock and fake motion."""
+import json
 import math
 import unittest
 from collections import deque
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from ugv_bringup.drive_policy import Gate
 from ugv_bringup.manual_input import ManualInput
@@ -436,6 +438,28 @@ class ConsoleOwnership(unittest.TestCase):
 
     def send(self, action='drive', **kwargs):
         self.sock.receive(dict(self.packet, action=action, **kwargs), self.now)
+
+    def test_manual_age_reports_oldest_request_without_extending_lease(self):
+        self.send(intent='ARM')
+        self.tick()
+        self.send(intent='W')
+        old = dict(self.packet, action='drive', intent='W')
+        self.tick(.26)
+        self.tick(.25)
+        self.sock.receive(old, self.now)
+        self.send(intent='W')
+        self.assertTrue(self.gate.paused)
+        self.assertEqual(self.gate.reason, 'Command timed out')
+        peer = self.sock.peer = Mock()
+        self.sock.sent_plan = self.s.revision
+        peer.send.side_effect = [BlockingIOError, None, None]
+        self.sock.report(self.now)
+        self.sock.report(self.now+.05)
+        report = json.loads(peer.send.call_args.args[0])['drive']
+        self.assertEqual(report['command_age_ms'], 510)
+        self.assertEqual(report['why'], 'Command timed out')
+        self.sock.report(self.now+.10)
+        self.assertNotIn('command_age_ms', json.loads(peer.send.call_args.args[0])['drive'])
 
     def test_delay_and_owner_change_cannot_restore_drive(self):
         self.send(intent='ARM')

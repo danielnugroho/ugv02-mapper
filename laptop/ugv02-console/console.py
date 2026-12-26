@@ -11,6 +11,7 @@ from PyQt6.QtGui import QImage, QPainter, QColor
 from PyQt6.QtWidgets import QApplication, QWidget, QToolTip
 
 from gui_config import GUI
+from rover_config import PROTECTION
 from model import Rover, PROFILES, NAV2_TEST, walkable
 from hardware_profile import Library, ORIGINAL
 from paint import BG
@@ -18,6 +19,9 @@ from video import Camera
 from ui import View, WIDTH
 from live import Feed
 from live_ui import LiveView
+
+CONTROL_MS = max(1, round(1000 / PROTECTION.control_rate_hz))
+DASHBOARD_S = .16
 
 
 class Console(QWidget):
@@ -38,8 +42,10 @@ class Console(QWidget):
         asset = Path(__file__).with_name('workshop.png')
         data = asset.read_bytes() if asset.is_file() else __loader__.get_data(str(asset))
         self.photo = QImage.fromData(data)
+        self.panels = {}
+        self.camera_rect = None
         self.camera = Camera(host, self)
-        self.camera.changed.connect(self.update)
+        self.camera.changed.connect(self.camera_changed)
         self.controller = self.editor = self.mission_link = self.dock = None
         self.hardware = None
         self.live_profile = None
@@ -61,8 +67,9 @@ class Console(QWidget):
         self.last_tick = time.monotonic()
         self.last_refresh = 0
         self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.timeout.connect(self.tick)
-        self.timer.start(50)
+        self.timer.start(CONTROL_MS)
         self.resize(1440, 900)
 
     def hits_reset(self):
@@ -73,16 +80,21 @@ class Console(QWidget):
     def tick(self):
         now = time.monotonic()
         if self.live is not None:
-            self.live.tick(self.camera)
-            if self.mission_link:
-                self.mission_link.tick(now)
+            # Check and renew manual intent before viewer upkeep or scheduling a paint.
+            gap = now - self.last_tick
+            self.last_tick = now
             if self.controller:
                 if self.controller.key and self.input == 'mouse' and not QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
                     self.release_drive()
                     self.pressed = ''
-                if self.controller.armed and now-self.last_tick >= self.controller.link_timeout:
-                    self.controller.hold('GUI delayed')
+                if self.controller.armed:
+                    self.live.timing.control(gap)
+                    if gap >= self.controller.link_timeout:
+                        self.controller.hold('GUI delayed')
                 self.controller.tick(now)
+            if self.mission_link:
+                self.mission_link.tick(now)
+            self.live.tick(self.camera)
             if self.camera.state == 'failed':
                 if not self.camera_retry:
                     self.camera_retry = now + 8
@@ -92,14 +104,16 @@ class Console(QWidget):
                     self.camera.open()
             else:
                 self.camera_retry = 0.
-            if now - self.last_refresh >= .16:
+            # After a missed tick let queued input and I/O run first. Bound the
+            # deferral even under sustained load. State transitions update directly.
+            late = self.controller and self.controller.armed and gap*1000 >= 2*CONTROL_MS
+            if now - self.last_refresh >= (2*DASHBOARD_S if late else DASHBOARD_S):
                 self.last_refresh = now
                 if self.dock:
                     self.dock.refresh()
                 if self.hardware_open:
                     self.hardware.sync()
                 self.update()
-            self.last_tick = now
             return
         r = self.rover
         moving = bool(r.key or r.playing)
@@ -180,6 +194,7 @@ class Console(QWidget):
             self.dock.setGeometry(0, self.content_height(), self.width(), self.dock.HEIGHT)
 
     def resizeEvent(self, event):
+        self.camera_rect = None
         self.layout_dock()
         if self.editing:
             self.layout_editor()
@@ -187,7 +202,18 @@ class Console(QWidget):
             self.layout_editor(self.hardware)
         super().resizeEvent(event)
 
+    def camera_changed(self):
+        # Qt coalesces update regions. Hidden video still runs its freshness checks.
+        if self.live is None:
+            self.update()
+        elif self.live_view == 'Monitor' and self.full != 'map':
+            if self.camera_rect is None:
+                self.update()
+            else:
+                self.update(self.camera_rect)
+
     def paintEvent(self, event):
+        started = time.monotonic()
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(BG))
         h = self.content_height()
@@ -199,13 +225,19 @@ class Console(QWidget):
         p.scale(self.scale, self.scale)
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing |
                          QPainter.RenderHint.SmoothPixmapTransform)
-        view = LiveView if self.live is not None else View
+        view = LiveView(p, self) if self.live is not None else View(p, self)
         if self.editing or self.hardware_open:
             self.zones = {}
-            view(p, self).header()
+            view.header()
+        elif (self.live is not None and self.live_view == 'Monitor' and self.full != 'map'
+              and self.camera_rect is not None and self.camera_rect.contains(event.rect())):
+            view.draw_camera()
+            view.draw_focus()
         else:
-            view(p, self).draw()
+            view.draw()
         p.end()
+        if self.live is not None:
+            self.live.timing.paint(time.monotonic() - started)
 
     def local(self, event):
         return (event.position() - self.offset)/self.scale
@@ -217,17 +249,22 @@ class Console(QWidget):
         return ''
 
     def release_drive(self):
+        active = self.controller.key if self.controller else self.rover.key
         if self.controller:
             self.controller.release()
         self.input = ''
         self.rover.release()
+        if active:
+            self.update()
 
     def drive(self, key, source):
         r = self.rover
         if self.controller and self.controller.armed and self.live_view=='Monitor' and not self.full:
             self.input = source
+            previous = self.controller.key
             self.controller.move(key)
-            self.update()
+            if self.controller.key != previous:
+                self.update()
             return
         if (self.live is None and r.manual and self.tab == 'Drive' and not self.popup and not self.full
                 and key in PROFILES):
@@ -256,7 +293,6 @@ class Console(QWidget):
             else:
                 key = 'S'
             self.drive(key, 'mouse')
-        self.update()
 
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
@@ -385,7 +421,6 @@ class Console(QWidget):
         if (not event.isAutoRepeat() and self.input == 'keyboard' and active
                 and event.key() == ord(active)):
             self.release_drive()
-            self.update()
 
     def event(self, event):
         if hasattr(self, 'rover'):
@@ -526,6 +561,8 @@ class Console(QWidget):
         self.log_offset = 0
         self.last_refresh = 0.
         self.camera_retry = 0.
+        self.panels.clear()
+        self.camera_rect = None
         self.live = Feed(self.host, self)
         self.set_profile(None)
         if self.editor:
@@ -575,6 +612,7 @@ class Console(QWidget):
         if self.dock and key == 'reconnect':
             self.live.close()
             self.camera.close()
+            self.panels.clear()
             self.live = Feed(self.host, self)
             self.live.tick(self.camera)
             self.camera.open()
@@ -605,6 +643,8 @@ class Console(QWidget):
             self.edit_mission(False)
             self.live.close()
             self.live = None
+            self.panels.clear()
+            self.camera_rect = None
             self.drop_hardware()
             if self.editor:
                 self.editor.rebuild()

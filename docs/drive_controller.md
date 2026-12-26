@@ -202,6 +202,13 @@ existing standstill and neutral exchange followed by fresh operator input.
 The video check is separate from the Pi command lease and does not control
 a ROS mission.
 
+For repeated manual timeouts, compare the [laptop and Pi timing columns](operator_console.md#manual-control-timing).
+The console transport measures elapsed Pi monotonic time from ticket issue
+to processing a manual request. It includes the maximum since the previous
+successful status send as the optional `drive.command_age_ms` field.
+The measurement runs after the gate handles each request and has no
+effect on acceptance, expiry or recovery. Older peers can omit or ignore it.
+
 For ROS, inspect **Sensors → Rover drive controller** or run
 `ros2 topic echo /safety/drive_state --once` in the container. Check the
 source, reason and wheel motion. Clear the cause, cancel any active goal or

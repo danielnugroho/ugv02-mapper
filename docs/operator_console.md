@@ -148,7 +148,8 @@ Read the message under the stick first. **Session → Connection log** records t
 
 | Message or symptom | Meaning and action |
 |---|---|
-| **Command timed out** | The rover received no valid renewal by its 500 ms deadline. Release the control, wait for **Drive armed** and give a fresh input. If bursts repeat about every 23 seconds, park and [check the Pi's Wi-Fi scans](operations.md#pi-wi-fi-and-command-timeouts). Other delays can produce the same message. |
+| **Command timed out** | The rover received no valid renewal by its 500 ms deadline. Release the control, wait for **Drive armed** and give a fresh input. For repeated pauses, park and [check the timing log](#manual-control-timing). For bursts about every 23 seconds, also [check the Pi's Wi-Fi scans](operations.md#pi-wi-fi-and-command-timeouts). |
+| **GUI delayed** | The laptop missed a whole command deadline between control checks. Release the input. Check for long dashboard redraws or other laptop load before resuming. |
 | **Stale command** in an older log | Earlier builds could overwrite the cause of a stop with this message. The current bridge ignores expired movement requests and preserves the reason for the stop. |
 | **Drive link delayed**, **Waiting for drive link** or **Drive link lost** | The GUI is waiting for control updates. It retries a dropped connection to the same bridge. If this persists, park and check SSH and `ugvsession status`. |
 | **Waiting for camera** | Manual drive needs a working stream. The viewer retries a failed connection, or use **Retry camera**. |
@@ -166,6 +167,32 @@ Read the message under the stick first. **Session → Connection log** records t
 The GUI normally renews control every 50 ms, including while idle. The **500 ms** clock starts when the rover issued the timestamp echoed by the last accepted command. It includes communication and processing in both directions. A delayed packet cannot extend its own deadline. The next motor tick at or after expiry commands zero. The **450 ms** check on local sensor readings is independent. A lost link can take time to detect, and physical stopping distance depends on the rover.
 
 After a pause, the same focused console can recover once the fault clears and the bridge confirms standstill and neutral input. It never replays the previous direction. Switching windows during the outage still disarms. The terminal program `wasd_teleop` has its own 0.6 s keyboard timeout and different stop keys.
+
+### Manual control timing
+
+If driving pauses repeatedly, park and disarm before opening **Session**.
+Find the file named in **Connection log** under `~/.local/state/ugv02/slam/`
+or `$XDG_STATE_HOME/ugv02/slam/`. Compare the pause time with `elapsed_s`
+in that [session CSV](#slam-performance). Check the neighbouring rows too,
+as a late status can arrive in the next sample.
+
+| Column | What to look for |
+|---|---|
+| `paint_mean_ms`, `paint_max_ms` | Average and slowest console repaint. Long paints consume time on the same thread that processes controls. |
+| `control_gap_max_ms` | Longest interval between GUI control checks while armed. Normally close to 50 ms. |
+| `write_gap_max_ms` | Longest gap between manual messages queued successfully to SSH while armed. This measures the laptop side only. |
+| `pi_command_age_max_ms` | Oldest returned command timestamp seen by the Pi, in milliseconds. This includes the outbound status, time on the laptop and the reply trip. It can include a request the rover rejected. |
+
+If paint time and both gaps rise together, check laptop load. If the
+laptop gaps stay near 50 ms while Pi ages rise, check the connection,
+SSH buffering and Pi load. A 300 ms old timestamp leaves only 200 ms
+for the next renewal. The peaks in one row may come from different
+commands, so avoid adding the columns together.
+
+Blank timing cells mean no measurement was available. The Pi age column
+requires an [updated and rebuilt rover package](operations.md#7-updating-the-rover-software)
+and a fresh launch. The existing `UGV_SLAM_LOG=0` option disables this
+recording too.
 
 ## Camera and map
 

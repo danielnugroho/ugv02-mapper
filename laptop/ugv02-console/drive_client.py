@@ -16,6 +16,7 @@ class DriveLink(QObject):
         self.key = self.problem = self.hold_reason = ''
         self.armed = self.neutral_sent = False
         self.pending = self.last = self.sent = 0.
+        self.last_write = None
         self.reported_ready = False
 
     def lost(self):
@@ -39,6 +40,7 @@ class DriveLink(QObject):
             self.hold('Drive link delayed')
         self.last = now
         self.state = state
+        self.ui.live.timing.command_age(state.get('command_age_ms'))
         self.link_timeout = positive('lease', state.get('lease', PROTECTION.command_timeout_s))
         if not state['armed']:
             if self.armed:
@@ -51,7 +53,7 @@ class DriveLink(QObject):
                 self.pending = 0.
                 self.armed = True
                 self.problem = ''
-                self.log('Drive armed by operator')
+                self.transition('Drive armed by operator')
             else:
                 self.pending = 0.
                 self.send('STOP')
@@ -62,7 +64,7 @@ class DriveLink(QObject):
             # Only the bridge's acknowledgement of NEUTRAL can reopen input.
             self.hold_reason = ''
             self.neutral_sent = False
-            self.log('Ready for a new direction')
+            self.transition('Ready for a new direction')
         if self.focus_issue():
             self.stop(self.focus_issue())
 
@@ -99,11 +101,18 @@ class DriveLink(QObject):
         if self.link.proc.bytesToWrite() > 512 and intent not in ('STOP', 'BRAKE'):
             return False
         self.sent = time.monotonic()
-        return self.link.send('drive', intent=intent)
+        if not self.link.send('drive', intent=intent):
+            return False
+        if self.armed:
+            self.ui.live.timing.write(self.sent-self.last_write if self.last_write is not None else 0.)
+            self.last_write = self.sent
+        return True
 
-    def log(self, reason):
+    def transition(self, reason):
         if self.ui.live:
             self.ui.live.log('Control',reason)
+        # Repeated paused status packets can arrive at the full control rate.
+        self.ui.update()
         print('UGV02 control · '+reason, flush=True)
 
     def arm(self):
@@ -119,11 +128,11 @@ class DriveLink(QObject):
         self.key = self.ui.input = ''
         if self.ui.pressed == 'stick':
             self.ui.pressed = ''
-        self.ui.update()
 
     def stop(self, reason='Stopped', notify=True):
         active = self.armed or self.pending
         self.armed = self.neutral_sent = False
+        self.last_write = None
         self.pending = 0.
         self.hold_reason = ''
         self.problem = reason
@@ -131,7 +140,7 @@ class DriveLink(QObject):
         if notify and self.last:
             self.send('STOP')
         if active:
-            self.log('Disarmed · '+reason)
+            self.transition('Disarmed · '+reason)
 
     def hold(self, reason, brake=True):
         if not self.armed:
@@ -140,7 +149,7 @@ class DriveLink(QObject):
         if not self.hold_reason:
             self.hold_reason = reason
             self.neutral_sent = False
-            self.log('Motion paused · '+reason)
+            self.transition('Motion paused · '+reason)
             if brake and self.last:
                 self.send('BRAKE')
 

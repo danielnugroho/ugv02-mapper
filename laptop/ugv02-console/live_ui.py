@@ -1,8 +1,7 @@
 """Live data, with optional manual controls only in a guarded drive session."""
-from math import cos, degrees, hypot, sin
+from math import ceil, cos, degrees, hypot, sin
 from types import SimpleNamespace
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPainter, QPolygonF
+from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF
 
 from ui import View, WIDTH
 from gui_config import GUI
@@ -44,35 +43,84 @@ class LiveView(View):
                                  stops=reported_stops(get('drive_state')),
                                  protection=reported_protection(get('drive_state')),
                                  front_block=False, rear_block=False)
-        self.online = bool(self.pack and self.host and get('scan') and not a.camera.issue)
+        self.grid, self.scan = get('grid'), get('scan')
+        self.online = bool(self.pack and self.host and self.scan and not a.camera.issue)
         self.graph = get('graph', [])
+
+    def cached(self, name, box, state, draw):
+        """Keep one rendered panel and its matching click targets per instrument."""
+        a = self.a
+        scale = a.scale * a.devicePixelRatioF()
+        key = (scale, box, state)
+        old, hover, image, zones = a.panels.get(name, (None, None, None, {}))
+        x, y, w, h = box
+        if old != key or (hover != self.hover and (hover in zones or self.hover in zones)):
+            # Include the antialiased border. Draw in the usual dashboard coordinates.
+            image = QImage(ceil((w+4)*scale), ceil((h+4)*scale), QImage.Format.Format_RGB32)
+            image.setDevicePixelRatio(scale)
+            image.fill(QColor(BG))
+            parent, targets = self.p, a.zones
+            self.p, a.zones = QPainter(image), {}
+            try:
+                self.p.setRenderHints(parent.renderHints())
+                self.p.translate(2-x, 2-y)
+                draw(*box)
+                zones = a.zones
+            finally:
+                self.p.end()
+                self.p, a.zones = parent, targets
+            a.panels[name] = (key, self.hover, image, zones)
+        self.p.drawImage(Pt(x-2, y-2), image)
+        a.zones.update(zones)
+
+    def draw_camera(self):
+        a = self.a
+        box = (20, 92, WIDTH-40, self.H-155) if a.full else (20, 92, 540, 459+(self.H-900)*.5)
+        bounds = self.p.worldTransform().mapRect(Rect(*box)).toAlignedRect()
+        a.camera_rect = bounds.adjusted(-2, -2, 2, 2)
+        # A partial repaint keeps every other panel's controls intact.
+        a.zones.pop('cam_live', None)
+        self.camera_panel(*box)
 
     def draw(self):
         a = self.a
         a.zones = {}
         self.rect(0, 0, WIDTH, self.H, 0, BG)
         self.header()
-        if a.full:
-            draw = self.camera_panel if a.full=='camera' else self.live_map
-            draw(20, 92, WIDTH-40, self.H-155)
+        if a.full == 'camera':
+            self.draw_camera()
+        elif a.full == 'map':
+            self.draw_map((20, 92, WIDTH-40, self.H-155))
         elif a.live_view == 'Monitor':
             top = 459 + (self.H-900)*.5
             bottom = 108+top
             h = self.H-63-bottom
-            self.camera_panel(20, 92, 540, top)
-            self.live_map(576, 92, 460, top)
+            self.draw_camera()
+            self.draw_map((576, 92, 460, top))
             if a.controller:
-                self.control_stick(1052, 92, 368, top)
+                c = a.controller
+                self.stick_reason = c.inhibit()
+                state = (c.armed, c.pending, c.key, c.problem, self.stick_reason, c.state.get('forward'))
+                self.cached('stick', (1052, 92, 368, top), state, self.control_stick)
+                self.measured_motion(1052, 92, 368, top)
             else:
-                self.motion(1052, 92, 368, top)
-            self.proximity(20, bottom, 540, h)
-            self.power(576, bottom, 460, h)
-            self.health(1052, bottom, 368, h)
+                self.cached('motion', (1052, 92, 368, top), (self.pose, self.ekf, self.wheel), self.motion)
+            r = self.r
+            near = (r.ranges, r.sonar, r.stops, r.protection, self.near_status())
+            self.cached('near', (20, bottom, 540, h), near, self.proximity)
+            power = (self.pack.get('v'), self.host.get('brain'), r.protection)
+            self.cached('power', (576, bottom, 460, h), power, self.power)
+            self.cached('health', (1052, bottom, 368, h),
+                        (self.host, tuple(self.f.history)), self.health)
         elif a.live_view == 'Sensors':
             self.sensors()
         else:
             self.session()
         self.footer()
+        self.draw_focus()
+
+    def draw_focus(self):
+        a = self.a
         if a.focus_id in a.zones:
             b = a.zones[a.focus_id][0].adjusted(-2, -2, 2, 2)
             self.rect(b.x(), b.y(), b.width(), b.height(), 8, None, BLUE, 1.5)
@@ -254,7 +302,7 @@ class LiveView(View):
     def control_stick(self,x,y,w,h):
         ctrl = self.a.controller
         cy = self.panel(x,y,w,h,'stick','Control stick')
-        why = ctrl.inhibit()
+        why = self.stick_reason
         if ctrl.armed:
             self.label(x+w-20,cy,'Space to disarm',13,SOFT,500,'right')
         else:
@@ -282,6 +330,8 @@ class LiveView(View):
         self.label(cx,y+h-97,info,14,color,500,'center',limit=332)
         self.line(x+20,y+h-72,x+w-20,y+h-72)
         self.line(cx,y+h-58,cx,y+h-15)
+
+    def measured_motion(self,x,y,w,h):
         for i,(label,unit) in enumerate((('Measured linear','m/s'),('Measured turn','rad/s'))):
             xx = x+22+i*w/2
             v = self.odom[3+i] if self.odom else None
@@ -324,13 +374,29 @@ class LiveView(View):
             n = self.label(xx-1,y+h-24,fmt(val),23,TEXT,600,mono=True,track=-.9)
             self.label(xx+n+7,y+h-23,unit,13,SOFT)
 
+    def draw_map(self, box):
+        a = self.a
+        frame = 'map' if self.grid or self.pose else 'odom' if self.odom else 'base_link'
+        if a.live_frame != frame:
+            a.live_center, a.live_frame = None, frame
+            a.zoom = 1.
+        if a.live_center is None:
+            if self.grid:
+                _, gw, gh, ox, oy, rot = self.grid
+                a.live_center = (ox+(gw*cos(rot)-gh*sin(rot))/2, oy+(gw*sin(rot)+gh*cos(rot))/2)
+            else:
+                pos = self.pose or self.odom
+                a.live_center = (pos[0], pos[1]) if pos else (0., 0.)
+        state = (self.grid, self.scan, self.pose, self.odom and self.odom[:3],
+                 tuple(self.f.track), self.slam.get('queue_max'),
+                 self.slam.get('pose_ms'), a.zoom, a.live_center, a.full)
+        self.cached('map', box, state, self.live_map)
+
     def live_map(self,x,y,w,h):
         a, f = self.a, self.f
-        grid, scan = f.get('grid'), f.get('scan')
-        if grid or self.pose:
-            frame, pos = 'map', self.pose
-        else:
-            frame, pos = ('odom', self.odom) if self.odom else ('base_link', None)
+        grid, scan = self.grid, self.scan
+        frame = a.live_frame
+        pos = self.pose if frame == 'map' else self.odom
         cy = self.panel(x,y,w,h,'map','SLAM map' if grid else 'LiDAR scan')
         self.expand(x+w-28,cy,'map')
         self.line(x+w-49,cy-10,x+w-49,cy+10,MID)
@@ -347,18 +413,11 @@ class LiveView(View):
         mx,my,mw,mh = x+1,y+54,w-2,h-124
         self.clip(mx,my,mw,mh)
         self.rect(mx,my,mw,mh,0,'#10161b')
-        if a.live_frame != frame:
-            a.live_center, a.live_frame = None, frame
-            a.zoom = 1.
         if grid:
             img, gw, gh, ox, oy, rot = grid
             bw, bh = abs(gw*cos(rot))+abs(gh*sin(rot)), abs(gh*cos(rot))+abs(gw*sin(rot))
-            center = ox+(gw*cos(rot)-gh*sin(rot))/2, oy+(gw*sin(rot)+gh*cos(rot))/2
         else:
-            center = (pos[0],pos[1]) if pos else (0.,0.)
             bw, bh = 9.,8.
-        if a.live_center is None:
-            a.live_center = center
         scale = min((mw-40)/max(bw,.1),(mh-24)/max(bh,.1))*a.zoom
         tx,ty = mx+mw/2-scale*a.live_center[0],my+mh/2+scale*a.live_center[1]
         a.map_transform = tx,ty,scale

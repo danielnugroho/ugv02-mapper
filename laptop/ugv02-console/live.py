@@ -14,7 +14,7 @@ from PyQt6.QtGui import QImage, QColor
 
 from model import elapsed
 from rover_config import DASHBOARD
-from slam_log import SlamLog, metrics
+from slam_log import SlamLog, Timing, metrics
 
 
 def source(filename):
@@ -165,6 +165,7 @@ class Feed(QObject):
         self.history = deque(maxlen=48)
         self.track = deque(maxlen=1600)
         self.slam_log = SlamLog()
+        self.timing = Timing(self.start)
         self.readers = {k:Reader(self,k) for k in ('ros', 'host')}
         self.last_state = {}
         self.verified = False
@@ -213,12 +214,16 @@ class Feed(QObject):
             self.values[k] = now-max(0., age), val
         if kind == 'ros' and 'slam' in data:
             report = self.values['slam'][1]
-            self.slam_log.record(self.seconds, report, self.get('ekf') or self.get('wheel'),
-                                 self.get('host', {}))
+            self.record(now, report)
             warning = report['queue_max']
             if warning and not self.last_state.get('queue'):
                 self.log('SLAM', f'Backlog reported · {warning} scans waiting. Pause to let SLAM catch up.')
             self.last_state['queue'] = bool(warning)
+
+    def record(self, now, report):
+        self.slam_log.record(now-self.start, report, self.get('ekf') or self.get('wheel'),
+                             self.get('host', {}), self.timing.summary(now))
+        self.timing = Timing(now)
 
     def get(self, key, default=None):
         entry = self.values.get(key)
@@ -236,6 +241,9 @@ class Feed(QObject):
 
     def tick(self, camera):
         now = time.monotonic()
+        # Keep the local evidence even when the ROS observer stops reporting.
+        if self.timing.ticks and now-self.timing.start >= 1.5:
+            self.record(now, {})
         if self.slam_log.error:
             if not self.last_state.get('csv_failed'):
                 self.log('SLAM', 'CSV unavailable · ' + self.slam_log.error)
@@ -261,6 +269,8 @@ class Feed(QObject):
             self.last_state[k] = state
 
     def close(self):
+        if self.timing.ticks or self.timing.writes:
+            self.record(time.monotonic(), {})
         for reader in self.readers.values():
             reader.close()
         self.slam_log.close()

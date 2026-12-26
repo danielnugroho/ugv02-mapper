@@ -401,3 +401,21 @@ no previous ROS setup).
   LiDAR, odometry and wheel status. Checked initial position, heading,
   tracking after motion, the save interlock and preservation of the source
   files. Physical mapping and localisation tests are still pending.
+
+### 2026-12-26 — Manual control and dashboard rendering
+
+- During a five-second burst of eight manual timeouts, the laptop GUI
+  thread used about 94% of one core. Status kept arriving near 20 Hz,
+  while relay counters suggested only about five outgoing writes per
+  second. The original session lacked individual paint timings.
+- Made camera updates local to the visible video panel and reused
+  unchanged map and instrument drawings. The same Qt thread now checks
+  manual input before dashboard work. Kept the 500 ms command deadline
+  and added [manual timing measurements](operator_console.md#manual-control-timing)
+  to the existing session CSV.
+- Compared with `ae194f5` using an offscreen keyboard drive, synthetic
+  10 fps video and changing sensor data. In a five-second sample, GUI
+  thread CPU fell from 49% to 32% of one core. In separate five-second
+  tests with full redraws forced to take at least 100 or 130 ms, the
+  previous build paused seven times at each setting. The updated build
+  had no timeouts in either run. Physical driving still needs verification.

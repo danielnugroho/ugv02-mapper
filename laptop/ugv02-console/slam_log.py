@@ -1,4 +1,4 @@
-"""Local numeric SLAM diagnostics. Never wait for disk in the drive loop."""
+"""Local numeric SLAM and console diagnostics. Never wait for disk in the drive loop."""
 import csv
 from datetime import datetime
 import math
@@ -13,7 +13,44 @@ FIELDS = ('observer_s', 'window_s', 'scan_hz', 'scan_ms', 'pose_hz', 'pose_ms',
           'tf_fallbacks', 'tf_misses', 'queue_warnings', 'queue_max', 'queue_peak')
 HOST = ('cpu', 'temp', 'clock', 'rail', 'flags')
 HEADER = ('elapsed_s', *FIELDS, 'linear_m_s', 'angular_rad_s',
-          'cpu_pct', 'temp_c', 'clock_mhz', 'rail_v', 'flags', 'dropped_rows')
+          'cpu_pct', 'temp_c', 'clock_mhz', 'rail_v', 'flags', 'dropped_rows',
+          'gui_window_s', 'gui_paints', 'paint_mean_ms', 'paint_max_ms',
+          'control_ticks', 'control_gap_max_ms', 'drive_writes', 'write_gap_max_ms',
+          'pi_command_age_max_ms')
+
+
+class Timing:
+    """One window of GUI-thread counters. No per-frame history or clock sync."""
+    def __init__(self, start):
+        self.start = start
+        self.paints = self.ticks = self.writes = 0
+        self.paint_sum = self.paint_max = self.control_gap = self.write_gap = 0.
+        self.pi_age = None
+
+    def paint(self, duration):
+        self.paints += 1
+        self.paint_sum += duration
+        self.paint_max = max(self.paint_max, duration)
+
+    def control(self, gap):
+        self.ticks += 1
+        self.control_gap = max(self.control_gap, gap)
+
+    def write(self, gap):
+        self.writes += 1
+        self.write_gap = max(self.write_gap, gap)
+
+    def command_age(self, ms):
+        if type(ms) is int and 0 <= ms <= 2**31 - 1:
+            self.pi_age = max(self.pi_age or 0, ms)
+
+    def summary(self, now):
+        return (round(now - self.start, 3), self.paints,
+                round(1000*self.paint_sum/self.paints, 2) if self.paints else None,
+                round(1000*self.paint_max, 2) if self.paints else None,
+                self.ticks, round(1000*self.control_gap, 2) if self.ticks else None,
+                self.writes, round(1000*self.write_gap, 2) if self.write_gap else None,
+                self.pi_age)
 
 
 def metrics(data):
@@ -36,7 +73,7 @@ class SlamLog:
         self.pending = queue.Queue(maxsize=32)
         self.done = threading.Event()
 
-    def record(self, seconds, stats, odom, host):
+    def record(self, seconds, stats, odom, host, timing):
         if not self.enabled or self.error or self.done.is_set():
             return
         if self.worker is None:
@@ -47,8 +84,8 @@ class SlamLog:
                 self.error, self.worker = str(exc), None
                 return
         motion = odom[3:5] if odom and len(odom) >= 5 else (None, None)
-        row = (round(seconds, 3), *(stats[k] for k in FIELDS), *motion,
-               *(host.get(k) for k in HOST), self.dropped)
+        row = (round(seconds, 3), *(stats.get(k) for k in FIELDS), *motion,
+               *(host.get(k) for k in HOST), self.dropped, *timing)
         try:
             self.pending.put_nowait(row)
         except queue.Full:
