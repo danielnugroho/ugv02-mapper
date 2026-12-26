@@ -71,12 +71,10 @@ slam_toolbox:
     # =========================================================================
     # 4. MAP CONTINUITY — Load a previously saved map to continue
     # =========================================================================
-    # Uncomment to resume mapping from a serialized posegraph.
-    # The filename should NOT include the .posegraph extension.
-    #
-    # map_file_name: /root/ros2_ws/maps/my_building_graph
-    # map_start_pose: [0.0, 0.0, 0.0]
-    # map_start_at_dock: true
+    # The console supplies map_file_name and map_start_pose [x, y, yaw]
+    # for this launch only. Both mapping modes use the synchronous node.
+    # Localisation uses localization_slam_toolbox_node and the saved graph.
+    # Keep the default launch free of a fixed map or starting position.
 
     # =========================================================================
     # 5. SCAN INTAKE — How scans enter the SLAM pipeline

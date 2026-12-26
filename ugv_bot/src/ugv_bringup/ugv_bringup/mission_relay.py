@@ -38,10 +38,18 @@ def relay(sock):
 if __name__ == '__main__':
     try:
         args = sys.argv[1:]
+        selection = None
+        if len(args) >= 2 and args[-2] == '--slam':
+            if '--start' not in args[:-2] or len(args[-1]) > 512:
+                raise ValueError('Map selection requires a new launch.')
+            selection = json.loads(args[-1])
+            if not isinstance(selection, dict):
+                raise ValueError('Invalid map selection.')
+            args = args[:-2]
         if any(arg not in ('--start', '--manual') for arg in args):
             raise ValueError('Invalid console relay options')
         mode = 'manual' if '--manual' in args else 'mission'
-        with connect('--start' in args, SOCKET, mode) as connection:
+        with connect('--start' in args, SOCKET, mode, selection) as connection:
             relay(connection)
     except Exception as exc:
         print(json.dumps({'error': str(exc)}), flush=True)

@@ -388,3 +388,16 @@ no previous ROS setup).
   50–200 ms of simulated delay in wheel feedback. The original profile
   took 12 motor writes to ramp down from 0.30 m/s forward and six from
   0.15 m/s in reverse. Physical testing remains outstanding.
+
+### 2026-12-26 — Saved maps and initial pose
+
+- Added [New map, Continue mapping and Localisation only](operator_console.md#choose-a-map)
+  to fresh console launches. The operator sets position and heading on the
+  saved map or selects the original start. Reconnecting preserves the session.
+- Added **Session → Save map** for parked, disarmed mapping sessions.
+  The Pi stores each occupancy grid with its SLAM graph in the persistent
+  source mount. Each save uses a new name and leaves older versions intact.
+- Verified both reload modes with Jazzy SLAM Toolbox 2.8.5 and simulated
+  LiDAR, odometry and wheel status. Checked initial position, heading,
+  tracking after motion, the save interlock and preservation of the source
+  files. Physical mapping and localisation tests are still pending.

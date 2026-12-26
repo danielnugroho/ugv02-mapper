@@ -41,12 +41,52 @@ for a portable console.
 
 The controller runs inside the installed rover package. Update both ends together. [Drive modes and safety checks](drive_controller.md) covers the onboard logic and ROS recovery.
 
+### Choose a map
+
+With the shared launch stopped, run `ugvsession drive`. **Start a map session**
+offers three choices. The same choices appear with `ugvsession gui missions --live`.
+
+| Mode | When to use it | What gets saved |
+|---|---|---|
+| **New map** | First survey. The starting position becomes (0, 0) and the front points along +X. | Use **Session → Save map** to keep the survey. |
+| **Continue mapping** | Return to a survey to add rooms or improve coverage. | Save the extended map under a new name. The original stays available. |
+| **Localisation only** | Drive or run Nav2 missions against a finished map. | SLAM tracks the rover against the saved graph. Saving is disabled. |
+
+For either saved-map mode, select a name from the list, then set the starting pose.
+
+1. Find the rover's **actual** location on the preview. Scroll to zoom,
+   right-drag to pan and use **Fit** to restore the full map.
+2. Press on clear floor at the centre of the rover, drag towards its front
+   and release. The green arrow shows the heading. The readout uses metres
+   and a clockwise bearing from +X, the same convention as mission goals.
+   Right is 0°, down is 90°, left is 180° and up is 270°. Drag again to correct it.
+   The centre must be in a known free cell. Check clearance for the whole chassis.
+3. If the rover is at the original survey start, facing the original direction,
+   **Use origin · 0°** sets both values. The blue cross marks that origin.
+4. Choose **Start session**. Keep the rover parked until **Monitor** shows
+   the expected map, position and heading. Check that live LiDAR points
+   line up with the walls before arming or sending a goal. SLAM refines your
+   estimate using scans. A wrong room or heading can still produce a poor match,
+   especially in similar corridors. If it looks wrong, leave the drive locked,
+   [end the shared launch](#save-and-finish) and restart with a corrected pose.
+
+![Localisation only selected on the simulated workshop map with a green starting arrow](console-previews/map-start.png)
+
+*Simulated workshop example. The rover centre is at (1.22, 1.40) m,
+facing 315° clockwise from +X. The blue cross is the survey origin.*
+
+**Session** shows the active mode and source map. Reopening the console joins
+the current launch without asking for a new pose. Changing control, reconnecting
+feeds and closing the window all preserve that launch. To switch maps or modes,
+save any work, close the console, run `ugvsession stop` and reopen `ugvsession drive`.
+The viewer (`ugvsession live`) remains read-only.
+
 ### First manual drive
 
 1. Check the chassis and Pi supplies. For a first test after changes, secure the chassis with the tracks off the ground. Check the area in front of and behind the rover.
 2. In a workstation terminal, run `ugvsession status` to check SSH access and the current launch. Unlock the SSH agent locally if necessary.
 3. If a standard ROS launch is active, use `ugvsession live` to observe it. To switch to manual mode, park, save any map you need, coordinate with other operators and run `ugvsession stop` first. Stopping the launch clears unsaved SLAM state.
-4. Run `ugvsession drive`. Pre-flight starts the container if needed. Wait for live video, fresh safety readings and standstill. Focus **Monitor**, click **Arm drive** and wait for **Drive armed**. Arming alone requests zero motion.
+4. Run `ugvsession drive`. Pre-flight starts the container if needed. For a first survey, choose **New map → Start session**. Wait for live video, fresh safety readings and standstill. Focus **Monitor**, click **Arm drive** and wait for **Drive armed**. Arming alone requests zero motion.
 5. Try a short **W** press. Check that the wheels ramp down on release. Test **Space** before driving on the ground.
 
 Only one console can drive. Use `ugvsession live` for additional viewers. The [onboard controller](drive_controller.md) in manual mode rejects other ROS velocity commands, including Nav2 and missions. Quit other teleop publishers even if idle. Use [Mission control](#switch-control-without-losing-the-map) in the same window for GUI execution, or `ugvsession --no-teleop` for terminal missions.
@@ -120,6 +160,8 @@ Read the message under the stick first. **Session → Connection log** records t
 | **Low voltage** or **Throttled** in Rover health | Pi supply and clock warnings are advisory. They do not pause motion or require rearming. Check the Pi supply if they recur. |
 | **Chassis battery low**, **Pi thermal limit** or **Waiting for Pi health** | Motion is paused. Park and check the chassis battery, Pi temperature or health feed as indicated. |
 | **No shared console socket** or missing `ugv_bringup.mission_relay` | Check `ugvsession status`. Save the map before stopping a different launch. [Update the Pi and rebuild](operations.md#7-updating-the-rover-software), then run `ugvsession drive`. |
+| **Could not confirm the map request** | Check SSH and the installed Pi package, then use **Refresh** at startup. If a save lost its acknowledgement, keep the session open and save again under a new name. |
+| **A session already started** | A launch began while you were choosing a map. Reopen the console and check **Session** for the active map. |
 
 The GUI normally renews control every 50 ms, including while idle. The **500 ms** clock starts when the rover issued the timestamp echoed by the last accepted command. It includes communication and processing in both directions. A delayed packet cannot extend its own deadline. The next motor tick at or after expiry commands zero. The **450 ms** check on local sensor readings is independent. A lost link can take time to detect, and physical stopping distance depends on the rover.
 
@@ -426,7 +468,8 @@ map before starting. A bearing requests an orientation. The existing
 Nav2 goal checker allows 0.25 m position error and 6.28 radians of yaw
 error. It can accept a different heading. Check the actual pose before
 any following relative movement, for example by inserting `W:0` between
-a goal and a relative step. A fresh launch does not restore an old map.
+a goal and a relative step. To reuse coordinates from a previous survey,
+[load that map and check the starting pose](#choose-a-map) first.
 
 ### Nav2 recovery
 
@@ -444,11 +487,16 @@ requires intervention.
 ## Save and finish
 
 1. Park and verify standstill. For manual driving, release the control and press **Space**. For a mission, use **Abort** or wait for **Completed**. Closing the window can leave an independent mission running.
-2. If you need the map, open a container shell from the workstation while SLAM is still running.
-
-   ```bash
-   ssh -t "${UGV_USER:-$USER}@${UGV_HOST:-ugv02.local}" docker exec -it ugv_brain bash
-   ```
-
-   In that shell, run `savemap` for the occupancy map and `savegraph` for the SLAM pose graph. Check both results. The aliases use fixed names under `/root/ros2_ws/maps/`. Back up previous files before reusing those names and copy saved maps out before recreating the container. Type `exit` to return to the workstation.
+2. In either mapping mode, wait for [SLAM to catch up](#slam-performance).
+   Open **Session → Save map** while the launch is running. Use a new name
+   such as `Ground floor 1`. Use up to 48 English letters, digits, spaces,
+   hyphens or underscores, starting with a letter or digit. Keep the rover
+   parked until **Saved map and pose graph** appears in the connection log.
+   If saving fails, check the message and retry before stopping. A paused
+   mission also allows a snapshot once the wheels and Nav2 have stopped.
 3. Close the GUI. To leave the current map running, stop here. To end the shared launch, confirm other users are finished, run `ugvsession stop` on the workstation and verify with `ugvsession status`. The Pi remains powered on. For a full power-down, follow the [shutdown procedure](operations.md#9-shut-down).
+
+Each [named snapshot](operations.md#4-mapping-slam) stays on that Pi across
+container recreation. The GUI lists its own snapshots. Legacy `savemap` and
+`savegraph` exports remain separate. A map contains no mission plan or
+progress. Changes after the last successful save are lost when SLAM stops.

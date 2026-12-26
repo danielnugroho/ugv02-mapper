@@ -110,15 +110,31 @@ a time** and close it before starting a mission or Nav2 goal.
 
 ## 4. Mapping (SLAM)
 
-In manual GUI mode, the SLAM map appears on **Monitor**. Allow about
+With `ugvsession drive`, [choose a map](operator_console.md#choose-a-map)
+at startup. Use **New map** for a survey, **Continue mapping** to extend a
+saved map or **Localisation only** to navigate against a saved map. For
+either saved mode, select the starting position and heading in the GUI.
+Check **Monitor** for agreement between the live scan and the walls. Allow about
 three seconds for a fresh occupancy grid after mapping new space. The
 live LiDAR overlay and position can update between grid rebuilds.
 If the points move away from existing walls, check the
 [SLAM timing and queue indicators](operator_console.md#slam-performance).
-Before saving, wait for any backlog to drain and for a new grid to appear. Follow
-[Save and finish](operator_console.md#save-and-finish) to save it from a
-container shell before stopping the launch. For the standard session, use
-the following procedure.
+Before saving, park and wait for any backlog to drain and for a new grid
+to appear. Use [Session → Save map](operator_console.md#save-and-finish)
+and check the connection log for success before stopping the launch.
+
+The console saves each version in its own directory under
+`/root/ros2_ws/src/.ugv02-maps/` in `ugv_brain`. The Pi stores that directory
+in the checkout at `ugv_bot/src/.ugv02-maps/`. Rebuilding or recreating the
+container keeps the files. Git ignores them. Back up the **whole directory**
+before replacing the checkout or storage. Each named folder contains
+`map.yaml`, `map.pgm`, `graph.posegraph`, `graph.data` and `manifest.json`.
+The image provides the preview. SLAM needs the graph and scan data to
+resume. Keep all five files together and unchanged.
+
+For a **terminal session**, the existing shell aliases still save separate
+exports under `/root/ros2_ws/maps/`. These files are local to the container
+and do not appear in the GUI map list.
 
 1. Start `ugvsession` (SLAM mode). In RViz the map grows as you drive.
 2. Drive slowly, close loops (return to known places) so SLAM can correct drift.

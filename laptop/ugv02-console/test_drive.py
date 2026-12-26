@@ -358,6 +358,23 @@ class LocalControls(unittest.TestCase):
         self.assertEqual(self.out[-1],'STOP')
         QTest.keyRelease(self.w,Qt.Key.Key_W)
 
+    def test_session_save_only_with_fresh_permission(self):
+        self.w.action('Session')
+        self.w.repaint()
+        self.assertNotIn('save_map', self.w.zones)
+        state = dict(slam=dict(mode='continue', name='Room 1'), can_save_map=True)
+        self.w.live.values['drive_state'] = (time.monotonic(), state)
+        self.w.repaint()
+        self.assertIn('save_map', self.w.zones)
+        with patch('map_ui.MapDialog') as dialog:
+            self.w.action('save_map')
+            dialog.assert_called_once_with(self.w, saving=True)
+            self.w.live.values['drive_state'] = (time.monotonic()-3, state)
+            self.w.repaint()
+            self.assertNotIn('save_map', self.w.zones)
+            self.w.action('save_map')
+            self.assertEqual(dialog.call_count, 1)
+
     def test_no_uploaded_controller_or_laptop_power_gate(self):
         import json
         transport = MissionLink(self.w, manual=True)

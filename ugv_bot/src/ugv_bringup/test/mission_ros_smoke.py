@@ -127,6 +127,10 @@ def main():
     try:
         until(lambda: status.get('state') == 'idle' and not status['inhibit'])
         assert not bridge.gate.armed
+        assert runtime.can_save_map(time.monotonic())
+        runtime.slam['mode'] = 'localize'
+        assert not runtime.can_save_map(time.monotonic())
+        runtime.slam['mode'] = 'continue'
         send('stage', plan=dict(radio='supervised', failure='pause',
                                 steps=[['G',1.,2.,90.], ['D',.5], ['G',0.,0.]]))
         until(lambda: status['state'] == 'ready' and not status['inhibit'])
@@ -138,6 +142,7 @@ def main():
         assert math.isclose(first.pose.orientation.z, -math.sqrt(.5))
         publish = True
         until(lambda: bridge.ramped_linear > 0. and status['state']=='running')
+        assert not runtime.can_save_map(time.monotonic())
         send('manual')
         until(lambda: len(cancels)==1 and status.get('switching')=='manual')
         assert not bridge.gate.armed and bridge.ramped_linear == 0.
@@ -146,8 +151,10 @@ def main():
         pending[0].set_result('cancel')
         until(lambda: status['mode']=='manual' and status['drive']['ready'])
         assert not status['drive']['armed'] and status['state']=='paused'
+        assert runtime.can_save_map(time.monotonic())
         send('drive', intent='ARM')
         until(lambda: status['drive']['armed'])
+        assert not runtime.can_save_map(time.monotonic())
         send('drive', intent='W')
         until(lambda: bridge.ramped_linear > 0.)
         send('mission')

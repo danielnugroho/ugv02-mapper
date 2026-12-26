@@ -48,3 +48,6 @@ UGV02_SOP.html
 
 # Private onboard hardware profiles (Docker source mount)
 ugv_bot/src/.ugv02-profiles/
+
+# Private onboard SLAM snapshots (Docker source mount)
+ugv_bot/src/.ugv02-maps/

@@ -28,6 +28,7 @@ class Console(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.host = host
+        self.slam_choice = None
         self.live = None
         self.live_view = 'Monitor'
         self.camera_retry = 0.
@@ -564,6 +565,13 @@ class Console(QWidget):
             self.setMinimumSize(960, 570)
 
     def live_action(self, key):
+        if key == 'save_map':
+            from map_ui import MapDialog, can_save
+            if can_save(self):
+                dialog = MapDialog(self, saving=True)
+                dialog.exec()
+                dialog.deleteLater()
+            return
         if self.dock and key == 'reconnect':
             self.live.close()
             self.camera.close()
@@ -661,10 +669,14 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName('UGV02 console')
     console = Console(os.environ.get('UGV_HOST') or 'ugv02.local')
-    if '--missions' in sys.argv and '--live' in sys.argv:
-        console.connect_missions(start=True)
-    elif '--drive' in sys.argv:
-        console.connect_live(manual=True, start=True)
+    if '--drive' in sys.argv or ('--missions' in sys.argv and '--live' in sys.argv):
+        from map_ui import MapDialog
+        chooser = MapDialog(console)
+        if not chooser.exec():
+            return 0
+        console.slam_choice = chooser.selection
+        chooser.deleteLater()
+        console.connect_missions(start=console.slam_choice is not None, manual='--drive' in sys.argv)
     elif '--live' in sys.argv:
         console.connect_live()
     elif '--missions' in sys.argv:

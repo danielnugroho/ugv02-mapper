@@ -68,7 +68,9 @@ Author: Daniel Nugroho
 Date: 21 February 2026
 """
 
+import json
 import os
+from ugv_bringup.map_store import SELECTION, slam_settings
 from ugv_bringup.rover_config import ROVER_PARAMS
 from launch import LaunchDescription
 from nav2_common.launch import RewrittenYaml
@@ -125,6 +127,8 @@ def generate_launch_description():
     urdf_file = os.path.join(pkg_path, 'urdf', 'ugv02.urdf')
     ekf_config = os.path.join(pkg_path, 'config', 'ekf.yaml')
     slam_config = os.path.join(pkg_path, 'config', 'slam_toolbox_online_sync.yaml')
+    choice = json.loads(os.environ[SELECTION]) if SELECTION in os.environ else {'mode': 'new'}
+    slam_executable, slam_params = slam_settings(choice)
     rover_config = os.path.join(pkg_path, 'config', 'rover_params.yaml')
     # Pin one version before any nodes start, including delayed Nav2 nodes.
     bridge_params, nav_params, profile_env = launch_settings(Library(FOLDER).selected())
@@ -143,12 +147,13 @@ def generate_launch_description():
 
     slam_toolbox_node = LifecycleNode(
         package='slam_toolbox',
-        executable='sync_slam_toolbox_node',    # Process accepted scans in order
+        executable=slam_executable,
         name='slam_toolbox',
         output='screen',
         namespace='',
         parameters=[
             slam_config,
+            slam_params,
             {'use_sim_time': False},
             {'check_min_dist_and_heading_precisely': ParameterValue(
                 LaunchConfiguration('slam_precise_motion_check'), value_type=bool)},

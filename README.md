@@ -107,8 +107,12 @@ live camera, map and controls. With Python 3.10+, PyQt6 and PyYAML installed,
 ![Offline simulator showing the camera, map, stick, proximity, batteries and Pi health](docs/console-previews/drive.png)
 
 For live driving, use a [matching Pi controller](docs/operations.md#7-updating-the-rover-software).
-`ugvsession drive` starts the container if needed. A new session opens
-locked. Rejoining keeps the current mode and plan. Use **Missions** to
+`ugvsession drive` starts the container if needed. On a fresh launch,
+[choose a map](docs/operator_console.md#choose-a-map) with **New map**,
+**Continue mapping** or **Localisation only**. Drag on a saved map to set
+the starting position and heading. The drive starts locked. Park and use
+**Session → Save map** to keep a named copy on the Pi.
+Rejoining keeps the current map, mode and plan. Use **Missions** to
 view the plan and **Mission control** to [run it](docs/operator_console.md#run-a-managed-mission).
 **Take manual control** lets you reposition without restarting SLAM.
 Open **Hardware** to [tune a different chassis](docs/hardware_profiles.md).

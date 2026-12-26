@@ -128,7 +128,9 @@ your checkout. The alias follows launcher updates when you pull the repository.
 | `ugvsession status` | Read rover health and launch state without starting the container. |
 | `ugvsession stop` | Stop the shared ROS launch for everyone. Save the map first. The Pi stays on. |
 
-`ugvsession drive` starts the container if needed. In the shared console, select
+`ugvsession drive` starts the container if needed. On a fresh launch,
+[choose a map and starting pose](operator_console.md#choose-a-map).
+Reconnecting keeps the active map. In the shared console, select
 **Missions** to open the editor and **Mission control** to run a plan. To
 practise, open **Missions** in `ugvsession sim`. See the
 [operator guide](operator_console.md) for handover and shutdown.

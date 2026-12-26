@@ -58,6 +58,8 @@ class MissionLink(QObject):
             command += ' --start'
             if self.initial_manual:
                 command += ' --manual'
+            if self.ui.slam_choice is not None:
+                command += ' --slam ' + shlex.quote(json.dumps(self.ui.slam_choice, allow_nan=False))
         args.append(shlex.join(['docker','exec','-i','ugv_brain','bash','-c',command]))
         proc = self.proc = QProcess(self)
         proc.readyReadStandardOutput.connect(lambda: self.read(proc))
@@ -126,6 +128,9 @@ class MissionLink(QObject):
     def accept(self, packet):
         if packet.get('error') and 'version' not in packet:
             self.error = str(packet['error'])
+            if self.ui.slam_choice is not None and not self.status:
+                # A rejected startup must not silently retry into a different map.
+                self.closed = True
             return
         if (packet['version'] != VERSION or type(packet['ticket']) is not int or
                 type(packet['epoch']) is not int or not isinstance(packet['revision'], str)

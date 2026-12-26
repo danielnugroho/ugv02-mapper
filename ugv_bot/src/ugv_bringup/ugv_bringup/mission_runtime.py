@@ -3,7 +3,9 @@
 The bridge's existing single-threaded executor owns all transitions. There
 are no sleeps, spin-until-complete calls or blocking action waits here.
 """
+import json
 import math
+import os
 import time
 
 from action_msgs.msg import GoalStatus, GoalStatusArray
@@ -15,6 +17,7 @@ from rclpy.qos import qos_profile_action_status_default
 from tf2_ros import Buffer, TransformListener, TransformException
 
 from .drive_policy import NAV2_SERVERS, SENSORS
+from .map_store import SELECTION
 from .mission_supervisor import Supervisor
 from .mission_transport import MissionSocket
 from .utils import constants as c
@@ -24,6 +27,7 @@ from .utils.math_helpers import euler_to_quaternion, yaw_from_quaternion
 class MissionRuntime:
     def __init__(self, node):
         self.node, self.gate = node, node.gate
+        self.slam = json.loads(os.environ[SELECTION]) if SELECTION in os.environ else {'mode': 'new'}
         self.pose = self.odom_time = None
         self.handle = self.remaining = self.result = None
         self.sending = self.cancelling = self.cancel_sent = False
@@ -100,6 +104,12 @@ class MissionRuntime:
 
     def still(self, now):
         return not self.gate.ramp_direction and self.gate.get('moving', now) is False
+
+    def can_save_map(self, now):
+        s = self.supervisor
+        return (self.slam['mode'] in ('new', 'continue') and not self.gate.armed
+                and not s.switching and s.state in ('idle', 'ready', 'paused', 'completed', 'aborted')
+                and not self.foreign and not self.nav_busy and self.still(now))
 
     def fault(self, nav, now):
         g = self.gate

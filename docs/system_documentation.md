@@ -223,6 +223,7 @@ ugv_bot/src/ugv_bringup/
 │   ├── wasd_teleop.py       Keyboard teleop
 │   ├── ugv_dashboard.py     Curses dashboard (runs on the rover: reads INA219, vcgencmd)
 │   ├── mission_executor.py  D:/T:/G:/P:/S:/W:/R: missions
+│   ├── map_store.py         Named snapshots, preview and SLAM launch settings
 │   ├── square_test.py, straight_test.py   Calibration tools
 │   ├── odometry_mover.py    Older odometry-driven mover (not registered in setup.py)
 │   ├── drivers/ina219.py    INA219 driver (0x41)
@@ -246,7 +247,7 @@ ugv_bot/src/ugv_bringup/
 | `mission_executor` | Mission files | see [mission_executor_reference.md](mission_executor_reference.md) |
 | `robot_state_publisher` | URDF → TF | |
 | `ekf_filter_node` | robot_localization EKF | `ekf.yaml` |
-| `slam_toolbox` (sync) | `/map`, map→odom | `slam_toolbox_online_sync.yaml` |
+| `slam_toolbox` | `/map`, map→odom | `slam_toolbox_online_sync.yaml` and launch-specific map settings |
 | Nav2 servers | controller, planner, behavior, bt_navigator, waypoint_follower + lifecycle manager | `nav2_params.yaml` |
 | `mediamtx_service` | Camera streaming (ExecuteProcess) | `/root/mediamtx.yml` |
 
@@ -311,7 +312,7 @@ does the network adjustment.
 
 ## 6. SLAM
 
-SLAM Toolbox runs `sync_slam_toolbox_node` with the
+New and continued surveys run `sync_slam_toolbox_node` with the
 [synchronous configuration](../ugv_bot/src/ugv_bringup/config/slam_toolbox_online_sync.yaml).
 It processes accepted scans in order. The mapper considers every second
 scan before motion filtering. Laser safety receives the full ~10 Hz
@@ -339,9 +340,22 @@ the A/B mapping test in [roadmap.md](roadmap.md) decides.
 SLAM Toolbox is a LifecycleNode. The launch file sends configure, then
 activate on reaching "inactive" (§10.10).
 
-Saving maps (inside the container): `savemap` →
-`/root/ros2_ws/maps/ugv02_map.{pgm,yaml}`; `savegraph` → serialised pose
-graph. Copy them out of the container afterwards (§4.1).
+The [console map selector](operator_console.md#choose-a-map) passes a
+per-launch `UGV02_SLAM` selection to the installed relay. The default
+terminal launch starts a fresh survey. **Continue mapping** loads the
+saved graph into the synchronous mapper. **Localisation only** runs
+`localization_slam_toolbox_node` with `mode: localization`. Both receive
+`map_file_name` without an extension and `map_start_pose` as [x, y,
+counterclockwise yaw] in metres and radians. SLAM Toolbox continues
+to supply `/map` and map→odom for Nav2 in all three modes.
+
+[Map storage](../ugv_bot/src/ugv_bringup/ugv_bringup/map_store.py) runs in
+a separate process on the Pi. It checks fresh `/safety/drive_state`,
+waits for a new `/map` and calls `/slam_toolbox/serialize_map`. It writes
+the occupancy grid and graph into a temporary folder and publishes the
+named folder once all files are present. File hashes are checked before
+preview and launch. [Storage and backup](operations.md#4-mapping-slam)
+covers the persistent GUI library and the separate terminal exports.
 
 ---
 
@@ -566,9 +580,10 @@ serial_bridge publishes 1e6 variance for z/roll/pitch. RViz draws that as a
 km-sized ellipsoid that tints the whole scene yellow. Covariance drawing is
 off in the shipped `.rviz` layouts.
 
-### 10.16 (new) Container is not self-starting, maps are container-local
+### 10.16 Container startup and map storage
 No `restart:` policy in compose; after a reboot start it (`ugvsession` does).
 Maps saved under `/root/ros2_ws/maps` vanish if the container is recreated.
+Named GUI maps persist in the Pi source mount under `.ugv02-maps`.
 
 ### 10.17 (new) Firewall on workstations
 Ubuntu's `ufw` blocks DDS. Allow UDP 7400–7700 from the LAN subnet.

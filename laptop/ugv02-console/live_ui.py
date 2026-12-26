@@ -519,10 +519,20 @@ class LiveView(View):
             self.label(41,b,label,14,SOFT)
             self.status(438,b,'Receiving' if ok else 'Waiting',MINT if ok else AMBER)
         self.line(41,355,439,355)
-        self.button(41,376,397,40,'reconnect','Reconnect feeds','replay')
-        self.label(41,441,'Disconnecting leaves the rover launch running.',14,SOFT)
-        self.label(41,465,'Return to Monitor to arm the drive.' if a.controller else
-                   'Check the live mission controls below.' if a.mission_link else 'No velocity or goal commands are sent.',14,SOFT)
+        if a.mission_link:
+            from map_ui import MODES, can_save
+            slam = (f.get('drive_state') or {}).get('slam') or {}
+            mode = MODES.get(slam.get('mode'), 'Waiting for map status')
+            self.button(41,376,193,40,'reconnect','Reconnect feeds','replay')
+            self.button(244,376,194,40,'save_map','Save map…','map',enabled=can_save(a))
+            self.label(41,441,'  ·  '.join(filter(None, (mode, slam.get('name')))),14,TEXT,600,limit=395)
+            hint = ('Fixed map. Disconnecting leaves the launch running.' if slam.get('mode') == 'localize'
+                    else 'Park, disarm and pause any mission to save.')
+            self.label(41,465,hint,14,SOFT)
+        else:
+            self.button(41,376,397,40,'reconnect','Reconnect feeds','replay')
+            self.label(41,441,'Disconnecting leaves the rover launch running.',14,SOFT)
+            self.label(41,465,'No velocity or goal commands are sent.',14,SOFT)
         flag = dev.get('flags')
         sync = dev.get('sync') or ''
         if ' seconds ' in sync:

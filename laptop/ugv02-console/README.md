@@ -40,6 +40,18 @@ See [compatibility and terminal tools](../../docs/laptop_setup.md#compatibility-
 for the previous commands. The launcher tests run offline from the repository
 root with `python3 -B -m unittest laptop/test_ugvsession.py`.
 
+## Map sessions
+
+On a fresh `ugvsession drive` launch, [choose a map](../../docs/operator_console.md#choose-a-map).
+**New map** starts a survey. **Continue mapping** extends a saved survey.
+**Localisation only** uses a fixed reference. For either saved-map mode,
+drag from the rover centre towards its front to set the initial pose, or
+use **Use origin · 0°** at the original survey start. Verify scan alignment
+on **Monitor** before driving. **Session → Save map** stores a new named
+copy on the connected Pi while parked and disarmed in a mapping mode.
+Reconnecting keeps the current session. Update the Pi package and console
+together for this workflow.
+
 ## Mission editor
 
 Open **Hardware** to [manage chassis profiles](../../docs/hardware_profiles.md).
@@ -309,7 +321,7 @@ The [standard launcher](../../laptop/ugvsession) remains available separately.
 | ROS dashboard and Pi health | **Monitor** summarises proximity, power and health. **Sensors** and **Session** show details. Park before opening either tab. |
 | WASD teleop | Hold a direction on **Monitor** in manual mode. Other velocity publishers inhibit this mode. |
 | RViz | The GUI overlays laser hits and pose on the map. Use RViz for costmaps and detailed diagnostics. |
-| Goals and missions | Use **Mission control** for onboard execution. **Take manual control** pauses the plan. Save maps and pose graphs from the container shell. |
+| Goals and missions | Use **Mission control** for onboard execution. **Take manual control** pauses the plan. Use **Session → Save map** to keep the map and pose graph together. |
 | Camera | The GUI embeds RTSP over UDP or TCP. The standard browser uses WebRTC. |
 
 ## Files and checks
@@ -319,6 +331,7 @@ The [standard launcher](../../laptop/ugvsession) remains available separately.
 - `drive_client.py` sends manual requests through `mission_client.py` to the installed [relay](../../ugv_bot/src/ugv_bringup/ugv_bringup/mission_relay.py). The rover's [drive policy](../../ugv_bot/src/ugv_bringup/ugv_bringup/drive_policy.py) applies to both manual and ROS motion.
 - `live.py`, `ros_reader.py` and `host_reader.py` provide live data. `video.py` manages frame delivery and age. `video_sources.py` handles GStreamer and FFmpeg.
 - `mission_client.py` and `mission_dock.py` handle the supervisor connection and live controls.
+- `map_ui.py` handles map selection, starting pose and saving through the installed [map store](../../ugv_bot/src/ugv_bringup/ugv_bringup/map_store.py).
 - `mission.py` reads and validates the text format. `mission_preview.py` models nominal motion, waits and playback. `mission_ui.py` and `mission_map.py` implement the editor and route canvas. The offline tests compare the bundled examples and preview constants with the checkout.
 - `model.py` simulates the demo. `workshop.png` is an AI-generated sample still. [CAMERA.md](CAMERA.md) records its origin.
 - Run the [offline checks](#controls-and-feeds) before changing the drive path. Park, save the map and stop the old launch before updating the rover controller and the console together.

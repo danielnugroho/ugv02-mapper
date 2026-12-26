@@ -22,6 +22,14 @@ input. The console reconnects to the existing mode. One socket accepts one
 operator identity and requests for both modes. Telemetry and video travel
 separately. The stock launch defaults to `drive_mode:=ros`.
 
+The [map choice](operator_console.md#choose-a-map) applies only when starting
+a launch. The relay sends it to SLAM through the child environment.
+Reconnecting sends no map selection. The bridge reports `slam` and
+`can_save_map` on `/safety/drive_state`. Saving requires a mapping mode,
+fresh stationary wheel feedback, a disarmed drive, no control handover
+and no active motion or navigation request. A separate ROS client
+handles snapshots outside the motor timer.
+
 [Switching control](operator_console.md#switch-control-without-losing-the-map)
 requires no launch change. Park and [save your map](operator_console.md#save-and-finish)
 before stopping a launch to use terminal ROS or upgrade an older build.
@@ -291,7 +299,7 @@ testing motion.
 
 From `ugv_bot/src/ugv_bringup` run
 `python3 -B -m unittest discover -s test -p 'test_[dmh]*.py'`
-for the drive, mission and hardware profile tests.
+for the drive, map storage, mission and hardware profile tests.
 The workstation console tests include the live strip with a mock connection.
 
 The additional Jazzy checks run **only inside a disposable container
@@ -301,6 +309,7 @@ install setup. From the package source directory run these commands.
 
 ```bash
 export UGV_ISOLATED_TEST=1 ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+python3 -B test/map_ros_smoke.py
 python3 -B test/mission_ros_smoke.py
 python3 -B test/mission_nav2_smoke.py --handover
 python3 -B test/mission_nav2_smoke.py --recovery
@@ -308,13 +317,16 @@ python3 -B test/mission_nav2_smoke.py --blocked-backup
 python3 -B test/mission_nav2_smoke.py
 ```
 
-The first uses a test action server and the real SSH relay over pipes.
+The map test requires SLAM Toolbox. It simulates a room with the URDF
+laser mount, saves a graph, reloads it in both modes and checks the pose,
+map and transform after motion. Use a fresh disposable workspace for
+each run. The mission test uses a test action server and the real SSH relay over pipes.
 The Nav2 checks exercise a manual takeover, automatic recovery and a
 separate obstacle detour. `--recovery` adds a temporary obstacle to the local
 scan and checks for a stop on both sides of the reverse manoeuvre, followed
 by progress to the original goal without operator input. `--blocked-backup`
 adds a rear wall and checks that Nav2 can replan without reversing when
-the front clears. All checks record serial output in memory. They do not
+the front clears. Drive checks record serial output in memory. They do not
 measure physical braking, tyre slip or the rover’s actual turning radius.
 
 A separate stress test started the synthetic obstacle run near x = 0.15 m,
