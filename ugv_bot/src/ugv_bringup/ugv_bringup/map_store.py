@@ -68,11 +68,16 @@ def fingerprints(folder):
     return result
 
 
+def destination(name, root):
+    dest = root/check_name(name)
+    if root.is_symlink() or dest.is_symlink() or dest.exists() or name == 'COLCON_IGNORE':
+        raise ValueError('That map already exists. Choose a new name.')
+    return dest
+
+
 def save(name, capture, root=FOLDER):
     """Publish the folder only once both the pose graph and preview are complete."""
-    dest = root/check_name(name)
-    if root.is_symlink() or dest.is_symlink() or dest.exists():
-        raise ValueError('That map already exists. Choose a new name.')
+    dest = destination(name, root)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     (root/'COLCON_IGNORE').touch()
     with tempfile.TemporaryDirectory(dir=root, prefix='.saving-') as tmp:
@@ -82,13 +87,28 @@ def save(name, capture, root=FOLDER):
         folder.rename(dest)
 
 
-def read_grid(name, root=FOLDER):
+def map_folder(name, root):
     folder = root/check_name(name)
     if root.is_symlink() or folder.is_symlink() or not folder.is_dir():
         raise ValueError('Map not found. Refresh the map list.')
+    return folder
+
+
+def revision(folder):
+    # A different snapshot may have acquired the same name since preview.
+    info = folder.stat()
+    return f'{info.st_ino}-{info.st_ctime_ns}'
+
+
+def verify(folder):
     manifest = folder/'manifest.json'
     if manifest.is_symlink() or not manifest.is_file() or fingerprints(folder) != json.loads(manifest.read_text()):
         raise ValueError('Saved map files have changed. Choose another map.')
+
+
+def read_grid(name, root=FOLDER):
+    folder = map_folder(name, root)
+    verify(folder)
     meta = yaml.safe_load((folder/'map.yaml').read_text())
     origin, res = meta['origin'], meta['resolution']
     with (folder/'map.pgm').open('rb') as f:
@@ -112,13 +132,15 @@ def slam_settings(choice, root=FOLDER):
     """Validate before starting any rover node. No fallback to an empty map."""
     if choice == {'mode': 'new'}:
         return 'sync_slam_toolbox_node', {'mode': 'mapping'}
-    if not isinstance(choice, dict) or set(choice) != {'mode', 'name', 'pose'}:
+    if not isinstance(choice, dict) or set(choice) - {'revision'} != {'mode', 'name', 'pose'}:
         raise ValueError('Invalid SLAM launch selection.')
     mode, name, pose = choice['mode'], choice['name'], choice['pose']
     if (mode not in ('continue', 'localize') or not isinstance(pose, list) or len(pose) != 3
             or not all(type(v) in (int, float) and math.isfinite(v) for v in pose)
             or abs(pose[2]) > math.pi):
         raise ValueError('Select a map, position and heading.')
+    if 'revision' in choice and choice['revision'] != revision(map_folder(name, root)):
+        raise ValueError('Saved map changed. Refresh and select the map again.')
     w, h, res, (ox, oy, angle), pixels = read_grid(name, root)
     dx, dy = pose[0]-ox, pose[1]-oy
     c, s = math.cos(angle), math.sin(angle)
@@ -179,23 +201,56 @@ def capture_graph(path):
         rclpy.shutdown()
 
 
+def map_names():
+    if FOLDER.is_symlink() or not FOLDER.is_dir():
+        return []
+    return sorted(d.name for d in FOLDER.iterdir() if not d.is_symlink()
+                  and NAME.fullmatch(d.name) and d.name == d.name.strip()
+                  and not (d/'manifest.json').is_symlink() and (d/'manifest.json').is_file())
+
+
+def change_map(data):
+    from .drive_relay import active_launch, launch_lock
+    if not ((data.get('op') == 'rename' and set(data) == {'op', 'name', 'revision', 'new_name'}) or
+            (data.get('op') == 'delete' and set(data) == {'op', 'name', 'revision'})):
+        raise ValueError('Invalid map request.')
+    with launch_lock():
+        if active_launch():
+            raise ValueError('A rover session is running. Save any work and stop the launch before managing maps.')
+        folder = map_folder(data['name'], FOLDER)
+        if data['revision'] != revision(folder):
+            raise ValueError('Saved map changed. Refresh and select the map again.')
+        # Only operate on an intact GUI snapshot. Leave other files untouched.
+        if {p.name for p in folder.iterdir()} != {*PARTS, 'manifest.json'}:
+            raise ValueError('Unexpected files in the map folder. Check the saved map on the Pi.')
+        verify(folder)
+        if data['op'] == 'rename':
+            dest = destination(data['new_name'], FOLDER)
+            folder.rename(dest)
+            return dict(renamed=dest.name, names=map_names())
+        # Remove the whole snapshot from the picker atomically before cleanup.
+        with tempfile.TemporaryDirectory(dir=FOLDER, prefix='.deleting-') as tmp:
+            folder.rename(Path(tmp)/'snapshot')
+        return dict(deleted=folder.name, names=map_names())
+
+
 def request(data):
     from .drive_relay import active_launch
     if data == {'op': 'list'}:
-        names = []
         if active_launch():
             return dict(active=True, names=[])
-        if FOLDER.is_dir() and not FOLDER.is_symlink():
-            names = sorted(d.name for d in FOLDER.iterdir() if not d.is_symlink()
-                           and NAME.fullmatch(d.name) and d.name == d.name.strip()
-                           and (d/'manifest.json').is_file())
-        return dict(active=False, names=names)
-    if isinstance(data, dict) and set(data) == {'op', 'name'}:
+        return dict(active=False, names=map_names())
+    if not isinstance(data, dict):
+        raise ValueError('Invalid map request.')
+    if set(data) == {'op', 'name'}:
         if data['op'] == 'preview':
-            return dict(grid=preview(data['name']))
+            token = revision(map_folder(data['name'], FOLDER))
+            return dict(grid=preview(data['name'], FOLDER), revision=token)
         if data['op'] == 'save':
-            save(data['name'], capture_graph)
+            save(data['name'], capture_graph, FOLDER)
             return dict(saved=data['name'])
+    if data.get('op') in ('rename', 'delete'):
+        return change_map(data)
     raise ValueError('Invalid map request.')
 
 

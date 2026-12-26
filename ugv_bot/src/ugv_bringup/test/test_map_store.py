@@ -1,6 +1,7 @@
 """No ROS runtime, network or real map directory required."""
 from array import array
 import base64
+from contextlib import contextmanager
 import math
 from pathlib import Path
 import tempfile
@@ -29,6 +30,80 @@ class Snapshots(unittest.TestCase):
         prefix.with_suffix('.data').write_bytes(b'data')
         prefix.with_suffix('.posegraph').write_bytes(b'graph')
         return self.grid
+
+    @contextmanager
+    def library(self):
+        with patch.object(maps, 'FOLDER', self.root), patch.object(drive_relay, 'ROOT') as runtime, \
+             patch.object(drive_relay, 'active_launch', return_value=False) as active:
+            runtime.is_symlink.return_value = False
+            runtime.stat.return_value = NS(st_uid=0, st_mode=0o700)
+            runtime.__truediv__.return_value = self.root.parent/'start.lock'
+            maps.save('Test room', self.capture, self.root)
+            yield active
+
+    def test_manage_snapshot_as_a_unit_and_reload_both_modes(self):
+        with self.library():
+            maps.save('Spare', self.capture, self.root)
+            old = maps.request(dict(op='preview', name='Test room'))
+            reply = maps.request(dict(op='rename', name='Test room', revision=old['revision'],
+                                      new_name='Room 2'))
+            self.assertEqual(reply, dict(renamed='Room 2', names=['Room 2', 'Spare']))
+            self.assertFalse((self.root/'Test room').exists())
+            new = maps.request(dict(op='preview', name='Room 2'))
+            self.assertEqual(new['grid'], old['grid'])
+            for mode in ('localize', 'continue'):
+                choice = dict(self.choice, name='Room 2', mode=mode, revision=new['revision'])
+                _, params = maps.slam_settings(choice, self.root)
+                self.assertEqual(params['map_file_name'], str(self.root/'Room 2'/'graph'))
+            reply = maps.request(dict(op='delete', name='Room 2', revision=new['revision']))
+            self.assertEqual(reply, dict(deleted='Room 2', names=['Spare']))
+            self.assertEqual({p.name for p in self.root.iterdir()}, {'COLCON_IGNORE', 'Spare'})
+            self.assertEqual(maps.preview('Spare', self.root), old['grid'])
+
+    def test_active_launch_and_reused_names_reject_stale_operations(self):
+        with self.library() as active:
+            token = maps.request(dict(op='preview', name='Test room'))['revision']
+            delete = dict(op='delete', name='Test room', revision=token)
+            rename = dict(delete, op='rename', new_name='Previous')
+            active.return_value = True
+            for op in (delete, rename):
+                with self.assertRaisesRegex(ValueError, 'session is running'):
+                    maps.request(op)
+            active.return_value = False
+            maps.request(rename)
+            maps.save('Test room', self.capture, self.root)
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                maps.request(delete)
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                maps.slam_settings(dict(self.choice, revision=token), self.root)
+            self.assertEqual(maps.map_names(), ['Previous', 'Test room'])
+
+    def test_management_rejects_paths_collisions_and_unexpected_files(self):
+        with self.library():
+            token = maps.request(dict(op='preview', name='Test room'))['revision']
+            delete = dict(op='delete', name='Test room', revision=token)
+            (self.root/'Other').mkdir()
+            (self.root/'Link').symlink_to(self.root/'Test room')
+            for name in ('..', '/tmp/missing', 'Other', 'Test room', 'Link', 'COLCON_IGNORE', ''):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    maps.request(dict(delete, op='rename', new_name=name))
+            for op in (dict(delete, name='Link'), dict(delete, name='..'), dict(delete, extra=True),
+                       dict(op='delete', name='Test room'), dict(delete, op='remove')):
+                with self.assertRaises(ValueError):
+                    maps.request(op)
+            folder = self.root/'Test room'
+            (folder/'graph.data').write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                maps.request(delete)
+            (folder/'graph.data').write_bytes(b'data')
+            note = folder/'notes.txt'
+            note.write_text('keep')
+            delete['revision'] = maps.request(dict(op='preview', name='Test room'))['revision']
+            with self.assertRaisesRegex(ValueError, 'Unexpected files'):
+                maps.request(delete)
+            self.assertEqual(note.read_text(), 'keep')
+            self.assertTrue((self.root/'Other').is_dir())
+            self.assertTrue((self.root/'Link').is_symlink())
 
     def test_save_and_preview_match_ros_rows_and_preserve_unknown_cells(self):
         maps.save('Test room', self.capture, self.root)

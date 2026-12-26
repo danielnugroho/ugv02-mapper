@@ -1,4 +1,4 @@
-"""Map selection at launch and parked snapshots over a separate SSH channel."""
+"""Manage saved maps before launch and save parked snapshots over SSH."""
 import json
 import math
 import shlex
@@ -6,7 +6,8 @@ import zlib
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QProcess, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPolygonF
-from PyQt6.QtWidgets import QButtonGroup, QComboBox, QDialog, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QInputDialog, QLineEdit,
+                             QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from live import decode_grid, ssh_options
 from mission_ui import STYLE, button, label, row
@@ -142,7 +143,7 @@ class MapDialog(QDialog):
     def __init__(self, ui, saving=False):
         super().__init__(ui if saving else None)
         self.ui, self.saving = ui, saving
-        self.proc = self.selection = None
+        self.proc = self.selection = self.revision = None
         self.setWindowTitle('UGV02   ·   Maps')
         self.setStyleSheet(STYLE)
         box = QVBoxLayout(self)
@@ -175,12 +176,18 @@ class MapDialog(QDialog):
             details = QVBoxLayout(self.panel)
             details.setContentsMargins(0, 0, 0, 0)
             self.names = QComboBox()
+            self.names.setPlaceholderText('Choose a saved map')
+            self.names.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             self.names.currentIndexChanged.connect(self.select)
+            self.rename_button = button('Rename…', self.rename_map)
+            self.delete_button = button('Delete…', self.delete_map)
+            self.delete_button.setStyleSheet('QPushButton:enabled {color:#ff8984;}')
             self.canvas = PoseCanvas()
             self.canvas.changed.connect(self.refresh)
             self.home = button('Use origin · 0°', self.canvas.use_origin)
             self.names.setMinimumWidth(250)
-            row(details, self.names, None, self.home, button('Fit', self.canvas.fit))
+            row(details, self.names, self.rename_button, self.delete_button,
+                self.home, button('Fit', self.canvas.fit)).setStretch(0, 1)
             details.addWidget(self.canvas, 1)
             details.addWidget(label('Drag from the rover centre towards its front.    Scroll to zoom  ·  Right-drag to pan', 'caption'))
             box.addWidget(self.panel)
@@ -208,19 +215,36 @@ class MapDialog(QDialog):
     def list_maps(self):
         self.send({'op': 'list'}, 'Checking the rover for an active session and saved maps…')
 
+    def set_maps(self, names, selected=None):
+        self.names.blockSignals(True)
+        self.names.clear()
+        self.names.addItems(names)
+        self.names.setCurrentIndex(0 if selected is None else self.names.findText(selected))
+        self.names.blockSignals(False)
+        self.enable_choices()
+        self.select()
+
+    def clear_preview(self):
+        self.canvas.load(None)
+        self.home.setEnabled(False)
+        self.revision = None
+        self.rename_button.setEnabled(False)
+        self.delete_button.setEnabled(False)
+        self.submit.setEnabled(False)
+
     def select(self):
         if self.proc:
             return
         new = self.mode == 'new'
         centre = self.frameGeometry().center()
         self.panel.setVisible(not new)
+        self.names.setToolTip(self.names.currentText())
         self.info.setText({
             'new': 'Build a fresh map. The current position and heading become the origin.',
             'continue': 'Extend a saved map. Save the updated version under a new name.',
             'localize': 'Navigate on a saved map without adding to its pose graph.'
         }[self.mode])
-        self.canvas.load(None)
-        self.home.setEnabled(False)
+        self.clear_preview()
         if self.isVisible():
             self.layout().activate()
             self.resize(self.width(), self.minimumSizeHint().height() if new else max(556, self.height()))
@@ -229,13 +253,45 @@ class MapDialog(QDialog):
             bounds = self.screen().availableGeometry()
             self.move(frame.x(), max(bounds.top(), min(frame.y(), bounds.bottom()-frame.height())))
         if new:
-            self.message.setText('Existing maps stay on the Pi. Save this session from the Session tab before stopping.')
+            self.message.setText('Save your survey from the Session tab before stopping. To rename or delete a saved map, choose Continue mapping or Localisation only.')
             self.submit.setEnabled(True)
-        elif self.names.count():
+        elif self.names.currentText():
             self.send(dict(op='preview', name=self.names.currentText()), 'Loading the saved map…')
+        elif self.names.count():
+            self.message.setText('Choose a saved map to see the preview.')
         else:
             self.message.setText('No saved maps yet. Start a new map, then choose Save map on the Session tab.')
-            self.submit.setEnabled(False)
+
+    def rename_map(self):
+        if self.proc or not self.revision:
+            return
+        name = self.names.currentText()
+        new, ok = QInputDialog.getText(self, 'Rename saved map', 'New name for “'+name+'”', text=name)
+        new = new.strip()
+        if not ok or new == name:
+            return
+        if not new or self.names.findText(new) >= 0:
+            self.message.setText('Choose a new, unused map name.')
+            return
+        self.send(dict(op='rename', name=name, revision=self.revision, new_name=new),
+                  'Renaming the saved map on the Pi…')
+
+    def delete_map(self):
+        if self.proc or not self.revision:
+            return
+        name = self.names.currentText()
+        prompt = QMessageBox(QMessageBox.Icon.Warning, 'Delete saved map?',
+                             f'Permanently delete “{name}” from the Pi?', parent=self)
+        prompt.setInformativeText('This removes the saved map and its SLAM graph. This cannot be undone.')
+        cancel = prompt.addButton(QMessageBox.StandardButton.Cancel)
+        delete = prompt.addButton('Delete', QMessageBox.ButtonRole.DestructiveRole)
+        prompt.setDefaultButton(cancel)
+        prompt.setEscapeButton(cancel)
+        prompt.exec()
+        if prompt.clickedButton() == delete:
+            self.send(dict(op='delete', name=name, revision=self.revision),
+                      'Deleting the saved map on the Pi…')
+        prompt.deleteLater()
 
     def refresh(self):
         if self.proc:
@@ -254,6 +310,8 @@ class MapDialog(QDialog):
                 self.message.setText('Set the starting pose on clear floor. Match the rover’s actual position and direction.')
 
     def apply(self):
+        if self.proc:
+            return
         if self.saving:
             if not can_save(self.ui):
                 self.message.setText('Wait for a connected, stationary rover with drive disarmed and no running mission.')
@@ -265,17 +323,21 @@ class MapDialog(QDialog):
                 if not self.canvas.pose or self.canvas.anchor is not None:
                     return
                 self.selection.update(name=self.names.currentText(), pose=self.canvas.pose)
+                if self.revision:
+                    self.selection['revision'] = self.revision
             self.accept()
 
     def send(self, data, message):
         self.submit.setEnabled(False)
         self.retry.hide()
         self.message.setText(message)
+        self.cancel.setEnabled(data['op'] in ('list', 'preview'))
         if self.saving:
             self.name.setEnabled(False)
-            self.cancel.setEnabled(False)
         else:
-            self.names.setEnabled(False)
+            if data['op'] != 'preview':
+                self.clear_preview()
+            self.panel.setEnabled(False)
             for b in self.modes.buttons():
                 b.setEnabled(False)
         try:
@@ -299,9 +361,9 @@ class MapDialog(QDialog):
 
     def failed(self, error):
         self.message.setText(error)
+        self.cancel.setEnabled(True)
         if self.saving:
             self.name.setEnabled(True)
-            self.cancel.setEnabled(True)
             self.submit.setEnabled(True)
         else:
             self.submit.setEnabled(False)
@@ -312,6 +374,7 @@ class MapDialog(QDialog):
             return
         self.proc = None
         proc.deleteLater()
+        self.cancel.setEnabled(True)
         if not self.saving and data['op'] == 'preview':
             self.enable_choices()
         try:
@@ -326,27 +389,38 @@ class MapDialog(QDialog):
                 if result['active'] is True:
                     self.accept()  # No selection on reattach.
                     return
-                self.names.blockSignals(True)
-                self.names.clear()
-                self.names.addItems(result['names'])
-                self.names.blockSignals(False)
-                self.enable_choices()
-                self.select()
-            else:
+                self.set_maps(result['names'])
+            elif data['op'] == 'rename' and result['renamed'] == data['new_name']:
+                self.set_maps(result['names'], result['renamed'])
+                self.info.setText('Renamed to “'+result['renamed']+'”.')
+            elif data['op'] == 'delete' and result['deleted'] == data['name']:
+                self.set_maps(result['names'], '')
+                self.info.setText('Deleted “'+result['deleted']+'”.')
+            elif data['op'] == 'preview':
                 self.canvas.load(decode_grid(result['grid']))
                 self.home.setEnabled(self.canvas.free(0., 0.))
+                token = result.get('revision')
+                if isinstance(token, str) and token:
+                    self.revision = token
+                    self.rename_button.setEnabled(True)
+                    self.delete_button.setEnabled(True)
+                else:
+                    self.info.setText('Update the Pi package to enable Rename and Delete.')
                 self.refresh()
+            else:
+                raise ValueError('Unconfirmed map request')
         except (ValueError, KeyError, TypeError, AttributeError, OverflowError, zlib.error):
             self.failed('Could not confirm the map request. Check the Pi build and SSH connection.')
 
     def enable_choices(self):
-        self.names.setEnabled(True)
+        self.panel.setEnabled(True)
+        self.names.setEnabled(bool(self.names.count()))
         for b in self.modes.buttons():
             b.setEnabled(True)
 
     def reject(self):
         if self.proc:
-            if self.saving:
+            if not self.cancel.isEnabled():
                 return
             proc, self.proc = self.proc, None
             proc.kill()

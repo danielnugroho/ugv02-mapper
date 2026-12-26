@@ -10,9 +10,9 @@ from unittest.mock import Mock, patch
 import zlib
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PyQt6.QtCore import QPoint, QPointF, QProcess, Qt
+from PyQt6.QtCore import QPoint, QPointF, QProcess, QTimer, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QInputDialog, QMessageBox, QWidget
 
 from map_ui import MapDialog, can_save
 from mission_client import MissionLink
@@ -55,6 +55,78 @@ class Maps(unittest.TestCase):
 
     def idle(self):
         self.reply(dict(op='list'), active=False, names=['Test room', 'Hall'])
+
+    def saved_map(self):
+        self.idle()
+        d = self.dialog
+        d.modes.button(1).click()
+        self.assertFalse(d.delete_button.isEnabled() or d.rename_button.isEnabled())
+        self.reply(dict(op='preview', name='Test room'), grid=grid(), revision='abc')
+        self.assertTrue(d.rename_button.isEnabled() and d.delete_button.isEnabled())
+        return d
+
+    def test_rename_refreshes_preview_and_requires_fresh_pose(self):
+        d = self.saved_map()
+        d.home.click()
+        with patch.object(QInputDialog, 'getText', side_effect=[('Test room', False),
+                          ('Hall', True), ('New room', True)]):
+            d.rename_button.click()
+            d.rename_button.click()
+            self.assertEqual(self.start.call_count, 2)
+            d.rename_button.click()
+        self.assertIsNone(d.canvas.pose)
+        self.assertFalse(d.submit.isEnabled() or d.delete_button.isEnabled())
+        self.reply(dict(op='rename', name='Test room', new_name='New room', revision='abc'),
+                   renamed='New room', names=['Hall', 'New room'])
+        self.assertEqual(d.names.currentText(), 'New room')
+        self.reply(dict(op='preview', name='New room'), grid=grid(), revision='def')
+        self.assertFalse(d.submit.isEnabled())
+        d.home.click()
+        d.submit.click()
+        self.assertEqual(d.selection, dict(mode='continue', name='New room', revision='def', pose=[0.,0.,0.]))
+
+    def test_delete_needs_confirmation_and_clears_selection(self):
+        d = self.saved_map()
+        d.home.click()
+        details = []
+        def confirm(accept):
+            prompt = APP.activeModalWidget()
+            details.append((prompt.text(), prompt.defaultButton() == prompt.button(QMessageBox.StandardButton.Cancel)))
+            if accept:
+                next(b for b in prompt.buttons() if prompt.buttonRole(b) == QMessageBox.ButtonRole.DestructiveRole).click()
+            else:
+                QTest.keyClick(prompt, Qt.Key.Key_Return)
+        QTimer.singleShot(0, lambda:confirm(False))
+        d.delete_button.click()
+        self.assertIn('Test room', details[0][0])
+        self.assertTrue(details[0][1])
+        self.assertEqual(self.start.call_count, 2)
+        self.assertTrue(d.submit.isEnabled())
+        QTimer.singleShot(0, lambda:confirm(True))
+        d.delete_button.click()
+        d.reject()
+        self.assertTrue(d.isVisible())
+        self.reply(dict(op='delete', name='Test room', revision='abc'), deleted='Test room', names=['Hall'])
+        self.assertIsNone(d.canvas.pose)
+        self.assertEqual(d.names.currentIndex(), -1)
+        self.assertFalse(d.submit.isEnabled() or d.delete_button.isEnabled())
+        self.assertEqual(self.start.call_count, 3)
+        d.names.setCurrentIndex(0)
+        self.reply(dict(op='preview', name='Hall'), grid=grid(), revision='xyz')
+        self.assertTrue(d.delete_button.isEnabled())
+
+    def test_unconfirmed_change_only_retries_the_list(self):
+        d = self.saved_map()
+        with patch.object(QInputDialog, 'getText', return_value=('New room', True)):
+            d.rename_button.click()
+        self.reply(dict(op='rename', name='Test room', new_name='New room', revision='abc'), error='Map changed')
+        self.assertFalse(d.submit.isEnabled() or d.delete_button.isEnabled())
+        self.assertTrue(d.cancel.isEnabled())
+        d.retry.click()
+        self.reply(dict(op='list'), active=False, names=[])
+        self.assertFalse(d.rename_button.isEnabled() or d.delete_button.isEnabled())
+        d.modes.button(0).click()
+        self.assertTrue(d.submit.isEnabled())
 
     def test_reattach_leaves_running_map_alone(self):
         self.assertFalse(self.dialog.submit.isEnabled())
@@ -104,6 +176,7 @@ class Maps(unittest.TestCase):
         d = self.dialog
         d.modes.button(2).click()
         self.reply(dict(op='preview', name='Test room'), grid=grid())
+        self.assertFalse(d.delete_button.isEnabled() or d.rename_button.isEnabled())
         self.assertFalse(d.submit.isEnabled())
         d.home.click()
         self.assertTrue(d.submit.isEnabled())

@@ -132,6 +132,13 @@ before replacing the checkout or storage. Each named folder contains
 The image provides the preview. SLAM needs the graph and scan data to
 resume. Keep all five files together and unchanged.
 
+Use the [map picker](operator_console.md#rename-or-delete-a-saved-map)
+to rename or permanently delete a complete snapshot while the launch is
+stopped. The Pi shares the launch lock between startup and these changes.
+It checks the previewed folder's identity, the five filenames and the
+manifest checksums before changing the directory. Extra files or symlinks
+prevent the operation. Renaming never replaces an existing directory.
+
 For a **terminal session**, the existing shell aliases still save separate
 exports under `/root/ros2_ws/maps/`. These files are local to the container
 and do not appear in the GUI map list.

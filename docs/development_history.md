@@ -419,3 +419,12 @@ no previous ROS setup).
   tests with full redraws forced to take at least 100 or 130 ms, the
   previous build paused seven times at each setting. The updated build
   had no timeouts in either run. Physical driving still needs verification.
+
+### 2026-12-26 — Saved map management
+
+- Added [Rename and Delete](operator_console.md#rename-or-delete-a-saved-map)
+  to both saved-map modes before launch. The Pi checks the previewed
+  snapshot and serialises changes with startup. Deletion requires confirmation.
+- Verified with temporary maps that both modes reload renamed snapshots,
+  stale requests cannot affect a replacement map, and unrelated files
+  survive. Offscreen GUI tests cover cancellation and interrupted requests.

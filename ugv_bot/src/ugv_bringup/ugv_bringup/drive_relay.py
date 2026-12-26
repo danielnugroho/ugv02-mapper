@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from ugv_bringup.manual_input import ROOT
@@ -25,14 +26,21 @@ def active_launch():
     return False
 
 
-def connect(start, path, mode, selection=None):
-    if mode not in ('manual', 'mission'):
-        raise ValueError('Unknown launch mode')
+@contextmanager
+def launch_lock():
+    """Serialise idle map changes with the launch check and startup."""
     ROOT.mkdir(mode=0o700, exist_ok=True)
     if ROOT.is_symlink() or ROOT.stat().st_uid != 0 or ROOT.stat().st_mode & 0o077:
         raise RuntimeError('Unsafe drive socket directory')
     with (ROOT / 'start.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def connect(start, path, mode, selection=None):
+    if mode not in ('manual', 'mission'):
+        raise ValueError('Unknown launch mode')
+    with launch_lock():
         # Recheck under the launch lock. The chooser may have been open for minutes.
         active = active_launch()
         conflict = 'A session already started. Reopen the console to join it.'

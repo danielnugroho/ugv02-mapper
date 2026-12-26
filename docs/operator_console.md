@@ -70,7 +70,7 @@ For either saved-map mode, select a name from the list, then set the starting po
    especially in similar corridors. If it looks wrong, leave the drive locked,
    [end the shared launch](#save-and-finish) and restart with a corrected pose.
 
-![Localisation only selected on the simulated workshop map with a green starting arrow](console-previews/map-start.png)
+![Localisation only with the Workshop map, Rename and Delete controls and a green starting arrow](console-previews/map-start.png)
 
 *Simulated workshop example. The rover centre is at (1.22, 1.40) m,
 facing 315° clockwise from +X. The blue cross is the survey origin.*
@@ -80,6 +80,27 @@ the current launch without asking for a new pose. Changing control, reconnecting
 feeds and closing the window all preserve that launch. To switch maps or modes,
 save any work, close the console, run `ugvsession stop` and reopen `ugvsession drive`.
 The viewer (`ugvsession live`) remains read-only.
+
+### Rename or delete a saved map
+
+1. If a launch is running, [save any work and stop it](#save-and-finish).
+   Closing the GUI alone leaves the launch running.
+2. Open `ugvsession drive` and choose **Continue mapping** or
+   **Localisation only**. Select the map and check its preview.
+   You can manage maps without setting a pose or starting a session.
+3. Choose **Rename…** and enter a new, unused [map name](#save-and-finish).
+   The renamed map stays selected. Set a fresh pose if you want to start it.
+   To remove a map, choose **Delete…**, check the name in the confirmation
+   and choose **Delete**. **Deletion permanently removes the saved grid
+   and SLAM graph from the Pi.** The picker clears the selection afterwards.
+4. Choose **Cancel** to leave without starting the rover. Completed changes
+   take effect immediately and remain in place.
+
+If the connection drops during a change, choose **Refresh** and check the
+list before trying again. The Pi rejects changes if a launch has started
+or another snapshot has taken the selected name. If the buttons stay
+disabled, check the preview message and [update the Pi package](operations.md#7-updating-the-rover-software).
+Only complete GUI snapshots are eligible. Legacy terminal exports stay separate.
 
 ### First manual drive
 

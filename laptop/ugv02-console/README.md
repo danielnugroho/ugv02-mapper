@@ -52,6 +52,13 @@ copy on the connected Pi while parked and disarmed in a mapping mode.
 Reconnecting keeps the current session. Update the Pi package and console
 together for this workflow.
 
+With the launch stopped, choose either saved-map mode to
+[rename or delete a map](../../docs/operator_console.md#rename-or-delete-a-saved-map)
+beside the preview. The actions work on the entire snapshot on the connected
+Pi. **Cancel** exits the picker without launching ROS. To test this workflow
+offline, run `QT_QPA_PLATFORM=offscreen python3 -B -m unittest test_map_ui`
+from this directory.
+
 ## Mission editor
 
 Open **Hardware** to [manage chassis profiles](../../docs/hardware_profiles.md).
