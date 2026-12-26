@@ -13,6 +13,7 @@ SENSORS = PROTECTION.sensor_timeout_s
 PI_HEALTH = PROTECTION.pi_health_timeout_s
 ZERO = (0., 0.)
 DEFAULT_WHEEL_BASE = BRIDGE['wheel_base']
+NAV2_SERVERS = {'drive/nav2': 'controller_server', 'drive/behavior': 'behavior_server'}
 
 
 def teleop_profiles(c):
@@ -42,6 +43,7 @@ class Gate:
         self.motion_until = {}
         self.reset_stamp = 0
         self.stopped_at = 0.
+        self.nav2_handover = False
         self.profiles = teleop_profiles(constants)
         self.owner = None
         self.armed = self.paused = False
@@ -70,6 +72,10 @@ class Gate:
 
     def track_ramp(self, linear, angular):
         # Also protect the old direction during a reversal or normal ramp-down.
+        if self.owner in NAV2_SERVERS and not self.key and self.ramp_direction and not (linear or angular):
+            # The peer may first publish after ramp-down. Require wheel
+            # feedback taken after the zero motor write in either order.
+            self.inputs.pop('moving', None)
         if angular and abs(angular) >= abs(linear):
             self.ramp_direction = 'Q'
         elif linear < 0:
@@ -139,12 +145,14 @@ class Gate:
         self.key = ''
         self.velocity = ZERO
         self.armed = self.paused = False
+        self.nav2_handover = False
         self.reason = reason
         self.cutoff = self.ticket
         self.until = 0.
 
     def pause(self, reason, now=None):
         if self.armed and not self.paused:
+            self.nav2_handover = False
             self.key = ''
             self.velocity = ZERO
             self.inputs.pop('moving', None)
@@ -171,6 +179,10 @@ class Gate:
                 elif not self.manual and not self.key and not self.ramp_direction and self.get('moving', now) is False:
                     # A completed normal stop releases ownership, even if no more
                     # messages arrive. A command gap mid-ramp still brakes.
+                    if self.owner in NAV2_SERVERS:
+                        self.stopped_at = now
+                    if self.nav2_handover:
+                        self.motion_until.clear()
                     self.owner = None
                     self.lock('')
                 elif now >= self.until:
@@ -253,11 +265,12 @@ class Gate:
         self.conflict_until = now + LEASE
         self.pause('Other velocity source', now)
 
-    def ros_command(self, source, linear, angular, stamp, now, age, writers=1):
+    def ros_command(self, source, linear, angular, stamp, now, age, writers=1, *, managed_nav2=False):
         """One velocity owner through ramp-down. Faults require stopped neutral.
 
         stamp is the DDS publication timestamp in ns. Age is computed once on
         arrival. Expiration uses the Pi monotonic clock, including transport age.
+        Only MissionRuntime can vouch for a server in an accepted Nav2 goal.
         """
         self.check(now)
         if self.manual:
@@ -284,6 +297,10 @@ class Gate:
             return
         self.last_stamp[source] = stamp
         neutral = linear == 0. and angular == 0.
+        # Only the supervisor can clear a managed stop. Discard commands
+        # published before standstill even if delivered afterwards.
+        if managed_nav2 and (self.paused or now - age <= self.stopped_at):
+            return
         if neutral:
             self.motion_until.pop(source, None)
         else:
@@ -297,8 +314,20 @@ class Gate:
                 self.lock('')
                 self.owner = None
             return
-        if self.armed and self.owner != source:
-            self.conflict(now)
+        if self.armed and (self.owner != source or self.nav2_handover):
+            # The owner must explicitly command zero first. Two live motion
+            # requests still conflict, even if both are from Nav2.
+            pair = managed_nav2 and self.owner in NAV2_SERVERS and source in NAV2_SERVERS
+            if not pair or self.key or all(self.motion_until.get(topic, 0.) > now for topic in NAV2_SERVERS):
+                self.conflict(now)
+                return
+            # Discard requests while braking, including a failed backup's
+            # zero. Never queue a velocity or restart the previous owner.
+            self.nav2_handover = True
+            if self.ramp_direction:
+                # Fresh traffic can sustain only the zero target. Once the
+                # ramp ends, missing standstill feedback must time out.
+                self.until = max(self.until, now - age + LEASE)
             return
         if not self.armed:
             if neutral:

@@ -365,6 +365,11 @@ battery). Recovery uses clear-costmap, **BackUp 0.50 m at 0.15 m/s wrapped
 in ForceSuccess** (so a blocked backup does not abort the recovery), and Wait
 2 s after clearing. Top-level retries: 4 (default 6).
 
+For a managed `G` goal, the [drive controller](drive_controller.md#nav2-recovery-handover)
+waits for the outgoing Nav2 server to command zero and for the wheels to
+stop before the other server can move the rover. The same rule applies
+when returning to path following after backup.
+
 ### 7.2 Sending goals
 
 - RViz **2D Goal Pose** (laptop layout `laptop/ugv02_nav.rviz`).

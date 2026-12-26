@@ -10,8 +10,8 @@ from ugv_bringup.stop_distances import ROVER_PARAMS, STOPS, StopDistances
 TUNING = SimpleNamespace(SPEED_FORWARD=.30, ARC_LINEAR=.15, ARC_ANGULAR=.10, SPEED_PIVOT=.25)
 
 
-def update(g, now):
-    for k,v in dict(chassis=12.,moving=False,power=0,laser_front=True,laser_rear=True,sonar_front=True,
+def update(g, now, moving=False):
+    for k,v in dict(chassis=12.,moving=moving,power=0,laser_front=True,laser_rear=True,sonar_front=True,
                     front=1.,rear=1.,left_sonar=1.2,right_sonar=1.3).items():
         g.sample(k,v,now)
 
@@ -269,10 +269,107 @@ class RosDriveTest(unittest.TestCase):
         self.g = Gate(TUNING, 'ros')
         update(self.g, 1.)
 
-    def request(self, now, lin=.30, ang=0., source='drive/mission', age=0., writers=1):
+    def request(self, now, lin=.30, ang=0., source='drive/mission', age=0., writers=1, managed=False):
         stamp = int((now - age) * 1e9)
-        self.g.ros_command(source, lin, ang, stamp, now, age, writers)
+        self.g.ros_command(source, lin, ang, stamp, now, age, writers, managed_nav2=managed)
         return self.g.check(now)
+
+    def coast_nav2(self, source='drive/nav2'):
+        speed = .30 if source == 'drive/nav2' else -.15
+        self.assertEqual(self.request(1.01, speed, source=source, managed=True), (speed, 0.))
+        self.g.track_ramp(speed, 0.)
+        self.assertEqual(self.request(1.02, 0., source=source, managed=True), ZERO)
+
+    def test_managed_nav2_handover_needs_fresh_feedback_and_new_command(self):
+        for old, new, speed in [('drive/nav2', 'drive/behavior', -.15),
+                                ('drive/behavior', 'drive/nav2', .30)]:
+            with self.subTest(old=old):
+                self.setUp()
+                self.coast_nav2(old)
+                self.assertEqual(self.request(1.04, speed, source=new, managed=True), ZERO)
+                self.assertEqual(self.g.owner, old)
+                self.assertFalse(self.g.paused)
+                # The last wheel sample said stationary, but predates ramp-down.
+                self.g.track_ramp(0., 0.)
+                self.assertEqual(self.request(1.08, speed, source=new, managed=True), ZERO)
+                self.g.sample('moving', True, 1.09)
+                self.assertEqual(self.request(1.10, speed, source=new, managed=True), ZERO)
+                self.g.sample('moving', False, 1.15)
+                self.assertIsNone(self.g.owner)
+                self.assertEqual(self.g.check(1.16), ZERO)
+                # An unseen packet published during braking arrives late.
+                self.assertEqual(self.request(1.18, speed, source=new, age=.05, managed=True), ZERO)
+                self.assertEqual(self.request(1.2, speed, source=new, managed=True), (speed, 0.))
+                self.assertEqual(self.g.owner, new)
+
+    def test_failed_backup_zero_cannot_cancel_or_restart_a_coasting_goal(self):
+        self.coast_nav2()
+        self.request(1.04, 0., source='drive/behavior', managed=True)
+        self.assertEqual(self.request(1.07, .3, source='drive/nav2', managed=True), ZERO)
+        self.assertFalse(self.g.paused)
+        self.g.track_ramp(0., 0.)
+        self.g.sample('moving', False, 1.11)
+        self.assertEqual(self.request(1.12, .3, source='drive/nav2', managed=True), (.3, 0.))
+
+    def test_only_active_braking_can_outlast_one_command_interval(self):
+        self.coast_nav2()
+        for t in (1.1, 1.3, 1.5, 1.65):
+            update(self.g, t, moving=True)
+            self.assertEqual(self.request(t, -.15, source='drive/behavior', managed=True), ZERO)
+            self.assertFalse(self.g.paused)
+        self.g.track_ramp(0., 0.)
+        deadline = self.g.until
+        update(self.g, 1.8, moving=True)
+        self.request(1.8, -.15, source='drive/behavior', managed=True)
+        self.assertEqual(self.g.until, deadline)
+        self.assertEqual(self.g.check(deadline), ZERO)
+        self.assertEqual(self.g.reason, 'Command timed out')
+        update(self.g, deadline+.01)
+        self.request(deadline+.02, 0., source='drive/behavior', managed=True)
+        self.assertTrue(self.g.paused)  # Nav2 cannot clear a managed protective stop.
+
+    def test_lost_or_replayed_backup_does_not_keep_braking_alive(self):
+        self.coast_nav2()
+        self.request(1.1, -.15, source='drive/behavior', managed=True)
+        deadline = self.g.until
+        update(self.g, 1.4, moving=True)
+        self.request(1.4, -.15, source='drive/behavior', age=.35, managed=True)
+        self.assertEqual(self.g.until, deadline)
+        self.assertEqual(self.g.check(deadline), ZERO)
+        self.assertEqual(self.g.reason, 'Command timed out')
+
+    def test_handover_preserves_exclusivity(self):
+        for other, managed, writers in [('drive/behavior', False, 1), ('drive/behavior', True, 2),
+                                        ('cmd_vel', True, 1), ('drive/mission', True, 1)]:
+            with self.subTest(other=other, managed=managed, writers=writers):
+                self.setUp()
+                self.coast_nav2()
+                self.request(1.04, -.15, source=other, managed=managed, writers=writers)
+                self.assertEqual(self.g.reason, 'Other velocity source')
+        for braking in (False, True):
+            self.setUp()
+            if braking:
+                self.coast_nav2()
+                self.request(1.04, -.15, source='drive/behavior', managed=True)
+                self.request(1.06, .30, source='drive/nav2', managed=True)
+            else:
+                self.request(1.02, .30, source='drive/nav2', managed=True)
+                self.request(1.04, -.15, source='drive/behavior', managed=True)
+            self.assertEqual(self.g.reason, 'Other velocity source')
+
+    def test_handover_protects_both_directions(self):
+        self.coast_nav2()
+        self.request(1.04, -.15, source='drive/behavior', managed=True)
+        self.g.sample('laser_front', False, 1.06)
+        self.assertEqual(self.g.reason, 'Front blocked')
+        self.setUp()
+        self.coast_nav2()
+        self.request(1.04, -.15, source='drive/behavior', managed=True)
+        self.g.track_ramp(0., 0.)
+        self.g.sample('moving', False, 1.1)
+        self.g.sample('laser_rear', False, 1.11)
+        self.assertEqual(self.request(1.12, -.15, source='drive/behavior', managed=True), ZERO)
+        self.assertEqual(self.g.reason, 'Rear blocked')
 
     def test_nav2_yaw_rate_to_per_side_offset(self):
         for base, gain in ((.175, 1.), (.210, 1.5)):

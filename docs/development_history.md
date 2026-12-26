@@ -373,3 +373,18 @@ no previous ROS setup).
   Tested alternative limits in an isolated ROS Jazzy build with simulated
   sensors and UART. The image lacked Nav2, so the SLAM launch description
   check used a substitute for its parameter loader.
+
+### 2026-12-26 — Nav2 recovery handover
+
+- Four managed goals paused with **Other velocity source** within 28–47 ms
+  of Nav2 starting backup. Reproduced the pause on the original bridge
+  with Jazzy Nav2, a synthetic scan and an in-memory serial port.
+- Added a [standstill check between Nav2 controllers](drive_controller.md#nav2-recovery-handover).
+  Early commands are discarded. The same simulated mission then stopped,
+  reversed, stopped and continued to the original goal. With a simulated
+  rear wall, Nav2 rejected the backup and replanned once the path ahead
+  cleared.
+- Replayed 72 handovers through the motor mixer with 5–10 Hz commands and
+  50–200 ms of simulated delay in wheel feedback. The original profile
+  took 12 motor writes to ramp down from 0.30 m/s forward and six from
+  0.15 m/s in reverse. Physical testing remains outstanding.

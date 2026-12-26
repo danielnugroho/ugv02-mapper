@@ -116,7 +116,7 @@ Read the message under the stick first. **Session → Connection log** records t
 | **Check clocks** | The sender timestamp is over 50 ms in the future. Manual motion pauses. Check `chronyc tracking` on the Pi and laptop. |
 | **Waiting for standstill** or a named sensor | Let the wheels stop. If the message persists, inspect **Sensors** and check that the named feed is updating. |
 | **Front blocked** or **Rear blocked** | The drive is locked. Check the obstruction and clearance readings. Rear blockage prevents reverse and both pivots. Rearm only when you have a clear direction. |
-| **Other velocity source** | Quit terminal teleop and cancel any mission or Nav2 goal. The controller in manual mode treats even an idle velocity publisher as a conflict. |
+| **Other velocity source** | In manual mode, quit terminal teleop and cancel any mission or Nav2 goal. Even an idle velocity publisher can cause a conflict. For a managed mission, see [Nav2 recovery](#nav2-recovery). |
 | **Low voltage** or **Throttled** in Rover health | Pi supply and clock warnings are advisory. They do not pause motion or require rearming. Check the Pi supply if they recur. |
 | **Chassis battery low**, **Pi thermal limit** or **Waiting for Pi health** | Motion is paused. Park and check the chassis battery, Pi temperature or health feed as indicated. |
 | **No shared console socket** or missing `ugv_bringup.mission_relay` | Check `ugvsession status`. Save the map before stopping a different launch. [Update the Pi and rebuild](operations.md#7-updating-the-rover-software), then run `ugvsession drive`. |
@@ -427,6 +427,19 @@ Nav2 goal checker allows 0.25 m position error and 6.28 radians of yaw
 error. It can accept a different heading. Check the actual pose before
 any following relative movement, for example by inserting `W:0` between
 a goal and a relative step. A fresh launch does not restore an old map.
+
+### Nav2 recovery
+
+During a `G` step, Nav2 may stop, back up and replan to the same goal.
+Expect a brief stop before reversing and another before driving forward.
+If the step still shows **Running**, the [controller handover](drive_controller.md#nav2-recovery-handover)
+needs no operator input. Nav2 can also replan if it cannot safely back up.
+
+If **Other velocity source** pauses the mission, inspect the drive state
+and check for another teleop publisher, duplicate Nav2 servers or a second
+goal. Confirm the rover is stationary and the conflict has cleared before
+choosing **Retry goal**. A **Front blocked** or **Rear blocked** stop still
+requires intervention.
 
 ## Save and finish
 

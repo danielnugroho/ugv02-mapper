@@ -14,7 +14,7 @@ from rclpy.time import Time
 from rclpy.qos import qos_profile_action_status_default
 from tf2_ros import Buffer, TransformListener, TransformException
 
-from .drive_policy import SENSORS
+from .drive_policy import NAV2_SERVERS, SENSORS
 from .mission_supervisor import Supervisor
 from .mission_transport import MissionSocket
 from .utils import constants as c
@@ -155,13 +155,12 @@ class MissionRuntime:
             return
         s = self.supervisor
         permitted = (s.mode == 'mission' and not s.switching and s.state == 'running' and s.nav_sent and self.handle is not None
-                     and not self.cancelling and not self.nav_error)
-        names = {'drive/nav2':'controller_server', 'drive/behavior':'behavior_server'}
+                     and not self.cancelling and not self.nav_error and not self.foreign)
         valid = False
-        if permitted and source in names and writers == 1:
+        if permitted and source in NAV2_SERVERS and writers == 1:
             endpoints = self.node.get_publishers_info_by_topic(source)
             valid = bool(endpoints) and all(
-                e.node_name == names[source] and e.node_namespace == self.node.get_namespace()
+                e.node_name == NAV2_SERVERS[source] and e.node_namespace == self.node.get_namespace()
                 for e in endpoints)
         if not valid:
             if msg.linear.x or msg.angular.z:
@@ -169,7 +168,8 @@ class MissionRuntime:
             return
         if age < 0 or now-age < self.accepted_at:
             return
-        self.gate.ros_command(source, msg.linear.x, msg.angular.z, stamp, now, age, writers)
+        self.gate.ros_command(source, msg.linear.x, msg.angular.z, stamp, now, age, writers,
+                              managed_nav2=True)
 
     def navigate(self, x, y, bearing):
         if self.nav_busy or not self.client.server_is_ready():

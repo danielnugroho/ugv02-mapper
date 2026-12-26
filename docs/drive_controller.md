@@ -82,7 +82,9 @@ workstation and Pi checkouts in sync if the UPS wiring changes.
   movement. Each input expects one publisher except `/drive/behavior`.
   The three configured Nav2 plugins share a single `behavior_server`.
   The controller checks that all three publishers belong to that one
-  server. Close any idle keyboard publisher before starting autonomy.
+  server. A [managed Nav2 goal](#nav2-recovery-handover) can transfer
+  control at standstill. Close any idle keyboard publisher before
+  starting autonomy.
 - **Command age.** The deadline is 500 ms. Manual commands echo a Pi
   monotonic timestamp. ROS commands use the DDS publication time to deduct
   transport delay, then expire on the Pi's monotonic clock. Keep terminal
@@ -217,10 +219,11 @@ timestamps. Requests carry the plan revision and state sequence. The Pi
 checks the plan, operator input, deadlines, EKF, standstill, drive faults
 and Nav2 availability locally.
 
-A handover immediately revokes drive input, clears the ramp and cancels
-navigation. The supervisor waits for a terminal result, any observed active
-Nav2 motion actions to finish, the settle interval and a new stationary
-wheel reading. It discards old input tickets before admitting the new mode.
+Switching between manual and mission control immediately revokes drive
+input, clears the ramp and cancels navigation. The supervisor waits for
+a terminal result and for any observed Nav2 motion actions to finish.
+It also requires the settle interval and a new stationary wheel reading.
+It discards old input tickets before admitting the new mode.
 A disconnect during an accepted handover leaves the rover stopped. A new
 manual owner must arm explicitly. Mission motion requires an explicit
 operator decision. The supervisor freezes relative progress and takes a
@@ -241,6 +244,31 @@ See [operator controls and policies](operator_console.md#run-a-managed-mission).
 The ROS network is trusted. Publisher names and action status checks are
 operational interlocks. They do not authenticate publishers. Keep unrelated goal clients,
 secondary controllers and teleop off the mission graph.
+
+### Nav2 recovery handover
+
+During a running, accepted `G` goal, Nav2 can switch from path following
+(`/drive/nav2`) to backup (`/drive/behavior`) and back. The same goal stays
+active. The bridge checks both server identities and publisher counts.
+
+1. The current owner must send zero. It retains control while the motor
+   output ramps down. The bridge still checks clearance in the direction
+   of travel while braking and checks the new direction before moving.
+2. The bridge discards early requests from the other server, including a
+   zero from a backup that Nav2 could not perform. Fresh requests can keep
+   the **zero target** alive during ramp-down. At 0.30 m/s and 0.50 m/s²
+   the ramp alone can take 600 ms. The 500 ms command deadline still applies.
+3. Once the output reaches zero, the bridge waits for fresh wheel feedback
+   confirming standstill. Only a new command published after that stop can
+   move the rover. A missing stop confirmation times out even if requests
+   keep arriving.
+
+Simultaneous motion requests or a motion command from an unexpected
+publisher still trigger **Other velocity source**. An obstacle stop, pause,
+cancellation or manual takeover interrupts the handover. Only the two
+verified Nav2 servers in the same managed goal can transfer control this
+way. Terminal ROS sessions, manual driving and direct mission steps
+retain exclusive control.
 
 ## Offline checks
 
@@ -266,7 +294,7 @@ From `ugv_bot/src/ugv_bringup` run
 for the drive, mission and hardware profile tests.
 The workstation console tests include the live strip with a mock connection.
 
-The two additional Jazzy checks run **only inside a disposable container
+The additional Jazzy checks run **only inside a disposable container
 with networking disabled and no rover devices**. Place this package under
 `/root/ros2_ws/src/ugv_bringup` in that container, build it and source its
 install setup. From the package source directory run these commands.
@@ -275,14 +303,19 @@ install setup. From the package source directory run these commands.
 export UGV_ISOLATED_TEST=1 ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 python3 -B test/mission_ros_smoke.py
 python3 -B test/mission_nav2_smoke.py --handover
+python3 -B test/mission_nav2_smoke.py --recovery
+python3 -B test/mission_nav2_smoke.py --blocked-backup
 python3 -B test/mission_nav2_smoke.py
 ```
 
 The first uses a test action server and the real SSH relay over pipes.
-The Nav2 checks exercise a takeover and replan on a straight leg and a
-separate obstacle detour on a synthetic map with nominal movement. All record
-serial output in memory. They do not measure physical braking, tyre slip
-or the rover’s actual turning radius.
+The Nav2 checks exercise a manual takeover, automatic recovery and a
+separate obstacle detour. `--recovery` adds a temporary obstacle to the local
+scan and checks for a stop on both sides of the reverse manoeuvre, followed
+by progress to the original goal without operator input. `--blocked-backup`
+adds a rear wall and checks that Nav2 can replan without reversing when
+the front clears. All checks record serial output in memory. They do not
+measure physical braking, tyre slip or the rover’s actual turning radius.
 
 A separate stress test started the synthetic obstacle run near x = 0.15 m,
 y = −0.001 m and yaw = 0.01 rad. The simulated rover circled and exceeded

@@ -36,9 +36,10 @@ def main():
     with patch.dict(sys.modules, serial=NS(Serial=lambda *a, **kw: uart, SerialException=OSError)):
         from ugv_bringup import serial_bridge
     handover = '--handover' in sys.argv
-    # Exercise the original detour independently of the return-to-goal
-    # scenario. The latter uses a straight leg in open space.
-    goal = .9 if handover else 3.3
+    blocked_backup = '--blocked-backup' in sys.argv
+    recovery = '--recovery' in sys.argv or blocked_backup
+    # Use a straight leg for manual takeover and automatic recovery.
+    goal = .9 if handover or recovery else 3.3
     rclpy.init(args=['--ros-args','--params-file','config/rover_params.yaml','-p','drive_mode:=manual','-p','publish_tf:=false'])
     power = NS(sample=(0., None), stop=threading.Event())
     with patch.object(serial_bridge, 'PowerMonitor', return_value=power):
@@ -70,6 +71,10 @@ def main():
     scan.angle_min, scan.angle_max, scan.angle_increment = -math.pi, math.pi, math.pi/180
     scan.range_min, scan.range_max = .1, 10.
     scan.ranges = [9.]*361
+    if blocked_backup:
+        # A rear wall outside the LiDAR stop distance but inside the backup path.
+        for i in range(22):
+            scan.ranges[i] = scan.ranges[360-i] = .23
     processes = []
     for package, name, topic in [
             ('controller','controller_server','nav2'), ('planner','planner_server',''),
@@ -89,6 +94,7 @@ def main():
     x = y = yaw = 0.
     last = start = time.monotonic()
     seen, previous, path_offset = set(), '', 0.
+    directions = []
     takeover_x = returned_x = None
     resumed = False
     try:
@@ -100,6 +106,11 @@ def main():
             # Decode the actual wheel commands using the odometry geometry.
             # Dividing the differential by two would hide a yaw-unit error.
             v, w = (cmd['R']+cmd['L'])/2, (cmd['R']-cmd['L'])/bridge.wheel_base
+            if recovery:
+                assert v or not w, 'Expected both tracks stopped between changes of direction'
+                direction = 1 if v > 0 else -1 if v < 0 else 0
+                if not directions or directions[-1] != direction:
+                    directions.append(direction)
             x, y = x+v*math.cos(yaw)*dt, y+v*math.sin(yaw)*dt
             yaw += w*dt
             g = bridge.gate
@@ -118,6 +129,11 @@ def main():
             # The Jazzy controller reads /odom for velocity-scaled lookahead.
             wheel_odom.publish(m)
             scan.header.stamp = stamp
+            if recovery:
+                # Clear the temporary front obstacle when backup starts,
+                # even when the only command from the behaviour server is zero.
+                blocked = x >= .18 and 'drive/behavior' not in g.last_stamp
+                scan.ranges[180] = .32 if blocked else 9.
             scans.publish(scan)
             a, b = TransformStamped(), TransformStamped()
             a.header.stamp = b.header.stamp = stamp
@@ -163,7 +179,7 @@ def main():
                 takeover_x = x
                 request.update(action='manual')
             elif state == 'paused':
-                assert returned_x is not None and not g.armed and status['step'] == 1 and not resumed
+                assert returned_x is not None and not g.armed and status['step'] == 1 and not resumed, message
                 if not status['inhibit']:
                     request.update(action='resume')
                     resumed = True
@@ -176,7 +192,15 @@ def main():
                 request.update(action='continue')
             if state == 'completed':
                 assert not g.armed and x > goal-.3
-                if handover:
+                if blocked_backup:
+                    assert 'drive/behavior' in g.last_stamp and 'drive/behavior' not in seen, seen
+                    assert -1 not in directions and directions[:4] == [0, 1, 0, 1], directions
+                    print('PASS Nav2 declined blocked backup, stopped and replanned without reversing.')
+                elif recovery:
+                    assert seen == {'drive/nav2','drive/behavior','drive/mission'}, seen
+                    assert directions[:6] == [0, 1, 0, -1, 0, 1], directions
+                    print('PASS Nav2 stopped, backed up, stopped, resumed the path and finished.')
+                elif handover:
                     assert resumed and returned_x <= takeover_x-.08
                     assert seen == {'drive/nav2','drive/mission','b'*32}, seen
                     print('PASS Nav2 cancelled, reversed manually, replanned to the original goal and finished.')
