@@ -12,6 +12,8 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QSc
 from hardware_profile import (FIELDS, GROUPS, MAX_CUSTOM, ORIGINAL, atomic,
                               read, unique, validate)
 from live import ssh_options
+from gui_config import GUI
+from model import reported_stops, reported_protection
 from mission_ui import STYLE, button, label, panel, row
 from paint import families, font
 
@@ -237,7 +239,8 @@ class HardwarePanel(QWidget):
             'Missions':'D and T use these slowdown and stopping settings. The settling time applies between steps.',
             'Chassis':'Measure the distance between the left and right drive wheels. The navigation radius must cover the entire body.',
             'Nav2':'For G goals, the steering gain adjusts the wheel speed difference. Both costmaps use the chassis radius.',
-            'Protection':'These limits stay on the rover. A hardware profile cannot change them.',
+            'Protection':('Read-only limits from the running Pi. A dash means no current report.'
+                          if self.remote else 'Read-only defaults from the local rover settings.'),
         }
         hint = label(help_text[group],'sub')
         hint.setWordWrap(True)
@@ -268,15 +271,20 @@ class HardwarePanel(QWidget):
         for col in range(2):
             grid.setColumnStretch(col,1)
         if group=='Protection':
-            for i,(title,value) in enumerate((
-                ('Command expiry','500 ms'),('Sensor freshness','450 ms'),
-                ('LiDAR stop','0.35 m'),('Front sonar stop','0.30 m'),
-                ('Chassis cutoff','9.75 V'),('Controller','20 Hz'),
-                ('Pivot protection','One side only'),('Pi voltage','Warning only'),
-                ('Supervised radio loss','1 s'),('Nav2 goal timeout','120 s'))):
+            self.limits = {}
+            for i,(key,title) in enumerate((
+                ('command', 'Command expiry'), ('sensor', 'Sensor freshness'),
+                ('lidar', 'LiDAR stop · front / rear'), ('sonar', 'Front sonar stop'),
+                ('cutoff', 'Chassis cutoff'), ('rate', 'Controller'),
+                ('pivot', 'Pivot protection'), ('health', 'Pi health expiry'),
+                ('radio', 'Supervised radio loss'), ('nav', 'Nav2 goal timeout'),
+                ('standstill', 'Standstill threshold'), ('motor', 'Motor command limit'),
+                ('pivot_input', 'Pivot input limit'), ('battery', 'Battery empty / full'),
+                ('video', 'Laptop video warning / stop'), ('voltage', 'Pi voltage'))):
                 h = QHBoxLayout()
                 h.addWidget(label(title,'sub'),1)
-                h.addWidget(label(value,'field'))
+                self.limits[key] = label('—','field')
+                h.addWidget(self.limits[key])
                 grid.addLayout(h,i//2,i%2)
         if group=='Drive':
             self.arc = label('','kind')
@@ -364,7 +372,30 @@ class HardwarePanel(QWidget):
                     and not (ctrl and (ctrl.armed or ctrl.pending or ctrl.state.get('armed')))
                     and self.ui.live_profile is not None and self.ui.live_profile == self.running)
 
+    def show_protection(self):
+        state = self.ui.live.get('drive_state') if self.remote and self.ui.live else None
+        stops = reported_stops(state) if self.remote else self.ui.rover.stops
+        limits = reported_protection(state) if self.remote else self.ui.rover.protection
+        values = dict(video=f'{GUI.video_warning_ms} / {GUI.video_stale_ms} ms')
+        if stops:
+            values.update(lidar=f'{stops.lidar_front:g} / {stops.lidar_rear:g} m', sonar=f'{stops.sonar:g} m')
+        if limits:
+            values.update(command=f'{limits.command_timeout_s*1000:g} ms',
+                          sensor=f'{limits.sensor_timeout_s*1000:g} ms',
+                          cutoff=f'{limits.chassis_cutoff_v:g} V', rate=f'{limits.control_rate_hz:g} Hz',
+                          health=f'{limits.pi_health_timeout_s:g} s', radio=f'{limits.radio_timeout_s:g} s',
+                          nav=f'{limits.nav2_goal_timeout_s:g} s', standstill=f'{limits.standstill_speed:g} m/s',
+                          motor=f'±{limits.max_motor_command:g}', pivot_input=f'{limits.max_pivot_input:g} m/s',
+                          battery=f'{limits.battery_empty_v:g} / {limits.battery_full_v:g} V')
+            if not self.remote or state.get('one_sided_pivot') is True:
+                values['pivot'] = 'One side only'
+            if not self.remote or state.get('pi_voltage_advisory') is True:
+                values['voltage'] = 'Warning only'
+        for key, widget in self.limits.items():
+            widget.setText(values.get(key, '—'))
+
     def sync(self):
+        self.show_protection()
         can = self.writable()
         protected = self.saved == ORIGINAL
         self.badge.setText('Protected' if protected else 'Unsaved' if self.dirty else 'Saved')

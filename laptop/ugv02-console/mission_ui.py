@@ -125,8 +125,9 @@ class StepRow(QStyledItemDelegate):
 
 
 class StepDialog(QDialog):
-    def __init__(self, parent, raw=''):
+    def __init__(self, parent, raw='', profile=ORIGINAL):
         super().__init__(parent)
+        self.profile = profile
         self.setWindowTitle('Edit step' if raw else 'Add step')
         self.setMinimumWidth(390)
         layout = QVBoxLayout(self)
@@ -152,7 +153,10 @@ class StepDialog(QDialog):
         self.value.selectAll()
 
     def kind_changed(self):
-        _, hint, default = COMMANDS[self.kind.currentText()[0]]
+        op = self.kind.currentText()[0]
+        _, hint, default = COMMANDS[op]
+        if op == 'S':
+            default = str(self.profile.speed_forward)
         self.hint.setText(hint)
         self.value.setText(default)
         self.error.clear()
@@ -444,7 +448,7 @@ class MissionEditor(QWidget):
             return
         line = steps[row].line-1 if row >= 0 else 0
         if key in ('add', 'edit'):
-            dialog = StepDialog(self, lines[line] if key == 'edit' else '')
+            dialog = StepDialog(self, lines[line] if key == 'edit' else '', self.plan.profile)
             if not dialog.exec():
                 return
             if key == 'edit':

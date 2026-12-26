@@ -1,5 +1,6 @@
 """One local SSH relay at a time. No shell commands, filenames or motor setpoints."""
 from collections import deque
+from math import ceil
 import fcntl
 import json
 import socket
@@ -7,7 +8,7 @@ import time
 
 from .manual_input import ManualInput, ROOT
 from .mission_supervisor import RADIO_TIMEOUT
-from .utils.constants import HARDWARE
+from .utils.constants import HARDWARE, CONTROL_RATE_HZ
 
 SOCKET = ROOT / 'mission.sock'
 MAX_PACKET = 65536
@@ -20,7 +21,8 @@ class MissionSocket:
         self.manual = ManualInput(supervisor.io.gate)
         self.peer = self.sent_plan = None
         self.last = self.sent = 0.
-        self.tickets = deque(maxlen=16)
+        # At higher control rates keep tickets for the full radio deadline.
+        self.tickets = deque(maxlen=max(16, ceil(CONTROL_RATE_HZ * RADIO_TIMEOUT) + 1))
         self.error = ''
         root = path.parent
         root.mkdir(mode=0o700, exist_ok=True)
@@ -135,7 +137,7 @@ class MissionSocket:
                         return self.drop(now)
             else:
                 return self.drop(now)
-            if now-self.last >= 3.:
+            if now-self.last >= max(3., RADIO_TIMEOUT):
                 self.drop(now)
         except OSError:
             self.drop(now)
@@ -149,13 +151,13 @@ class MissionSocket:
             self.sent = 0.
         if not self.peer or self.manual.owner is None:
             return
-        if not manual and not s.switching and now-self.sent < .09:
+        if not manual and not s.switching and now-self.sent < min(.09, RADIO_TIMEOUT / 3):
             return
         status = s.status(now)
         if manual and not s.switching:
             status['drive'] = self.manual.gate.status(now)
         ticket = int(now*1e6)
-        status.update(version=VERSION, ticket=ticket, error=self.error)
+        status.update(version=VERSION, ticket=ticket, error=self.error, radio_timeout_s=RADIO_TIMEOUT)
         if self.sent_plan is None:
             status['hardware'] = HARDWARE._asdict()
         if self.sent_plan != s.revision:

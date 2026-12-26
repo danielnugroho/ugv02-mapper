@@ -57,7 +57,7 @@ LESSONS LEARNED - RPLidar C1 + sllidar_ros2 + ROS 2 (January 2026)
 5. EXCLUSION ZONES FOR BODY PROTRUSIONS
    -------------------------------------
    Robot body parts (antennas, masts, etc.) that protrude into the LiDAR's
-   field of view will create false obstacle readings. Use EXCLUSION_ZONES
+   field of view will create false obstacle readings. Use the antenna settings in rover_params.yaml
    to mask these out. Each zone is defined by:
      - center_angle: Direction of the protrusion (degrees, same coord system)
      - half_width: Angular width to mask (degrees)
@@ -84,6 +84,8 @@ import math
 # angular_distance_deg was previously a class method (self.angular_distance).
 # Now imported from shared math_helpers to eliminate duplication.
 # Topic constants prevent typo-induced silent failures.
+from ugv_bringup.rover_config import LASER, declare_fixed
+from ugv_bringup.stop_distances import MIN_VALID_RANGE, STOPS
 from ugv_bringup.utils.math_helpers import angular_distance_deg
 from ugv_bringup.utils.constants import (
     TOPIC_SCAN,                     # 'scan'
@@ -98,62 +100,11 @@ from ugv_bringup.utils.constants import (
 # CONFIGURATION
 # =============================================================================
 
-STOP_DISTANCE = 0.35      # Stop if obstacle closer than this (meters)
-MIN_VALID_RANGE = 0.05    # LiDAR minimum range - ignore readings below this
-MIN_BLOCKED_POINTS = 3    # Require multiple points to trigger stop (noise filter)
-
-# Zone centers (degrees) - for cable facing REAR
-# See diagram in docstring above
-FRONT_CENTER = 180.0
-REAR_CENTER = 0.0
-LEFT_CENTER = -90.0
-RIGHT_CENTER = 90.0
-ZONE_HALF_WIDTH = 30.0    # Each zone is ±30° from center (60° arc)
+MIN_BLOCKED_POINTS = LASER['min_blocked_points']
 
 
-# =============================================================================
-# EXCLUSION ZONES - Mask out robot body protrusions
-# =============================================================================
-# Each exclusion zone is a tuple: (name, center_angle, half_width, max_distance)
-#   - name: Human-readable label for logging
-#   - center_angle: Direction of protrusion in scan coordinates (degrees)
-#   - half_width: How wide to mask (degrees) - use ±2-5° for thin antennas
-#   - max_distance: Ignore readings CLOSER than this distance (meters)
-#                   Readings beyond this are real obstacles and kept.
-#
-# FINDING THE ANGLE OF YOUR PROTRUSION:
-# -------------------------------------
-# Method 1: Visual estimation based on physical position
-#   Looking down at robot with REAR at bottom (0°):
-#     - Front-right corner: ~+135°
-#     - Front-left corner: ~-135°
-#     - Right side: +90°
-#     - Left side: -90°
-#
-# Method 2: Use debug mode
-#   ros2 run ugv_bringup laser_safety --ros-args -p debug:=true
-#   Note which zone shows unexpectedly close readings.
-#
-# Method 3: Analyze raw scan data
-#   ros2 topic echo /scan --once
-#   Find suspiciously close readings, note the array index.
-#   Angle (deg) = -180 + (index * 0.5)  [approximately, at 0.5° resolution]
-#
-# EXAMPLE CONFIGURATIONS:
-# -----------------------
-# WiFi antenna sticking up at front-right (~+135°), about 15cm from LiDAR:
-#   ('wifi_antenna', 135.0, 5.0, 0.20)
-#
-# GNSS antenna at front-left (~-135°), about 20cm away:
-#   ('gnss_antenna', -135.0, 5.0, 0.25)
-#
-# FORMAT: (name, center_angle_deg, half_width_deg, max_distance_m)
-
-EXCLUSION_ZONES = [
-    # Uncomment and adjust these based on your robot's configuration:
-    ('wifi_antenna', 70.0, 5.0, 0.20),
-    # ('gnss_antenna', -135.0, 5.0, 0.25),
-]
+def scan_angle(degrees):
+    return (degrees + 180.) % 360. - 180.
 
 
 # =============================================================================
@@ -176,7 +127,8 @@ class LaserSafety(Node):
         /scan (LaserScan) - Raw LiDAR data from sllidar_ros2
     
     Parameters:
-        stop_distance (float)       - Obstacle detection threshold (m)
+        front_stop_distance (float) - Front threshold from scanner (m)
+        rear_stop_distance (float)  - Rear threshold from scanner (m)
         zone_half_width (float)     - Half-width of detection zones (degrees)
         debug (bool)                - Print distance diagram to console
         debug_exclusions (bool)     - Print when readings are excluded
@@ -186,24 +138,21 @@ class LaserSafety(Node):
         super().__init__('laser_safety')
 
         # --- Parameters ---
-        self.declare_parameter('stop_distance', STOP_DISTANCE)
-        self.declare_parameter('zone_half_width', ZONE_HALF_WIDTH)
-        self.declare_parameter('debug', False)
-        self.declare_parameter('debug_exclusions', False)
-
-        self.stop_dist = self.get_parameter('stop_distance').value
-        self.zone_half_width = self.get_parameter('zone_half_width').value
+        for name, value in LASER.items():
+            if name in ('debug', 'debug_exclusions'):
+                self.declare_parameter(name, value)
+            else:
+                declare_fixed(self, name, value)
+        self.zone_half_width = LASER['zone_half_width']
         self.debug = self.get_parameter('debug').value
         self.debug_exclusions = self.get_parameter('debug_exclusions').value
 
-        # Zone centers (fixed for cable-facing-rear mount)
-        self.front_center = FRONT_CENTER
-        self.rear_center = REAR_CENTER
-        self.left_center = LEFT_CENTER
-        self.right_center = RIGHT_CENTER
-
-        # Load exclusion zones
-        self.exclusion_zones = EXCLUSION_ZONES
+        self.front_center = LASER['front_center_deg']
+        self.rear_center = scan_angle(self.front_center + 180.)
+        self.left_center = scan_angle(self.front_center + 90.)
+        self.right_center = scan_angle(self.front_center - 90.)
+        self.exclusion_zones = [('wifi_antenna', LASER['antenna_center_deg'],
+                                 LASER['antenna_half_width_deg'], LASER['antenna_mask_range'])]
 
         # --- Publishers (using topic constants) ---
         self.pub_front_clear = self.create_publisher(Bool, 'safety/laser/front_clear', 1)
@@ -223,7 +172,7 @@ class LaserSafety(Node):
         # Log startup info
         self.get_logger().info(
             f'Laser Safety started | '
-            f'stop={self.stop_dist}m, zone_width=±{self.zone_half_width}°, '
+            f'front={STOPS.lidar_front}m, rear={STOPS.lidar_rear}m, zone_width=±{self.zone_half_width}°, '
             f'debug={self.debug}'
         )
         
@@ -321,12 +270,12 @@ class LaserSafety(Node):
             # Classify into zones
             if self.in_zone(angle_deg, self.front_center):
                 min_dist['front'] = min(min_dist['front'], distance)
-                if distance < self.stop_dist:
+                if STOPS.front_blocked(distance):
                     blocked['front'] += 1
 
             elif self.in_zone(angle_deg, self.rear_center):
                 min_dist['rear'] = min(min_dist['rear'], distance)
-                if distance < self.stop_dist:
+                if STOPS.rear_blocked(distance):
                     blocked['rear'] += 1
 
             elif self.in_zone(angle_deg, self.left_center):

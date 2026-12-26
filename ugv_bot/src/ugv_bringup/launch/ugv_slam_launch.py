@@ -69,6 +69,7 @@ Date: 21 February 2026
 """
 
 import os
+from ugv_bringup.rover_config import ROVER_PARAMS
 from launch import LaunchDescription
 from nav2_common.launch import RewrittenYaml
 from ugv_bringup.profile_store import FOLDER, Library, launch_settings
@@ -99,14 +100,8 @@ def generate_launch_description():
 
     lidar_serial_port_arg = DeclareLaunchArgument(
         'lidar_serial_port',
-        default_value='/dev/ttyUSB0',
+        default_value=ROVER_PARAMS['sllidar_node']['ros__parameters']['serial_port'],
         description='Serial port for RPLidar C1'
-    )
-
-    lidar_angle_offset_arg = DeclareLaunchArgument(
-        'lidar_angle_offset',
-        default_value='0.0',
-        description='Fine-tune LiDAR angle offset in degrees'
     )
 
     # slam_toolbox >= 2.8.4 (Jazzy): when true, a scan is processed as soon as
@@ -195,7 +190,6 @@ def generate_launch_description():
             'drive_mode', default_value='ros', choices=['ros', 'manual', 'mission'],
             description='ROS or shared console with manual or mission control initially selected.'),
         lidar_serial_port_arg,
-        lidar_angle_offset_arg,
         slam_precise_motion_check_arg,
 
         # =================================================================
@@ -237,20 +231,14 @@ def generate_launch_description():
         # =================================================================
         # NODE 4: RPLIDAR C1 DRIVER
         # Publishes /scan in 'laser' frame at ~10 Hz.
-        # This is a third-party node â€” parameters stay inline.
+        # Port may be overridden from the launch command line.
         # =================================================================
         Node(
             package='sllidar_ros2',
             executable='sllidar_node',
             name='sllidar_node',
             output='screen',
-            parameters=[
-                {'serial_port': LaunchConfiguration('lidar_serial_port')},
-                {'serial_baudrate': 460800},
-                {'frame_id': 'laser'},
-                {'inverted': False},
-                {'angle_compensate': True},
-            ]
+            parameters=[rover_config, {'serial_port': LaunchConfiguration('lidar_serial_port')}]
         ),
 
         # =================================================================

@@ -28,6 +28,51 @@ before stopping a launch to use terminal ROS or upgrade an older build.
 Protocol version 2 requires [updating both ends](operations.md#7-updating-the-rover-software).
 Rebuild any packaged console too.
 
+## Configuration and protection
+
+Choose the file by what you want to change.
+
+| Where | Settings | How to apply |
+|---|---|---|
+| [Hardware profile](hardware_profiles.md) | Forward and reverse speeds, arcs, pivot input, acceleration, mission approach and tolerances, odometry and Nav2 tuning | Select the profile and start a fresh launch. Existing profiles still work. |
+| [rover_params.yaml](../ugv_bot/src/ugv_bringup/config/rover_params.yaml) | Onboard limits, battery, sensors, UART, IMU and terminal key timeout | Save the map, stop the session, [update and rebuild the Pi package](operations.md#7-updating-the-rover-software) and relaunch. |
+| [gui_params.yaml](../laptop/ugv02-console/gui_params.yaml) | Laptop video and pose age warnings, video stop, joystick dead zone, side and battery warnings, simulated map margins | Restart the console. Rebuild the zipapp if using a packaged copy. |
+
+The values below are the shipped defaults. In the rover file, look under
+`ugv_serial_bridge.ros__parameters.protection`. Times ending in `_s` are
+seconds. These settings apply across hardware profiles.
+
+| Parameter | Default | Purpose |
+|---|---|---|
+| `control_rate_hz`, `standstill_speed` | 20 Hz, 0.01 m/s | Motor and managed mission tick, wheel speed threshold for standstill |
+| `command_timeout_s`, `sensor_timeout_s` | 0.50, 0.45 | Drive command expiry and sensor freshness |
+| `pi_health_rate_hz`, `pi_health_timeout_s` | 4 Hz, 2 s | Poll rate and expiry for Pi health |
+| `radio_timeout_s`, `nav2_goal_timeout_s` | 1, 120 | Supervised mission link and individual Nav2 goal deadlines |
+| `chassis_cutoff_v` | 9.75 V | Chassis undervoltage inhibit |
+| `battery_empty_v`, `battery_full_v` | 9.0, 12.6 V | Endpoints of the displayed battery estimate |
+| `max_pivot_input`, `max_motor_command` | 0.40, 1.0 | Pivot input cap and absolute per-wheel command limit |
+
+**One-sided pivoting remains mandatory.** The existing mixer holds the
+inside wheels stationary during a normal pivot to limit current draw.
+The pivot input cap can be reduced from 0.40. There is no option to
+enable full counter-rotation. In an offline replay of the original ramps,
+some transitions produced brief opposing wheel commands at magnitudes
+0.005 to 0.010, within the mixer's existing deadband. The replay cannot
+establish whether the wheels move at those values.
+
+The Pi reports `protection` and `stop_distances` on `/safety/drive_state`.
+Check **Hardware → Protection** with the drive locked after a change.
+Shared protection values are read-only during a run. A missing or expired
+Pi report shows dashes. The simulator reads the local files.
+
+The same rover file includes `bno085_imu` bus and retry settings,
+`sllidar_node` serial settings, `wasd_teleop` key expiry, and
+`mission_executor` server wait and stop publication times. Calibration
+tools have their own sections. The terminal dashboard uses `ugv_dashboard`
+for warnings and the UPS bus and address. The laptop supplies its local
+copy of those two I²C settings to the read-only host monitor. Keep the
+workstation and Pi checkouts in sync if the UPS wiring changes.
+
 ## What the Pi checks
 
 - **Ownership.** Terminal teleop and calibration use `/cmd_vel`. Direct
@@ -48,8 +93,8 @@ Rebuild any packaged console too.
   plus the front, rear and both sonar distances. Front clearance requires
   both sensors to agree. Rear clearance comes from LiDAR alone. The bridge
   checks the requested direction and the direction still moving during
-  braking or reversal. Pivots need both directions. The existing 0.35 m
-  LiDAR and 0.30 m sonar thresholds apply. Right-side returns remain visible.
+  braking or reversal. Pivots need both directions. Side returns remain
+  visible. See [stop distances](#stop-distances) for the limits.
 - **Freshness and power.** Missing or invalid required readings, readings
   older than 450 ms, or chassis voltage below 9.75 V inhibit motion. A
   separate local thread reads the Pi firmware through `/dev/vcio` four
@@ -69,6 +114,44 @@ fault can prevent a stop. Physical stopping distance and the stock ESP32's
 behaviour on communication loss require separate verification. Keep a
 physical motor power cutoff available. No independent emergency stop was
 added.
+
+## Stop distances
+
+Edit [rover_params.yaml](../ugv_bot/src/ugv_bringup/config/rover_params.yaml)
+in the workstation checkout. Use decimal metres under each node's
+`ros__parameters`. These settings apply to manual driving, missions and
+Nav2. A chassis profile cannot override them.
+
+| Sensor | Node | Parameter | Default | Blocks when |
+|---|---|---|---|---|
+| Either front ultrasonic | `virtual_bumper` | `stop_distance` | `0.15` | At or below 15 cm |
+| Front LiDAR | `laser_safety` | `front_stop_distance` | `0.30` | Below 30 cm |
+| Rear LiDAR | `laser_safety` | `rear_stop_distance` | `0.15` | Below 15 cm |
+
+Measure from each sensor. The scanner centre is [15 cm behind the line
+joining the sonars](hardware_guide.md#2-physical-layout). The stop checks
+use raw ranges. A wall 30 cm directly ahead of the scanner is 15 cm ahead
+of the sonar line. The angled sonar beams can report slightly longer
+ranges. Allow for travel while stopping and verify clearance on the rover.
+
+The LiDAR node defaults to three close points (`min_blocked_points`) for
+its blocked flag. The bridge also checks the nearest valid return, so one close point can still stop
+motion. Sonar must be positive and each LiDAR limit must exceed the
+scan filter (`min_valid_range`, default 0.05 m). Missing, non-finite or
+invalid limits prevent startup. The `laser_safety` section also sets the
+raw forward angle, sector width and antenna mask. The `virtual_bumper`
+section sets BCM pins, sample queue, range, saturation and stuck readings.
+
+Save the map, stop the session and [update and rebuild the Pi package](operations.md#7-updating-the-rover-software).
+Start a fresh launch. Stop parameters are read-only while running. The
+separate front and rear keys replace the single LiDAR `stop_distance`
+launch argument in the older launch files.
+
+With the drive locked, check **Hardware → Protection** or run
+`ros2 topic echo /safety/drive_state --once` inside the container. The
+`stop_distances` field reports the limits actually used by the bridge.
+Check the ranges and combined flags on **Sensors** with a stationary
+target on either side of each threshold before testing motion.
 
 ## Steering on a Nav2 goal
 
@@ -144,7 +227,9 @@ operator decision. The supervisor freezes relative progress and takes a
 new odometry origin after manual driving. Restarting resets the pass, step
 and speed without resetting SLAM.
 
-Relative steps use the same speed selection as the terminal executor.
+Relative steps use the same [directional speed limits](hardware_profiles.md#what-the-profile-controls)
+as the terminal executor. The bridge also caps straight `/drive/mission`
+requests against the running profile.
 The [ROS adapter](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_runtime.py)
 admits Nav2 controller and recovery commands only while the managed goal
 is accepted. Other motion sources inhibit the run. Pause and abort revoke
@@ -159,7 +244,7 @@ secondary controllers and teleop off the mission graph.
 
 ## Offline checks
 
-Run these from the repository root. The Python policy suite needs no ROS.
+Run these from the repository root. The Python policy suite uses PyYAML and runs without ROS.
 The GUI tests need PyQt6 and use an in-memory serial recorder. FFmpeg with
 libx264 enables the video checks.
 

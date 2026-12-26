@@ -10,11 +10,12 @@ import time
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage
 
+from gui_config import GUI
 from video_sources import (HEIGHT, WIDTH, SenderClock, ffmpeg_args, ffmpeg_frames,
                            gst_frames, gst_pipeline, gstreamer)
 
-WARN_AGE = .250
-STALE_AGE = 1.000  # Video only. The manual command lease remains 500 ms.
+WARN_AGE = GUI.video_warning_ms / 1000
+STALE_AGE = GUI.video_stale_ms / 1000
 
 
 class Receiver(threading.Thread):
@@ -52,7 +53,7 @@ class Receiver(threading.Thread):
                     fault = ''
                     if stamp is not None:
                         timed = True
-                        if delay < -.050:
+                        if delay < -GUI.video_clock_lead_ms / 1000:
                             fault = 'Check clocks'
                     with self.lock:
                         if self.latest is not None:
@@ -166,7 +167,8 @@ class Camera(QObject):
             self.state = 'live'
         connecting = self.state == 'connecting'
         gap = time.monotonic() - self.last
-        if latest is None and (self.reader.error or gap > (9 if connecting else 2)):
+        limit_ms = GUI.video_connect_ms if connecting else GUI.video_failure_ms
+        if latest is None and (self.reader.error or gap > limit_ms / 1000):
             if connecting and self.fallback and self.transport == 'tcp':
                 self.close()
                 self._connect('udp')

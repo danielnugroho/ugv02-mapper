@@ -28,6 +28,16 @@ LEFT = Qt.MouseButton.LeftButton
 
 
 class ModelTest(unittest.TestCase):
+    def test_invalid_gui_settings(self):
+        from dataclasses import replace
+        from gui_config import GUI
+        for settings in (dict(video_stale_ms=GUI.video_warning_ms), dict(video_jitter_ms=-10),
+                         dict(video_failure_ms=GUI.video_stale_ms),
+                         dict(pose_warning_ms=1.5), dict(stick_dead_zone=1.),
+                         dict(battery_warning_pct=101), dict(side_warning_distance=float('inf'))):
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                replace(GUI, **settings)
+
     def test_pack_conversion(self):
         self.assertEqual([battery_pct(v) for v in (8, 9, 11.95, 11.63, 12.6, 13)], [0, 0, 82, 73, 100, 100])
 
@@ -41,17 +51,31 @@ class ModelTest(unittest.TestCase):
         r.advance(.4)
         self.assertEqual(r.key, '')
 
+    def test_ranges_start_at_the_sensor_mounts(self):
+        from gui_config import LASER_MOUNT, SONAR_MOUNTS
+        r = Rover(x=3.24, y=1., yaw=0.)  # wall at x=3.45
+        self.assertAlmostEqual(r.ranges[0], .30)
+        for distance in r.sonar:
+            self.assertAlmostEqual(distance, .15, delta=.001)
+        r.yaw = math.pi / 2
+        _, laser_y = r.sensor_xy(LASER_MOUNT)
+        for mount in SONAR_MOUNTS:
+            self.assertAlmostEqual(r.sensor_xy(mount)[1] - laser_y, .15)
+
     def test_lidar_block_and_reverse(self):
         r = Rover(x=2.9, y=1.0, yaw=0., key='W')
         for _ in range(60):
             r.advance(.05)
         self.assertTrue(r.front_block)
         self.assertEqual(r.command, (0., 0.))
-        self.assertGreater(r.ranges[0], .30)
+        self.assertLess(r.ranges[0], r.stops.lidar_front)
+        self.assertGreaterEqual(r.ranges[0], r.stops.lidar_front - r.hardware.speed_forward * .05)
         r.key = 'S'
         r.advance(.1)
         self.assertFalse(r.front_block)
         r = Rover(x=3.14, y=1.0, yaw=math.pi, key='S')
+        self.assertFalse(r.rear_block)
+        r = Rover(x=3.31, y=1.0, yaw=math.pi, key='S')
         self.assertTrue(r.rear_block)
         self.assertEqual(r.command, (0., 0.))
 

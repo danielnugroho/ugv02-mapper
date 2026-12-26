@@ -2,7 +2,11 @@
 
 For a different chassis, save the measured wheel separation and encoder scale
 in a [hardware profile](hardware_profiles.md). The standalone EKF launch
-below reads its own parameters. Verify they match the test chassis before use.
+reads the selected profile at startup. Verify it matches the test chassis
+before use. In [rover_params.yaml](../ugv_bot/src/ugv_bringup/config/rover_params.yaml),
+`straight_test` and `square_test` set the countdown and tolerances.
+`square_test` also sets the settling intervals. Both tools use the
+controller rate, 20 Hz by default.
 
 ## Overview
 
@@ -44,7 +48,7 @@ ros2 run ugv_bringup straight_test --ros-args -p use_ekf:=false
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `target_distance` | 1.0 | Distance in meters (negative = backward) |
-| `drive_speed` | 0.3 | Speed in m/s |
+| `drive_speed` | 0.3 | Default follows the profile speed for the requested direction (m/s) |
 | `use_ekf` | true | Use EKF filtered or raw wheel odometry |
 
 ### Calibration Procedure
@@ -94,7 +98,7 @@ ros2 run ugv_bringup square_test --ros-args -p turn_direction:=right -p side_len
 | `side_length` | 1.0 | Square side length (meters) |
 | `drive_linear` | 0.3 | Straight driving speed (m/s) |
 | `arc_linear` | 0.15 | Forward speed during arc turn (m/s) — `ARC_LINEAR` in `utils/constants.py` |
-| `arc_angular` | 0.10 | Rotation speed during arc turn (rad/s) — `ARC_ANGULAR` in `utils/constants.py` |
+| `arc_angular` | 0.10 | Wheel speed offset during arc (m/s) |
 | `turn_direction` | left | `left` (CCW) or `right` (CW) |
 | `turn_radius` | 0.4 | Arc turning radius (meters) |
 | `use_ekf` | true | Use EKF filtered or raw wheel odometry |

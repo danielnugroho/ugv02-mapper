@@ -35,7 +35,7 @@ For [onboard execution](#run-a-managed-mission), use **Missions** and
 **Mission control** in `ugvsession drive`.
 
 The [workstation setup](laptop_setup.md#python-console-on-the-host) covers
-Python, PyQt6, OpenSSH and the video receiver. See [compatibility commands](laptop_setup.md#compatibility-and-terminal-tools)
+Python, PyQt6, PyYAML, OpenSSH and the video receiver. See [compatibility commands](laptop_setup.md#compatibility-and-terminal-tools)
 for older shortcuts and [single-file app instructions](../laptop/ugv02-console/README.md#build-the-single-file-app)
 for a portable console.
 
@@ -92,7 +92,13 @@ There is no idle disarm timer. Expanding the map or camera releases the current 
 
 ### Clearance checks
 
-Forward and arcs require front clearance. Reverse requires rear clearance. Pivots require both. A front or rear LiDAR reading below 0.35 m blocks that direction. Either front ultrasonic reading at or below 0.30 m blocks forward motion. The bridge also checks the corresponding safety flags. Missing or expired safety data pauses movement until fresh readings return.
+Forward and arcs require front clearance. Reverse requires rear clearance. Pivots require both. By default, LiDAR blocks below 30 cm in front and below 15 cm at the rear. Either front ultrasonic reading at or below 15 cm blocks forward motion. The bridge also checks the corresponding safety flags. Missing or expired safety data pauses movement until fresh readings return.
+
+**Hardware → Protection** shows the Pi's [stop distances](drive_controller.md#stop-distances),
+timeouts, motor limits and battery settings. A dash means the report is
+missing or stale. The simulator uses the local rover file. Laptop video
+limits come from [gui_params.yaml](../laptop/ugv02-console/gui_params.yaml)
+in both modes. See [where to change each setting](drive_controller.md#configuration-and-protection).
 
 On this rover, the Wi-Fi antenna commonly appears around **0.07 m on the right**. The side reading remains visible. It does not by itself block a drive direction. Check the actual surroundings before treating a close return as the antenna.
 
@@ -257,11 +263,18 @@ P:2
 |---|---|
 | `D:1`, `D:-0.5` | Drive forward 1 m or reverse 0.5 m. |
 | `T:-30`, `T:90` | Forward arc to the left or right in degrees. Split turns over 180°. |
-| `S:0.2` | Set speed in m/s for subsequent straight drives in this pass. Each pass starts at 0.30 m/s. |
+| `S:0.2` | Limit subsequent straight drives to 0.20 m/s until the next `S` or the end of this pass. |
 | `P:2` | Pause for two seconds. |
 | `W:0`, `W:5` | Wait for **Continue** indefinitely or for up to five seconds. |
 | `G:1,2,90` | Absolute map X and Y in metres, optional bearing in degrees. Positive turns right. Omit the bearing to keep the current heading. |
 | `R:2`, `R:0` | Two extra passes or repeat forever. Place once at the end. The preview shows one pass for an infinite loop. |
+
+Each pass starts at the active profile's forward and reverse speeds.
+The editor fills a new **S** step with the profile's forward speed.
+Existing scripts keep their saved values. The preview warns when the
+profile caps a leg. For example, `S:0.20` followed by `D:-1` uses at most
+0.12 m/s with a 0.12 m/s reverse setting. A slow request such as `S:0.05`
+stays at or below that speed on approach. Turns and Nav2 goals are unaffected.
 
 ### Simulate and test radio loss
 

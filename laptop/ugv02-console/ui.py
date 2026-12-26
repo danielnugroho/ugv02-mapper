@@ -401,7 +401,7 @@ class View(Instruments, Ink):
             self.small('cross', x+500, y+27, 'dismiss_x', 'Close')
             if name == 'details':
                 r = self.r
-                scale = .01003 if r.slam else .010
+                scale = r.hardware.dist_scale
                 rows = (('Magnetic heading', f'{(r.yaw_deg + 5.2) % 360:.1f}°', TEXT),
                         ('Map yaw', f'{r.yaw_deg:.1f}°' if r.slam else 'Unavailable', TEXT),
                         ('Map Z', '+0.00 m' if r.slam else 'Unavailable', TEXT),
@@ -417,7 +417,8 @@ class View(Instruments, Ink):
                     self.label(x+508, cy, value, 15, c, 500, 'right', True)
                 self.line(x+22, y+389, x+508, y+389)
                 self.label(x+22, y+413, 'Simulated thresholds', 13, SOFT)
-                self.label(x+22, y+439, 'LiDAR 0.35 m   /   Sonar 0.30 m', 15, TEXT, 500, mono=True)
+                self.label(x+22, y+439, f'LiDAR F/R {r.stops.lidar_front:g} / {r.stops.lidar_rear:g} m'
+                           f'    Sonar {r.stops.sonar:g} m', 15, TEXT, 500, mono=True)
             elif name == 'keys':
                 self.label(x+22, y+83, 'Hold a key or drag the stick. Release to centre.', 15, SOFT)
                 for i, (key, (text, lin, ang)) in enumerate(controls(self.r.hardware).items()):

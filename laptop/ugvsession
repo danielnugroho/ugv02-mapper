@@ -41,7 +41,7 @@
 #   UGV_VIDEO_TRANSPORT (auto, udp, tcp)   UGV_VIDEO_BACKEND (auto, gst, ffmpeg)
 #   UGV_SLAM_LOG=0 disables the live console's local SLAM performance CSV.
 #
-# Live workflows need SSH access. The GUI uses Python 3, PyQt6 and GStreamer or FFmpeg
+# Live workflows need SSH access. The GUI uses Python 3, PyQt6, PyYAML and GStreamer or FFmpeg
 # on the host. Terminal teleop and RViz use ugv-dev (docs/laptop_setup.md).
 # =============================================================================
 set -uo pipefail

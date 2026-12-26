@@ -18,9 +18,9 @@ CORRECTION FORMULA:
 
 SMOOTH MOTION:
 ==============
-This node uses two separate timers:
-  - Command publisher (20 Hz): Continuously publishes cmd_vel every 50ms
-  - State machine (10 Hz): Makes decisions, updates target velocities
+Both timers run at the configured controller rate.
+  - The command publisher sends cmd_vel every tick.
+  - The state machine updates the target velocities.
 
 This ensures the ESP32 receives a steady stream of motor commands with no
 gaps, matching the smooth behavior of wasd_teleop.
@@ -61,7 +61,9 @@ import time
 # SPEED_FORWARD replaces the hardcoded 0.3 default for drive_speed parameter.
 # Topic constants prevent typo-induced silent failures.
 from ugv_bringup.utils.math_helpers import yaw_from_quaternion
+from ugv_bringup.rover_config import ROVER_PARAMS
 from ugv_bringup.utils.constants import (
+    CONTROL_PERIOD, SPEED_REVERSE,
     SPEED_FORWARD,              # Default drive speed (was hardcoded 0.3)
     TOPIC_CMD_VEL,              # 'cmd_vel'
     TOPIC_ODOM_FILTERED,        # '/odometry/filtered'
@@ -74,8 +76,8 @@ class StraightTest(Node):
     Drives the rover in a straight line for a specified distance.
     
     KEY DESIGN: Two separate timers for smooth motion.
-      - cmd_timer (20 Hz): Publishes target velocities every 50ms, always.
-      - state_timer (10 Hz): Decides what target velocities should be.
+      - cmd_timer publishes target velocities every tick.
+      - state_timer updates those targets.
     
     The cmd_timer never stops publishing. When the robot should be stopped,
     it publishes (0.0, 0.0). This matches wasd_teleop's pattern and keeps
@@ -89,10 +91,9 @@ class StraightTest(Node):
         # PARAMETERS
         # =====================================================================
         self.declare_parameter('target_distance', 1.0)
-        self.declare_parameter('drive_speed', SPEED_FORWARD)  # Was hardcoded 0.3
-        self.declare_parameter('use_ekf', True)
-        
         self.target_distance = self.get_parameter('target_distance').value
+        self.declare_parameter('drive_speed', SPEED_REVERSE if self.target_distance < 0 else SPEED_FORWARD)
+        self.declare_parameter('use_ekf', True)
         self.drive_speed = self.get_parameter('drive_speed').value
         self.use_ekf = self.get_parameter('use_ekf').value
         
@@ -103,7 +104,8 @@ class StraightTest(Node):
             self.direction = 1.0
             self.target_abs = self.target_distance
         
-        self.distance_tolerance = 0.02  # 2 cm
+        self.settings = ROVER_PARAMS['straight_test']['ros__parameters']
+        self.distance_tolerance = self.settings['distance_tolerance_m']
         
         # =====================================================================
         # ROS PUBLISHERS AND SUBSCRIBERS
@@ -147,13 +149,9 @@ class StraightTest(Node):
         # TWO TIMERS — the key to smooth motion
         # =====================================================================
         
-        # Timer 1: COMMAND PUBLISHER (20 Hz)
-        # Publishes cmd_vel every 50ms — never skips, never pauses.
-        self.cmd_timer = self.create_timer(0.05, self.publish_command)
-        
-        # Timer 2: STATE MACHINE (10 Hz)
-        # Decides what the target velocities should be.
-        self.state_timer = self.create_timer(0.05, self.state_machine)
+        # Publish and update targets on separate timers at the same rate.
+        self.cmd_timer = self.create_timer(CONTROL_PERIOD, self.publish_command)
+        self.state_timer = self.create_timer(CONTROL_PERIOD, self.state_machine)
         
         # =====================================================================
         # STARTUP MESSAGE
@@ -187,12 +185,12 @@ class StraightTest(Node):
         self.raw_y = msg.pose.pose.position.y
     
     # =========================================================================
-    # COMMAND PUBLISHER — 20 Hz, runs independently, never stops
+    # COMMAND PUBLISHER
     # =========================================================================
     
     def publish_command(self):
         """
-        Publish current velocity targets to cmd_vel at 20 Hz.
+        Publish current velocity targets to cmd_vel at the controller rate.
         
         This runs independently of the state machine and ALWAYS publishes,
         even when the robot is stopped (publishes 0.0, 0.0). This keeps
@@ -205,7 +203,7 @@ class StraightTest(Node):
         self.cmd_pub.publish(twist)
     
     # =========================================================================
-    # STATE MACHINE — 10 Hz, only updates velocity targets
+    # STATE MACHINE
     # =========================================================================
     
     def state_machine(self):
@@ -226,12 +224,13 @@ class StraightTest(Node):
                 self.get_logger().info('')
                 self.get_logger().info('Odometry received!')
                 self.get_logger().info(f'Mark the starting position with tape.')
-                self.get_logger().info(f'Driving {self.target_abs:.2f}m {dir_text} in 3 seconds...')
+                self.get_logger().info(
+                    f"Driving {self.target_abs:.2f}m {dir_text} in {self.settings['countdown_s']:g} seconds...")
                 self.get_logger().info(
                     f'Start pose: x={self.start_x:.4f}, y={self.start_y:.4f}, '
                     f'yaw={math.degrees(self.start_yaw):.1f} deg'
                 )
-                self.countdown_until = time.time() + 3.0
+                self.countdown_until = time.time() + self.settings['countdown_s']
                 self.state = 'COUNTDOWN'
             return
         

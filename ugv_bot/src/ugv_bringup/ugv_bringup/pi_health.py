@@ -7,6 +7,8 @@ import struct
 import threading
 import time
 
+from .rover_config import PROTECTION
+
 
 def read_throttled():
     # Raspberry Pi mailbox property GET_THROTTLED, four-byte response.
@@ -37,4 +39,4 @@ class PowerMonitor:
             except OSError:
                 flags = None
             self.sample = (stamp, flags)
-            self.stop.wait(.25)
+            self.stop.wait(1. / PROTECTION.pi_health_rate_hz)

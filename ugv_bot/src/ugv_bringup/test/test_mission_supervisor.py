@@ -187,6 +187,15 @@ class Sequencing(unittest.TestCase):
                 self.tick()
         self.assertEqual(self.s.state,'completed')
 
+    def test_speed_ceiling_and_slow_approach(self):
+        self.start([['S', .05], ['D', 1.]])
+        self.tick()
+        self.tick()
+        self.assertEqual(self.io.target, (.05, 0.))
+        self.io.pose = (.91, 0., 0.)
+        self.tick()
+        self.assertEqual(self.io.target, (.05, 0.))
+
     def test_motion_timeout_and_skip(self):
         self.start([['D',3.],['P',1.]])
         self.tick(61.)

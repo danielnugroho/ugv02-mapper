@@ -12,18 +12,20 @@ import os  # Added for low-level buffer reading
 # Motion constants were previously defined locally in this file (4 values).
 # Now imported from shared constants to stay in sync with mission_executor,
 # square_test, and straight_test.
+from ugv_bringup.rover_config import ROVER_PARAMS
 from ugv_bringup.utils.constants import (
+    CONTROL_PERIOD,
     SPEED_REVERSE,
-    SPEED_FORWARD,              # 0.3 m/s — straight line speed
-    ARC_LINEAR,                 # 0.2 m/s — forward component during arc turns
-    ARC_ANGULAR,                # 0.1 rad/s — angular component during arc turns
-    SPEED_PIVOT,                # 0.4 rad/s — full pivot turn speed (Q/E keys)
+    SPEED_FORWARD,
+    ARC_LINEAR,
+    ARC_ANGULAR,                # Wheel speed offset during arc turns
+    SPEED_PIVOT,                # One-sided pivot input (Q/E keys)
     TOPIC_CMD_VEL,              # 'cmd_vel'
 )
 
 # ANTI-STUTTER TIMEOUT
 # This is to avoid 0.5s continuous keypress delay imposed by the OS
-TIMEOUT = 0.6
+TIMEOUT = ROVER_PARAMS['wasd_teleop']['ros__parameters']['key_timeout_s']
 
 msg = """
 ---------------------------
@@ -118,10 +120,6 @@ class WASDTeleop(Node):
                 # to a one-sided pivot (inner wheel stationary, outer drives)
                 # to prevent brownout. Full pivot was tested and confirmed
                 # to brownout the ESP32 every time.
-                #
-                # At SPEED_PIVOT = 0.4 rad/s, serial_bridge produces:
-                #   Pivot left:  L = 0.0, R = 0.8 (outer drives forward)
-                #   Pivot right: L = 0.8, R = 0.0 (outer drives forward)
                 elif active_key == 'q':
                     target_linear = 0.0
                     target_angular = SPEED_PIVOT    # Positive Z = Left
@@ -143,7 +141,7 @@ class WASDTeleop(Node):
                 self.publisher_.publish(twist)
 
                 # Small sleep to prevent 100% CPU usage
-                time.sleep(0.05)
+                time.sleep(CONTROL_PERIOD)
 
         except Exception as e:
             # We cannot print easily in raw mode, so we pass

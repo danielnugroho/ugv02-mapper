@@ -8,6 +8,7 @@ from PyQt6.QtCore import QObject, QProcess
 from drive_client import DriveLink
 from hardware_profile import validate
 from live import ssh_options
+from rover_config import PROTECTION, positive
 from mission import FAILURES, POLICIES, parse
 
 ACTIVE = ('running', 'waiting', 'paused', 'stopping')
@@ -30,6 +31,7 @@ class MissionLink(QObject):
         self.last = self.retry = self.opened = 0.
         self.closed = False
         self.last_echo = 0.
+        self.radio_timeout = PROTECTION.radio_timeout_s
 
     @property
     def active(self):
@@ -37,7 +39,7 @@ class MissionLink(QObject):
 
     @property
     def online(self):
-        return bool(self.proc and self.last and time.monotonic()-self.last < 1.)
+        return bool(self.proc and self.last and time.monotonic()-self.last < self.radio_timeout)
 
     def open(self, start=False):
         if self.proc or self.closed:
@@ -86,7 +88,7 @@ class MissionLink(QObject):
     def tick(self, now):
         if self.closed:
             return
-        if self.proc and now-(self.last or self.opened) > (3. if self.last else 23.):
+        if self.proc and now-(self.last or self.opened) > (max(3., self.radio_timeout) if self.last else 23.):
             self.proc.kill()
         if not self.proc and self.retry and now > self.retry:
             self.open()  # only reattach, never start a new launch or resume a run
@@ -113,7 +115,7 @@ class MissionLink(QObject):
                 continue
             try:
                 self.accept(json.loads(line))
-            except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
+            except (ValueError, KeyError, TypeError, RecursionError, AttributeError, OverflowError):
                 self.error = 'Check versions. Both laptop and Pi need the shared controller.'
                 self.last = 0.
                 proc.kill()
@@ -131,6 +133,7 @@ class MissionLink(QObject):
             raise ValueError('Invalid mission status')
         if self.last and packet['ticket'] <= self.status['ticket']:
             return
+        self.radio_timeout = positive('radio_timeout_s', packet.get('radio_timeout_s', PROTECTION.radio_timeout_s))
         mode, switching = packet['mode'], packet['switching']
         if mode not in ('manual', 'mission') or switching not in ('', 'manual', 'mission'):
             raise ValueError('Invalid drive mode')
@@ -191,7 +194,7 @@ class MissionLink(QObject):
                 self.requested = ''
         # Manual intent already keeps the relay alive. Avoid doubling the
         # upstream packet rate during a drive, especially on a weak link.
-        if not manual or self.last-max(self.drive.sent, self.last_echo) > .5:
+        if not manual or self.last-max(self.drive.sent, self.last_echo) > self.radio_timeout / 2:
             self.send('heartbeat')
             self.last_echo = self.last
 

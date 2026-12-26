@@ -64,15 +64,19 @@ obstacle protection and the robot description.
 | Section | UGV02 Original and scope |
 |---|---|
 | Drive | Manual forward and reverse 0.30 m/s, arcs 0.15 m/s with a 0.10 m/s wheel offset, pivot input 0.25 m/s. Shared linear and steering ramps 0.50 and 0.30 m/s². |
-| Missions | `D` uses the forward speed in either direction unless overridden by `S`. Slow to 0.10 m/s over the last 0.15 m, tolerance 0.03 m. `T` uses the normal arc, then 0.05 ± 0.03 m/s inside 90°, tolerance 1.5°. Settle 0.25 s, relative command limit 60 s. |
+| Missions | `D` uses the matching forward or reverse speed. Approach at most 0.10 m/s over the last 0.15 m, tolerance 0.03 m. `T` uses the normal arc, then 0.05 ± 0.03 m/s inside 90°, tolerance 1.5°. Settle 0.25 s, relative command limit 60 s. |
 | Chassis | Wheel separation 0.175 m, encoder scale 0.01003 m/count, circular radius 0.18 m for both Nav2 costmaps. Choose a radius that covers the complete chassis. |
 | Nav2 | `G` steering gain 2.0, cruise 0.30 m/s, minimum approach 0.15 m/s over 0.80 m, lookahead 3 s bounded to 0.25–1.50 m, goal tolerance 0.25 m. |
 | Protection | Read-only reference. The [onboard controller](drive_controller.md) retains the 500 ms command lease, sensor checks, directional stops, one-sided pivots and chassis battery cutoff. Pi voltage warnings remain advisory. Mission radio and failure policies stay with each mission. |
 
 The bridge treats the manual and `T` steering input as a wheel speed offset.
 For `G` it first converts yaw rate using wheel separation and steering gain.
-The manual reverse speed is independent of a mission's `D` speed. Explicit
-mission speeds and external ROS publishers supply their own requests.
+Each pass starts with the profile speeds. An `S` step sets a ceiling for
+subsequent `D` steps until the next `S` or the end of the pass. For example,
+with forward 0.25 and reverse 0.12 m/s, `S:0.20` gives 0.20 m/s forward
+and 0.12 m/s in reverse. The approach can only lower that speed. The
+preview, onboard supervisor and terminal executor use this same rule.
+`T` arcs and `G` navigation retain their own settings.
 
 ## Storage and launch behaviour
 
@@ -88,16 +92,17 @@ inconsistent combinations are rejected. A library supports 64 custom profiles.
   inside `ugv_brain`, backed by `ugv_bot/src/.ugv02-profiles` on the host.
   Git ignores this directory. Export backups before replacing a checkout.
 - `selected.yaml` holds a complete snapshot. A missing selection uses
-  **UGV02 Original**. An invalid selection prevents a new SLAM launch.
+  **UGV02 Original**. An invalid selection prevents a new launch.
   With motor power isolated and the launch stopped, an administrator can
   move a damaged selection aside, keep it for diagnosis and verify the
   original before importing a known good backup.
-- `ugv_slam_launch.py` reads the selection once. Its values override the
-  matching entries in `rover_params.yaml` and `nav2_params.yaml`. Other
-  parameters, including sensor configuration and heading correction, stay
-  unchanged. The bridge reports its active snapshot while running. Manual
+- SLAM, EKF, core and core with LiDAR read the selection once. The profile
+  overrides matching bridge calibration in `rover_params.yaml` and, for
+  SLAM, matching navigation values in `nav2_params.yaml`. Core launches
+  publish the odometry transform from the bridge. EKF and SLAM use the
+  filter. All four read [onboard protection](drive_controller.md#configuration-and-protection)
+  and heading settings from the rover file. The bridge reports its active snapshot while running. Manual
   and mission control share it across handovers. Profile changes require
   a fresh launch but no source edits or rebuild.
-- The standalone EKF and older diagnostic launches keep their existing
-  configuration. External publishers and tools running on another machine
+- External publishers and tools running on another machine
   do not automatically inherit the Pi's profile.

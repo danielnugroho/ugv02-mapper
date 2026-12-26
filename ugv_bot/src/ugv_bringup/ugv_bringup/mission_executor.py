@@ -54,16 +54,14 @@ longer paths.
 
 DRIVE AND TURN MECHANICS:
     This script uses the EXACT SAME motion profiles as wasd_teleop.py:
-    - DRIVE: Constant speed at 0.3 m/s, angular.z = 0 (straight line)
-    - TURN:  Arc turn at linear.x = 0.2, angular.z = 0.1 (both wheels forward)
+    - DRIVE: Profile speed for this direction, capped by S, angular.z = 0
+    - TURN:  Profile arc speed and wheel offset (both wheels forward)
 
     Arc turns are critical because pivot turns (wheels spinning opposite
     directions) draw too much current and can brownout the chassis battery.
     Arc turns keep both wheels rolling forward, drawing much less power.
 
-    The only addition is a brief deceleration zone near the target to prevent
-    overshoot. The rover drives/turns at full speed until close to the target,
-    then slows slightly for the final approach.
+    Inside the approach zone, the slow speed is an additional ceiling.
 
 MISSION FILE FORMAT:
     Lines starting with '#' are comments
@@ -74,7 +72,7 @@ MISSION FILE FORMAT:
     G:<x>, <y>             Navigate to absolute map coordinates (Nav2)
     G:<x>, <y>, <yaw_deg>  Navigate to map coordinates with target heading
     P:<seconds>   Pause for N seconds
-    S:<m/s>       Set drive speed for all subsequent D: commands
+    S:<m/s>       Limit subsequent D: commands until the next S: or pass
     W:<seconds>   Wait for keypress (ENTER to continue, SPACEBAR/ESC to abort)
                   Value is max wait time in seconds. W:0 = wait forever.
     R:<count>     Repeat the mission. R:3 = repeat 3 more times (4 total runs).
@@ -142,9 +140,8 @@ EMERGENCY STOP:
     Press ESC to do the same.
     Press Ctrl-C to do the same.
 
-    The abort sequence floods the mission input with zero-velocity commands for 1 full
-    second at 20Hz to GUARANTEE the rover stops, regardless of timing or
-    message delivery issues. For G: commands, the Nav2 goal is also cancelled.
+    The abort sequence publishes zero-velocity commands for stop_publish_s
+    at the configured control rate. For G: commands, it also cancels the Nav2 goal.
 
     This is your deadman switch. Keep the terminal focused and your thumb
     near the spacebar whenever running a mission.
@@ -165,6 +162,8 @@ import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
 from ugv_bringup import mission_motion
+from ugv_bringup.hardware_profile import valid_mission_speed
+from ugv_bringup.rover_config import PROTECTION, ROVER_PARAMS
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from geometry_msgs.msg import Twist, PoseStamped
 from nav_msgs.msg import Odometry
@@ -208,8 +207,7 @@ from ugv_bringup.utils.math_helpers import (
 )
 from ugv_bringup.utils.constants import (
     # Motion profiles (matched to wasd_teleop)
-    SPEED_FORWARD,              # Was DRIVE_SPEED = 0.3
-    SPEED_REVERSE,              # Was DRIVE_SPEED_REV = 0.3
+    MISSION_SPEED_LIMIT,
     ARC_LINEAR,                 # Was ARC_FWD = 0.2
     ARC_ANGULAR,                # Was ARC_TURN = 0.1
     # Control parameters
@@ -223,7 +221,7 @@ from ugv_bringup.utils.constants import (
     # Timing
     SETTLE_TIME,                # Was 0.5
     COMMAND_TIMEOUT,            # Was 60.0
-    CONTROL_RATE_HZ,            # Was LOOP_RATE = 20
+    CONTROL_PERIOD, CONTROL_RATE_HZ,
     # Topics
     TOPIC_ODOM_FILTERED,        # '/odometry/filtered'
     # Frame names
@@ -234,10 +232,9 @@ from ugv_bringup.utils.constants import (
 # =============================================================================
 # NAV2-SPECIFIC CONSTANTS
 # =============================================================================
-# These are specific to the Nav2 integration and don't belong in the shared
-# constants.py because no other node uses them.
+# The managed supervisor uses the same per-goal deadline.
 
-NAV2_GOAL_TIMEOUT = 120.0
+NAV2_GOAL_TIMEOUT = PROTECTION.nav2_goal_timeout_s
 """
 Maximum time in seconds to wait for a Nav2 goal to complete.
 
@@ -258,7 +255,8 @@ The Nav2 action server name. This is the default used by bt_navigator.
 Do not change this unless you've reconfigured Nav2's action server name.
 """
 
-NAV2_SERVER_WAIT_TIMEOUT = 10.0
+EXECUTOR = ROVER_PARAMS['mission_executor']['ros__parameters']
+NAV2_SERVER_WAIT_TIMEOUT = EXECUTOR['nav2_server_wait_s']
 """
 How long to wait for the Nav2 action server to become available (seconds).
 If Nav2 hasn't finished its lifecycle bringup within this time, the G:
@@ -284,13 +282,15 @@ class MissionExecutor(Node):
         # PARAMETERS
         # =====================================================================
         self.declare_parameter('mission_file', '')
-        self.declare_parameter('drive_speed', SPEED_FORWARD)
+        self.declare_parameter('drive_speed', MISSION_SPEED_LIMIT)
         self.declare_parameter('drive_tolerance', DRIVE_TOLERANCE)
         self.declare_parameter('turn_tolerance', TURN_TOLERANCE_DEG)
 
         # Read parameters
         mission_file = self.get_parameter('mission_file').value
         self.drive_speed = self.get_parameter('drive_speed').value
+        if not math.isfinite(self.drive_speed) or self.drive_speed <= 0:
+            raise ValueError('drive_speed must be finite and positive')
         self.drive_tolerance = self.get_parameter('drive_tolerance').value
         self.turn_tolerance_deg = self.get_parameter('turn_tolerance').value
 
@@ -308,7 +308,11 @@ class MissionExecutor(Node):
             self.get_logger().error(f'Mission file not found: {mission_file}')
             raise SystemExit(1)
 
-        self.commands, self.repeat_count = self.parse_mission_file(mission_file)
+        try:
+            self.commands, self.repeat_count = self.parse_mission_file(mission_file)
+        except ValueError as exc:
+            self.get_logger().error(f'Invalid mission: {exc}')
+            raise SystemExit(1) from exc
         if not self.commands:
             self.get_logger().error('Mission file is empty or has no valid commands!')
             raise SystemExit(1)
@@ -462,9 +466,9 @@ class MissionExecutor(Node):
         signal.signal(signal.SIGTERM, self._signal_handler)
 
         # =====================================================================
-        # CONTROL LOOP - 20 Hz (matched to serial_bridge)
+        # CONTROL LOOP - matched to serial_bridge
         # =====================================================================
-        self.timer = self.create_timer(1.0 / CONTROL_RATE_HZ, self.control_loop)
+        self.timer = self.create_timer(CONTROL_PERIOD, self.control_loop)
 
         self.get_logger().info(
             f'Waiting for EKF odometry on {TOPIC_ODOM_FILTERED} ...'
@@ -572,8 +576,7 @@ class MissionExecutor(Node):
         """
         IMMEDIATELY stop the rover and hold it stopped.
 
-        Floods the mission input with zero-velocity commands at 20Hz for 1 full second.
-        This guarantees the rover stops regardless of message timing.
+        Repeat zero-velocity commands at the controller rate for the configured interval.
 
         If a Nav2 goal is active, it is also cancelled to prevent Nav2
         from resuming motion after the stop commands stop flowing.
@@ -585,18 +588,19 @@ class MissionExecutor(Node):
         # might try to resume sending cmd_vel if we don't cancel.
         self._cancel_nav2_goal()
 
-        self.get_logger().warn('Flooding the mission input with stop commands for 1 second...')
+        duration = EXECUTOR['stop_publish_s']
+        self.get_logger().warn(f'Publishing stop commands for {duration:g} seconds...')
 
         # Cancel the control loop timer
         self.timer.cancel()
 
-        # Flood stop commands for 1 second at 20Hz
+        # Keep the stop duration independent of controller rate.
         twist = Twist()
         twist.linear.x = 0.0
         twist.angular.z = 0.0
-        for i in range(20):
+        for _ in range(math.ceil(duration / CONTROL_PERIOD)):
             self.pub_cmd.publish(twist)
-            time.sleep(0.05)
+            time.sleep(CONTROL_PERIOD)
 
         self.get_logger().warn('Rover stopped. Mission aborted.')
 
@@ -647,7 +651,7 @@ class MissionExecutor(Node):
             TURN   value = degrees (positive=right/CW, negative=left/CCW)
             GOAL   value = (x, y, yaw_rad_or_None) tuple
             PAUSE  value = seconds
-            SPEED  value = m/s (new drive speed for subsequent D: commands)
+            SPEED  value = m/s (ceiling for subsequent D: commands)
             WAIT   value = seconds (0 = wait forever until ENTER)
         """
         commands = []
@@ -655,8 +659,8 @@ class MissionExecutor(Node):
 
         with open(filepath, 'r') as f:
             for line_num, raw_line in enumerate(f, start=1):
-                line = raw_line.strip()
-                if not line or line.startswith('#'):
+                line = raw_line.partition('#')[0].strip()
+                if not line:
                     continue
 
                 if ':' not in line:
@@ -669,6 +673,17 @@ class MissionExecutor(Node):
                 cmd_type, _, value_str = line.partition(':')
                 cmd_type = cmd_type.strip().upper()
                 value_str = value_str.strip()
+
+                # Skipping a bad speed limit could run later legs too fast.
+                if cmd_type == 'S':
+                    try:
+                        speed = float(value_str)
+                    except ValueError:
+                        raise ValueError(f'Line {line_num}: S needs a numeric speed') from None
+                    if not valid_mission_speed(speed):
+                        raise ValueError(f'Line {line_num}: S must be between 0.000001 and 1 m/s')
+                    commands.append({'type': 'SPEED', 'value': speed})
+                    continue
 
                 # ---- G: command needs special parsing (comma-separated) ----
                 if cmd_type == 'G':
@@ -692,15 +707,6 @@ class MissionExecutor(Node):
                     commands.append({'type': 'TURN', 'value': value})
                 elif cmd_type == 'P':
                     commands.append({'type': 'PAUSE', 'value': value})
-                elif cmd_type == 'S':
-                    # Speed override: validate range
-                    if value <= 0 or value > 1.0:
-                        self.get_logger().warn(
-                            f'Line {line_num}: Speed {value} out of range '
-                            f'(must be 0 < S <= 1.0 m/s). Ignoring.'
-                        )
-                        continue
-                    commands.append({'type': 'SPEED', 'value': value})
                 elif cmd_type == 'W':
                     # Wait for key: value is timeout in seconds (0 = forever)
                     if value < 0:
@@ -809,7 +815,7 @@ class MissionExecutor(Node):
             )
 
     # =========================================================================
-    # MAIN CONTROL LOOP (20 Hz)
+    # MAIN CONTROL LOOP
     # =========================================================================
     def control_loop(self):
         """
@@ -962,10 +968,11 @@ class MissionExecutor(Node):
         if cmd['type'] == 'DRIVE':
             distance = cmd['value']
             direction = 'FWD' if distance > 0 else 'REV'
+            initial, _ = mission_motion.straight(abs(distance), distance < 0, self.active_drive_speed)
             self.get_logger().info(
                 f'[{cmd_num}/{total}] {loop_str} '
                 f'DRIVE {abs(distance):.3f}m {direction} '
-                f'@ {self.active_drive_speed:.2f} m/s'
+                f'@ {abs(initial):g} m/s'
             )
             self.cmd_start_x = self.current_x
             self.cmd_start_y = self.current_y
@@ -1035,7 +1042,7 @@ class MissionExecutor(Node):
             self.active_drive_speed = new_speed
             self.get_logger().info(
                 f'[{cmd_num}/{total}] {loop_str} '
-                f'SPEED {old_speed:.2f} -> {new_speed:.2f} m/s'
+                f'SPEED ceiling {old_speed:g} -> {new_speed:g} m/s within profile limits'
             )
             # Speed change is instantaneous, advance immediately
             self.finish_current_command()
@@ -1421,7 +1428,7 @@ class MissionExecutor(Node):
             feedback = self._nav2_feedback_msg
             # Report roughly every 5 seconds (100 ticks at 20Hz)
             tick_count = int(elapsed * CONTROL_RATE_HZ)
-            if tick_count % (5 * CONTROL_RATE_HZ) == 0 and tick_count > 0:
+            if tick_count % round(5 * CONTROL_RATE_HZ) == 0 and tick_count > 0:
                 dist_remaining = feedback.distance_remaining
                 recoveries = feedback.number_of_recoveries
                 self.get_logger().info(

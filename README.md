@@ -100,7 +100,7 @@ run one of these commands in a laptop terminal. From a checkout, substitute
 ### Python operator console
 
 The [console](laptop/ugv02-console/README.md) combines the dashboards,
-live camera, map and controls. With Python 3.10+ and PyQt6 installed,
+live camera, map and controls. With Python 3.10+, PyQt6 and PyYAML installed,
 `ugvsession sim` opens the simulator. Select **Missions** to
 [edit a plan and simulate radio loss](docs/operator_console.md#plan-and-test-a-mission).
 
@@ -114,6 +114,9 @@ view the plan and **Mission control** to [run it](docs/operator_console.md#run-a
 Open **Hardware** to [tune a different chassis](docs/hardware_profiles.md).
 **UGV02 Original** preserves the tested drive, mission and Nav2 settings.
 Each Pi keeps its own selection. Editing a profile leaves the running session unchanged.
+Straight mission steps use the profile's forward and reverse limits. An
+`S` step can reduce the requested speed. See [configuration and protection](docs/drive_controller.md#configuration-and-protection)
+for onboard hardware settings and laptop video thresholds.
 
 See the [operator guide](docs/operator_console.md) or [print the one-page reference](docs/UGV02-driving-reference.pdf).
 

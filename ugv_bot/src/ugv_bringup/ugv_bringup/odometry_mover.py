@@ -10,6 +10,10 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 import math
 import time
+from ugv_bringup.rover_config import ROVER_PARAMS
+from ugv_bringup.utils.constants import CONTROL_RATE_HZ
+
+SETTINGS = ROVER_PARAMS['odometry_mover']['ros__parameters']
 
 class OdometryMover(Node):
     def __init__(self):
@@ -29,8 +33,8 @@ class OdometryMover(Node):
         self.start_pose = None
         
         # Movement parameters
-        self.linear_speed = 0.15  # m/s - slow for accuracy
-        self.angular_speed = 0.3  # rad/s
+        self.linear_speed = SETTINGS['linear_speed']
+        self.angular_speed = SETTINGS['angular_speed']
         
         self.get_logger().info("Odometry-based mover initialized")
     
@@ -38,7 +42,7 @@ class OdometryMover(Node):
         """Store current odometry."""
         self.current_pose = msg.pose.pose
     
-    def wait_for_odometry(self, timeout=5.0):
+    def wait_for_odometry(self, timeout=SETTINGS['odom_wait_s']):
         """Wait until we receive odometry data."""
         self.get_logger().info("Waiting for odometry...")
         start = time.time()
@@ -67,7 +71,7 @@ class OdometryMover(Node):
         cosy_cosp = 1 - 2 * (quat.y * quat.y + quat.z * quat.z)
         return math.atan2(siny_cosp, cosy_cosp)
     
-    def move_forward(self, distance, tolerance=0.02):
+    def move_forward(self, distance, tolerance=SETTINGS['distance_tolerance_m']):
         """
         Move forward a specific distance using odometry feedback.
         
@@ -91,9 +95,9 @@ class OdometryMover(Node):
         )
         
         cmd = Twist()
-        rate = self.create_rate(20)  # 20 Hz control loop
+        rate = self.create_rate(CONTROL_RATE_HZ)
         
-        max_duration = abs(distance) / self.linear_speed * 3  # 3x timeout
+        max_duration = abs(distance) / self.linear_speed * SETTINGS['timeout_factor']
         start_time = time.time()
         
         while True:
@@ -119,8 +123,8 @@ class OdometryMover(Node):
                 break
             
             # Set velocity (slow down as we approach target)
-            if error < 0.1:
-                speed = self.linear_speed * 0.5  # Half speed near target
+            if error < SETTINGS['slow_zone_m']:
+                speed = self.linear_speed * SETTINGS['slow_fraction']
             else:
                 speed = self.linear_speed
             
@@ -158,7 +162,7 @@ class OdometryMover(Node):
         
         return True
     
-    def turn_angle(self, angle_degrees, tolerance=2.0):
+    def turn_angle(self, angle_degrees, tolerance=SETTINGS['angle_tolerance_deg']):
         """
         Turn by a specific angle using odometry feedback.
         
@@ -185,9 +189,9 @@ class OdometryMover(Node):
         )
         
         cmd = Twist()
-        rate = self.create_rate(20)
+        rate = self.create_rate(CONTROL_RATE_HZ)
         
-        max_duration = abs(angle_degrees) / math.degrees(self.angular_speed) * 3
+        max_duration = abs(angle_degrees) / math.degrees(self.angular_speed) * SETTINGS['timeout_factor']
         start_time = time.time()
         
         while True:
@@ -215,8 +219,8 @@ class OdometryMover(Node):
                 break
             
             # Set angular velocity (slow down near target)
-            if error_degrees < 10:
-                speed = self.angular_speed * 0.5
+            if error_degrees < SETTINGS['slow_zone_deg']:
+                speed = self.angular_speed * SETTINGS['slow_fraction']
             else:
                 speed = self.angular_speed
             

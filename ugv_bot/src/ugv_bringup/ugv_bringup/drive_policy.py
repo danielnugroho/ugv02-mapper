@@ -5,11 +5,14 @@ Both paths use monotonic expiry on the Pi and clear the target on a fault.
 """
 import math
 
-LEASE = .500  # seconds from the last accepted rover-issued timestamp
-SENSORS = .45
-PI_HEALTH = 2.0  # Polled locally at 4 Hz, independent of the dashboard.
+from ugv_bringup.stop_distances import STOPS
+from ugv_bringup.rover_config import BRIDGE, PROTECTION
+
+LEASE = PROTECTION.command_timeout_s
+SENSORS = PROTECTION.sensor_timeout_s
+PI_HEALTH = PROTECTION.pi_health_timeout_s
 ZERO = (0., 0.)
-DEFAULT_WHEEL_BASE = .185  # metres, overridden by rover_params.yaml
+DEFAULT_WHEEL_BASE = BRIDGE['wheel_base']
 
 
 def teleop_profiles(c):
@@ -22,7 +25,9 @@ def teleop_profiles(c):
 
 
 class Gate:
-    def __init__(self, constants, mode, *, wheel_base=DEFAULT_WHEEL_BASE, nav2_steering_gain=1.):
+    def __init__(self, constants, mode, *, wheel_base=DEFAULT_WHEEL_BASE,
+                 nav2_steering_gain=BRIDGE['nav2_steering_gain'],
+                 stops=STOPS):
         if mode not in ('manual', 'ros'):
             raise ValueError('Unknown drive mode')
         # Per-side speed offset per rad/s. Reject invalid geometry or a
@@ -30,6 +35,7 @@ class Gate:
         self.nav2_turn_scale = wheel_base * .5 * nav2_steering_gain
         if not (wheel_base > 0 and nav2_steering_gain > 0 and 0 < self.nav2_turn_scale <= 1):
             raise ValueError('Invalid wheel_base or nav2_steering_gain for Nav2 steering')
+        self.stops = stops
         self.manual = mode == 'manual'
         self.velocity = ZERO
         self.last_stamp = {}
@@ -93,12 +99,14 @@ class Gate:
         lf, lr, sf, f, r, left, right = (
             self.get(k, now) for k in ('laser_front','laser_rear','sonar_front',
                                       'front','rear','left_sonar','right_sonar'))
-        self.front_blocked = (lf is False or sf is False or 0 < (f or 0) < .35 or
-                              0 < (left or 0) <= .30 or 0 < (right or 0) <= .30)
-        self.rear_blocked = lr is False or 0 < (r or 0) < .35
-        self.front_ok = bool(lf and sf and (f or 0) >= .35 and
-                             (left or 0) > .30 and (right or 0) > .30)
-        self.rear_ok = bool(lr and (r or 0) >= .35)
+        stops = self.stops
+        self.front_blocked = (lf is False or sf is False or
+                              ((f or 0) > 0 and stops.front_blocked(f)) or
+                              any((d or 0) > 0 and stops.sonar_blocked(d) for d in (left, right)))
+        self.rear_blocked = lr is False or ((r or 0) > 0 and stops.rear_blocked(r))
+        self.front_ok = bool(lf and sf and not self.front_blocked and
+                             min(f or 0, left or 0, right or 0) > 0)
+        self.rear_ok = bool(lr and not self.rear_blocked and (r or 0) > 0)
 
     def fault(self, now):
         if now < self.conflict_until:
@@ -107,7 +115,7 @@ class Gate:
             val = self.get(key, now)
             if val is None or (key in ('front','rear','left_sonar','right_sonar') and val <= 0):
                 return 'Waiting for '+key.replace('_',' ')
-        if self.get('chassis', now) < 9.75:
+        if self.get('chassis', now) < PROTECTION.chassis_cutoff_v:
             return 'Chassis battery low'
         power = self.get('power', now)
         if power is None:
@@ -266,6 +274,9 @@ class Gate:
         if not (math.isfinite(linear) and math.isfinite(angular)):
             self.pause('Invalid command', now)
             return
+        if source == 'drive/mission' and not angular:
+            # A separately launched terminal executor may have a different profile.
+            linear = max(self.profiles['S'][0], min(linear, self.profiles['W'][0]))
         if stamp <= 0 or not 0 <= age < LEASE:
             self.pause('Expired ROS command', now)
             return

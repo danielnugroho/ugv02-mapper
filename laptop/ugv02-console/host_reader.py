@@ -15,14 +15,14 @@ except ImportError:
     smbus = None
 
 
-def battery():
+def battery(bus_number, device):
     """Read bus voltage and signed shunt drop even if the calibration register is zero."""
     if smbus is None:
         return None
-    bus = smbus.SMBus(1)
+    bus = smbus.SMBus(bus_number)
     try:
         def reg(address, signed=False):
-            data = bus.read_i2c_block_data(0x41, address, 2)
+            data = bus.read_i2c_block_data(device, address, 2)
             return int.from_bytes(data, 'big', signed=signed)
         voltage = (reg(2) >> 3) * .004
         # utilities/INA219.py uses 0.01 mV per bit across the UPS's 0.01-ohm shunt.
@@ -70,7 +70,7 @@ def camera_version():
         return ''
 
 
-def observe(repo):
+def observe(repo, bus_number, device):
     version = camera_version()
     last = stat_cpu()
     path = Path.home() / repo / 'utilities' / 'rover_health.sh'
@@ -113,7 +113,7 @@ def observe(repo):
                    disk=[disk.used/2**30, disk.total/2**30],
                    uptime=float(Path('/proc/uptime').read_text().split()[0]), load=os.getloadavg())
         try:
-            out['brain'] = battery()
+            out['brain'] = battery(bus_number, device)
         except (OSError, ValueError):
             out['brain'] = None
         print(json.dumps({'host': out, 'sent': time.time()}, allow_nan=False), flush=True)
@@ -122,6 +122,6 @@ def observe(repo):
 
 if __name__ == '__main__':
     try:
-        observe(sys.argv[1] if len(sys.argv) > 1 else 'ugv02-mapper')
+        observe(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]))
     except (BrokenPipeError, KeyboardInterrupt):
         pass

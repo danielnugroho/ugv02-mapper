@@ -94,6 +94,11 @@ assert c.ACCEL_LIMIT_LINEAR == .35 and LEASE == .5
 assert teleop_profiles(c)['S'] == (-.17, 0.)
 assert teleop_profiles(c)['W'] == (.22, 0.)
 assert motion.straight(1., False, c.SPEED_FORWARD) == (.22,0.)
+assert motion.straight(1., True, c.MISSION_SPEED_LIMIT) == (-.17,0.)
+assert motion.straight(1., False, .9) == (.22,0.)
+assert motion.straight(1., True, .9) == (-.17,0.)
+assert motion.straight(.09, True, .05) == (-.05,0.)
+assert motion.straight(.09, False, .05) == (.05,0.)
 assert motion.turn(95., 1) == (.15,.1)
 """
         subprocess.run([sys.executable, '-B', '-c', code], env={**os.environ, **env}, check=True)

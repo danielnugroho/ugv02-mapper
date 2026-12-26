@@ -128,6 +128,7 @@ def main():
     last_scan = None
     last_map = None
     last_graph = -10
+    min_range = 0.
     next_send = 0
     heartbeat = time.monotonic()
     stats = SlamStats(heartbeat)
@@ -159,17 +160,24 @@ def main():
         return cb
 
     def drive_state(m):
+        nonlocal min_range
         try:
             data = json.loads(m.data)
             if isinstance(data, dict):
                 put('drive_state', data)
+                protection = data.get('protection')
+                if isinstance(protection, dict):
+                    minimum = protection.get('lidar_min_range')
+                    if type(minimum) in (float, int) and 0 < minimum < 1000:
+                        min_range = minimum
         except ValueError:
             pass
 
     def distance(name):
         def cb(m):
             if 0 < m.data < 1000:
-                put(name, round(m.data, 3))
+                # Round only for display so the threshold comparison uses the raw range.
+                put(name, m.data)
         return cb
 
     def scan(m):
@@ -262,7 +270,7 @@ def main():
                 if t:
                     points = []
                     for i, r in enumerate(s.ranges):
-                        if isfinite(r) and max(.05, s.range_min) <= r <= s.range_max:
+                        if isfinite(r) and max(min_range, s.range_min) <= r <= s.range_max:
                             a = s.angle_min + s.angle_increment*i + t[2]
                             points += [round(t[0]+r*cos(a), 3), round(t[1]+r*sin(a), 3)]
                     if points:

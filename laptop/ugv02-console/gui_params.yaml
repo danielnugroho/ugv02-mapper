@@ -1,0 +1,19 @@
+# Laptop-only settings. Restart the console after editing.
+# Video staleness inhibits manual driving. The warning is advisory.
+video_warning_ms: 250
+video_stale_ms: 1000
+video_jitter_ms: 80
+video_clock_lead_ms: 50
+video_failure_ms: 2000
+video_connect_ms: 9000
+pose_warning_ms: 500
+
+# Display and joystick
+side_warning_distance: 0.35   # metres, advisory only
+battery_warning_pct: 20
+stick_dead_zone: 0.15        # fraction of joystick radius
+
+# Simulated floor plan only, distances in metres
+goal_clearance: 0.35
+body_margin: 0.02
+sonar_beam_half_deg: 10.0   # sample rays around the mounting yaw in the URDF

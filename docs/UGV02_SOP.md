@@ -17,7 +17,7 @@
 > | Getting the code (sections 10.2–10.3 copy files by hand) | `git clone https://github.com/danielnugroho/ugv02-mapper.git ~/ugv02-mapper`, build from `~/ugv02-mapper/ugv_bot` |
 > | Operator workstation (Appendix E describes a Fedora/LMDE distrobox) | [laptop_setup.md](laptop_setup.md) |
 > | Driving, sessions, updates | [operations.md](operations.md) |
-> | Calibration values | `wheel_base` 0.175, `dist_scale` 0.01003 (`config/rover_params.yaml`) |
+> | Calibration values | `wheel_base` 0.175, `dist_scale` 0.01003 ([UGV02 Original profile](hardware_profiles.md)) |
 > | WiFi | Internal WiFi is currently enabled (wlan0); the USB dongle (lsusb: TL-WN722N v2/v3) is wlan1 |
 > | Time sync | Rover and workstation both on internet NTP is sufficient; the laptop-as-chrony-server setup below is optional |
 >
@@ -979,29 +979,42 @@ Add displays:
 
 ### serial_bridge.py
 
+All launches apply the selected [hardware profile](hardware_profiles.md).
+The [rover parameters](drive_controller.md#configuration-and-protection)
+set shared protections, device settings and standalone defaults.
+
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `serial_port` | `/dev/ttyAMA0` | ESP32 serial device |
 | `baud_rate` | `115200` | Serial communication speed |
-| `wheel_base` | `0.175` | Distance between tracks (meters), calibrated (`rover_params.yaml`) |
-| `dist_scale` | `0.01003` | Odometry scale, calibrated (code default 0.001 is wrong for this chassis) |
+| `wheel_base` | `0.175` | Calibrated distance between tracks (m) |
+| `dist_scale` | `0.01003` | Calibrated odometry scale (m/count) |
+| `protection.command_timeout_s` | `0.50` | Drive command expiry (s) |
+| `protection.sensor_timeout_s` | `0.45` | Required sensor freshness (s) |
+| `protection.chassis_cutoff_v` | `9.75` | Chassis battery cutoff (V) |
 
 ### laser_safety.py
 
+Change [stop distances](drive_controller.md#stop-distances) for both sensor nodes and the serial bridge in `config/rover_params.yaml`.
+
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `stop_distance` | `0.35` | Emergency stop threshold (meters) |
-| `zone_half_width` | `30.0` | Detection zone width (degrees) |
+| `front_stop_distance` | `0.30` | Block below this range in front (meters) |
+| `rear_stop_distance` | `0.15` | Block below this range behind (meters) |
+| `zone_half_width` | `30.0` | Half-width of each detection zone (degrees) |
+| `min_valid_range` | `0.05` | Shortest accepted scan range (m) |
+| `min_blocked_points` | `3` | Points needed for the LiDAR flag. The bridge checks the nearest return too. |
 | `debug` | `false` | Print distance diagram |
 
 ### virtual_bumper.py
 
-| Constant | Value | Description |
+| Setting | Value | Description |
 |----------|-------|-------------|
-| `STOP_DISTANCE` | `0.30` | Ultrasonic stop threshold (meters) |
-| `MAX_RANGE` | `4.0` | Max range (meters), raised from 2.0 in Feb 2026 |
-| `TRIG_L` / `ECHO_L` | `26` / `19` | Left sensor GPIO pins |
-| `TRIG_R` / `ECHO_R` | `6` / `13` | Right sensor GPIO pins |
+| `stop_distance` | `0.15` | Block at or below this range on either front sonar (meters) |
+| `max_range` | `4.0` | Max range (meters), raised from 2.0 in Feb 2026 |
+| `left_trigger_gpio` / `left_echo_gpio` | `26` / `19` | Left sensor BCM GPIO pins |
+| `right_trigger_gpio` / `right_echo_gpio` | `6` / `13` | Right sensor BCM GPIO pins |
+| `queue_length` | `3` | Samples in the sonar filter |
 
 ---
 

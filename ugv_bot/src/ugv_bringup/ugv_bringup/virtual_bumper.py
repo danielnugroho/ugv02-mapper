@@ -19,7 +19,7 @@ PHYSICAL WIRING (as of February 2026):
     Trigger -> GPIO6  (Pin 31)
     Echo    -> GPIO13 (Pin 33)
 
-  NOTE: The Raspberry Pi 5 pin assignment document lists different pins
+  Configure BCM pins in rover_params.yaml. The original Pi guide lists different pins
   (GPIO17/27/16/20) â€” that document is OUTDATED. The values above match
   the actual physical wiring.
 
@@ -54,13 +54,13 @@ ROS 2 TOPICS PUBLISHED:
 
 ROS 2 PARAMETERS:
 ==================
-  stop_distance (float, default 0.30) - Stop if obstacle closer than this (m)
+  stop_distance (float) - Stop at or below this range (m) from rover_params.yaml
   max_range     (float, default 4.00) - Hardware cap for echo timeout (m)
   publish_rate  (float, default 10.0) - How often to read sensors (Hz)
 
 NOTE ON max_range:
   The RCWL-1601 datasheet claims ~4m maximum range, but accuracy degrades
-  significantly beyond ~1m. That's fine — we only care about the 0.30m
+  significantly beyond ~1m. That's fine — we only care about the configured
   stop distance for safety. The max_range parameter controls how long
   gpiozero waits for the echo pulse before giving up. Setting it higher
   (4m) means readings beyond 2m now show actual varying distances instead
@@ -92,18 +92,8 @@ from gpiozero import DistanceSensor
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Bool, Float32
-
-
-# =============================================================================
-# DEFAULT PIN MAPPING (BCM Mode)
-# =============================================================================
-# These match the CURRENT physical wiring on the rover.
-# If you rewire, update these values AND the docstring above.
-# =============================================================================
-DEFAULT_TRIG_L = 26   # Front Left Trigger  -> GPIO26 (Pin 37)
-DEFAULT_ECHO_L = 19   # Front Left Echo     -> GPIO19 (Pin 35)
-DEFAULT_TRIG_R = 6    # Front Right Trigger -> GPIO6  (Pin 31)
-DEFAULT_ECHO_R = 13   # Front Right Echo    -> GPIO13 (Pin 33)
+from ugv_bringup.rover_config import SONAR, PROTECTION, declare_fixed
+from ugv_bringup.stop_distances import STOPS
 
 
 class VirtualBumper(Node):
@@ -118,18 +108,12 @@ class VirtualBumper(Node):
         # =====================================================================
         # DECLARE ROS PARAMETERS
         # =====================================================================
-        # These can be overridden from the launch file without editing code.
-        # Example in launch file:
-        #   parameters=[{'stop_distance': 0.25, 'publish_rate': 15.0}]
+        # The serial bridge checks both raw ranges using the same file.
         # =====================================================================
-        self.declare_parameter('stop_distance', 0.30)   # meters
-        self.declare_parameter('max_range', 4.0)          # meters (RCWL-1601 hw limit)
-        self.declare_parameter('publish_rate', 10.0)      # Hz
-
-        # Read parameter values
-        self.stop_distance = self.get_parameter('stop_distance').value
-        self.max_range = self.get_parameter('max_range').value
-        self.publish_rate = self.get_parameter('publish_rate').value
+        for name, value in SONAR.items():
+            declare_fixed(self, name, value)
+        self.max_range = PROTECTION.sonar_max_range
+        self.publish_rate = SONAR['publish_rate']
 
         # =====================================================================
         # PUBLISHERS
@@ -154,26 +138,26 @@ class VirtualBumper(Node):
 
         try:
             self.sensor_left = DistanceSensor(
-                echo=DEFAULT_ECHO_L,
-                trigger=DEFAULT_TRIG_L,
+                echo=SONAR['left_echo_gpio'],
+                trigger=SONAR['left_trigger_gpio'],
                 max_distance=self.max_range,
-                queue_len=3  # average over 3 readings for noise reduction
+                queue_len=SONAR['queue_length']
             )
             self.get_logger().info(
-                f"Left sensor OK: Trig=GPIO{DEFAULT_TRIG_L}, Echo=GPIO{DEFAULT_ECHO_L}"
+                f"Left sensor OK: Trig=GPIO{SONAR['left_trigger_gpio']}, Echo=GPIO{SONAR['left_echo_gpio']}"
             )
         except Exception as e:
             self.get_logger().error(f"Left sensor FAILED to initialize: {e}")
 
         try:
             self.sensor_right = DistanceSensor(
-                echo=DEFAULT_ECHO_R,
-                trigger=DEFAULT_TRIG_R,
+                echo=SONAR['right_echo_gpio'],
+                trigger=SONAR['right_trigger_gpio'],
                 max_distance=self.max_range,
-                queue_len=3
+                queue_len=SONAR['queue_length']
             )
             self.get_logger().info(
-                f"Right sensor OK: Trig=GPIO{DEFAULT_TRIG_R}, Echo=GPIO{DEFAULT_ECHO_R}"
+                f"Right sensor OK: Trig=GPIO{SONAR['right_trigger_gpio']}, Echo=GPIO{SONAR['right_echo_gpio']}"
             )
         except Exception as e:
             self.get_logger().error(f"Right sensor FAILED to initialize: {e}")
@@ -195,11 +179,11 @@ class VirtualBumper(Node):
         # =====================================================================
         self.stuck_count_l = 0
         self.stuck_count_r = 0
-        self.STUCK_THRESHOLD = 100  # ~10 seconds at 10Hz before warning
+        self.stuck_samples = SONAR['stuck_samples']
 
         # Log the startup configuration
         self.get_logger().info(
-            f"Virtual Bumper active: stop={self.stop_distance}m, "
+            f"Virtual Bumper active: stop={STOPS.sonar}m, "
             f"max_range={self.max_range}m, rate={self.publish_rate}Hz"
         )
         self.get_logger().info(
@@ -247,24 +231,24 @@ class VirtualBumper(Node):
         # readings even in open space (echoes off ceiling, walls, etc).
         # Only a truly broken sensor pegs at exactly max_range.
         # -----------------------------------------------------------------
-        if d_left >= self.max_range - 0.01:
+        if d_left >= PROTECTION.sonar_warning:
             self.stuck_count_l += 1
         else:
             self.stuck_count_l = 0  # reset on any valid reading
 
-        if d_right >= self.max_range - 0.01:
+        if d_right >= PROTECTION.sonar_warning:
             self.stuck_count_r += 1
         else:
             self.stuck_count_r = 0
 
-        # Warn every STUCK_THRESHOLD readings (~5 seconds)
-        if self.stuck_count_l > 0 and self.stuck_count_l % self.STUCK_THRESHOLD == 0:
+        # Warn once per configured run of saturated readings
+        if self.stuck_count_l > 0 and self.stuck_count_l % self.stuck_samples == 0:
             self.get_logger().warn(
                 f"Left sensor stuck at {d_left:.2f}m for "
                 f"{self.stuck_count_l} readings â€” check wiring or Blinka conflict"
             )
 
-        if self.stuck_count_r > 0 and self.stuck_count_r % self.STUCK_THRESHOLD == 0:
+        if self.stuck_count_r > 0 and self.stuck_count_r % self.stuck_samples == 0:
             self.get_logger().warn(
                 f"Right sensor stuck at {d_right:.2f}m for "
                 f"{self.stuck_count_r} readings â€” check wiring or Blinka conflict"
@@ -282,7 +266,7 @@ class VirtualBumper(Node):
         # A missing sample pauses the controller through the distance
         # channel. Only a measured obstruction should disarm manual control.
         if d_left > 0 and d_right > 0:
-            clear = min(d_left, d_right) > self.stop_distance
+            clear = not STOPS.sonar_blocked(min(d_left, d_right))
             self.pub_front_safe.publish(Bool(data=clear))
 
 

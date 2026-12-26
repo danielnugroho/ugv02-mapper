@@ -239,9 +239,9 @@ ugv_bot/src/ugv_bringup/
 |---|---|---|
 | `ugv_serial_bridge` | ESP32 UART, odometry, shared [drive controller](drive_controller.md), combined safety flags | `dist_scale` 0.01003, `wheel_base` 0.175, `publish_tf` false, heading correction off in SLAM, ramps 0.5 m/s² and 0.3 m/s² |
 | `bno085_imu` | `/imu/data` 50 Hz, `/imu/mag`, `/imu/healthy`; re-init on errors (threshold 10, max 3, cooldown 10 s) | `i2c_address` 0x4A |
-| `laser_safety` | Front/rear clear flags and min distances per sector | stop 0.35 m, ±30° zone; exclusion: WiFi antenna at 70° ±5°, ignored if < 0.20 m |
-| `virtual_bumper` | Ultrasonic distances, front clear flag | stop 0.30 m, max range 4.0 m, 10 Hz |
-| `wasd_teleop` | `/cmd_vel` from keyboard | W/S 0.3 m/s; A/D arc 0.15 m/s + 0.10 rad/s; Q/E pivot 0.25 rad/s; 0.6 s dead-man |
+| `laser_safety` | Front/rear clear flags and min distances per sector | Below 0.30 m front or 0.15 m rear, ±30° zone. WiFi antenna at 70° ±5° ignored below 0.20 m |
+| `virtual_bumper` | Ultrasonic distances, front clear flag | At or below 0.15 m, max range 4.0 m, 10 Hz |
+| `wasd_teleop` | `/cmd_vel` from keyboard | W/S 0.3 m/s, A/D arc 0.15 m/s with 0.10 m/s wheel offset, Q/E pivot input 0.25 m/s, 0.6 s key timeout |
 | `ugv_dashboard` | Curses telemetry | must run on the rover |
 | `mission_executor` | Mission files | see [mission_executor_reference.md](mission_executor_reference.md) |
 | `robot_state_publisher` | URDF → TF | |
@@ -264,7 +264,10 @@ ugv_bot/src/ugv_bringup/
 Other launches: `ugv_ekf_launch.py` (EKF, no SLAM/Nav2 — for calibration),
 `ugv_core_lidar.launch.py` (drivers + safety + IMU + camera, no EKF; serial
 bridge publishes odom→base_link itself). `ugv_core.launch.py` is an older
-variant kept for reference.
+variant kept for reference. All four read the [selected profile](hardware_profiles.md)
+for bridge calibration and the same [rover configuration](drive_controller.md#configuration-and-protection)
+for hardware and protection settings. The standalone EKF launch now shares
+the 4 m sonar range and defaults to heading correction off.
 
 ### 4.5 Coordinate frames
 
@@ -276,8 +279,8 @@ map            ← SLAM Toolbox (drift correction)
     └── base_link (chassis centre, ground level)
         ├── brain_link   (0, 0, 0.09)
         ├── camera_link  (-0.01, 0, 0.175)
-        ├── sonar_left_link  (0.08, 0.075, 0.09) yaw +0.26
-        ├── sonar_right_link (0.08, -0.075, 0.09) yaw -0.26
+        ├── sonar_left_link  (0.06, 0.075, 0.09) yaw +0.26
+        ├── sonar_right_link (0.06, -0.075, 0.09) yaw -0.26
         ├── laser        (-0.09, 0, 0.205) yaw π
         ├── imu_link     (-0.02, +0.07, ...) see URDF
         └── [gps_link]   placeholder, commented out
@@ -665,7 +668,7 @@ savemap ; savegraph
 | I2C | BNO085 0x4A, INA219 0x41, 100 kHz |
 | IMU / EKF rate | 50 Hz / 20 Hz |
 | Map resolution | 0.05 m |
-| Stop distances | 0.35 m LiDAR, 0.30 m sonar |
+| [Stop distances](drive_controller.md#stop-distances) | LiDAR 0.30 m front and 0.15 m rear, front sonar 0.15 m |
 | Speeds | 0.3 m/s straight, arc 0.15 m/s + 0.10 rad/s, pivot 0.25 rad/s |
 | ROS_DOMAIN_ID | 0 |
 

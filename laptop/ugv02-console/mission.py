@@ -4,6 +4,8 @@ from decimal import Decimal, InvalidOperation
 from math import isfinite
 import re
 
+from hardware_profile import valid_mission_speed
+
 POLICIES = ('supervised', 'independent')
 FAILURES = ('pause', 'abort', 'skip')
 DIRECTIVE = re.compile(r'^#\s*UGV02\s+(radio_loss|on_failure)\b', re.I)
@@ -21,7 +23,7 @@ EXAMPLES = {
 COMMANDS = {
     'D': ('Drive', 'Metres · positive forward, negative reverse', '1.0'),
     'T': ('Arc turn', 'Degrees · positive right, negative left (±180°)', '-90'),
-    'S': ('Set speed', 'm/s for subsequent drives · above 0 up to 1', '0.30'),
+    'S': ('Set speed', 'm/s ceiling for subsequent drives · profile limits apply', None),
     'P': ('Pause', 'Seconds at rest', '1'),
     'W': ('Wait for operator', 'Timeout in seconds · 0 waits indefinitely', '0'),
     'G': ('Nav2 goal', 'X, Y in metres · optional yaw in degrees (+ right)', '1, 0'),
@@ -93,8 +95,8 @@ def parse_step(text, line=1):
     if not all(isfinite(v) and abs(v) <= 1_000_000 for v in args):
         raise ValueError('Use finite numbers of magnitude at most 1,000,000.')
     v = args[0]
-    if op == 'S' and not 0 < v <= 1.0:
-        raise ValueError('Speed must be above 0 and at most 1 m/s.')
+    if op == 'S' and not valid_mission_speed(v):
+        raise ValueError('Speed must be between 0.000001 and 1 m/s.')
     if op == 'T' and abs(v) > 180:
         raise ValueError('Split turns larger than 180° into separate steps.')
     if op in ('P', 'W') and v < 0:
@@ -105,8 +107,6 @@ def parse_step(text, line=1):
                 raise ValueError('Repeat needs a whole number of extra passes, or 0 for forever.')
         except InvalidOperation:
             raise ValueError('Invalid repeat count.') from None
-    if op == 'S' and v < 1e-6:
-        raise ValueError('Speed is too small for the offline time estimate.')
     return Step(line, op, args)
 
 

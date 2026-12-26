@@ -5,12 +5,13 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPainter, QPolygonF
 
 from ui import View, WIDTH
-from model import battery_pct, elapsed
+from gui_config import GUI
+from model import battery_pct, elapsed, lidar_near, reported_stops, reported_protection
 from paint import (Ink, BG, TOP, CARD, RECESS, EDGE, DIV, MID, TEXT, SOFT, DIM, LIME, MINT,
                    BLUE, AMBER, RED, alpha, grad, point, pen, Pt, Rect)
 
 DASH = '—'
-SLOW_POSE_MS = 500  # Advisory display only, independent of drive timeouts.
+SLOW_POSE_MS = GUI.pose_warning_ms  # Advisory display only, independent of drive timeouts.
 
 
 def fmt(v, unit='', spec='.2f'):
@@ -40,6 +41,8 @@ class LiveView(View):
         self.signal = f'{self.net[2]} dBm' if self.net and self.net[2] < 0 else DASH
         self.r = SimpleNamespace(ranges=[get(n) for n in ('front','left','rear','right')],
                                  sonar=[get('sonar_left'),get('sonar_right')],
+                                 stops=reported_stops(get('drive_state')),
+                                 protection=reported_protection(get('drive_state')),
                                  front_block=False, rear_block=False)
         self.online = bool(self.pack and self.host and get('scan') and not a.camera.issue)
         self.graph = get('graph', [])
@@ -153,18 +156,19 @@ class LiveView(View):
     def near_status(self):
         r, get = self.r, self.f.get
         front, rear = get('front_flags'), get('rear_flags')
-        if front and not front[1] or any(v is not None and v <= .30 for v in r.sonar):
+        if (front and not front[1]) or (r.stops and any(
+                v is not None and r.stops.sonar_blocked(v) for v in r.sonar)):
             return 'Front alert', RED
         if rear and not rear[1]:
             return 'Rear alert', RED
         names = ['Front', 'Left', 'Rear', 'Right']
-        near = [(v, i) for i, v in enumerate(r.ranges) if v is not None and v < .35]
+        near = [(v, i) for i, v in enumerate(r.ranges) if lidar_near(r.stops, i, v)]
         if near:
             val, idx = min(near)
             return f'{names[idx]}  ·  {val:.2f} m', AMBER
         if not all(r.ranges+r.sonar) or not front or not rear:
             return 'Incomplete', AMBER
-        if max(r.sonar) >= 3.99:
+        if r.protection and max(r.sonar) >= r.protection.sonar_warning:
             return 'Sonar at limit', AMBER
         return 'Ranges received', MINT
 
@@ -193,8 +197,8 @@ class LiveView(View):
             b = y+54+step*(i+.5)
             if i:
                 self.line(x+20,b-step/2,x+w-20,b-step/2)
-            pct = battery_pct(v) if v is not None else None
-            if pct is None or pct < 20:
+            pct = battery_pct(v, self.r.protection) if v is not None and self.r.protection else None
+            if pct is None or pct < GUI.battery_warning_pct:
                 c = DIM if pct is None else RED
             self.icon('battery',x+30,b-23,20,c)
             width = self.label(x+49,b-23,name,15,TEXT,600)
@@ -430,11 +434,13 @@ class LiveView(View):
         get = self.f.get
         imu, cmd = get('imu'), get('cmd')
         h = self.H-155
-        ranges = [(k,fmt(v,' m'),RED if v is not None and v<.35 else TEXT)
-                  for k,v in zip(('Front','Left','Rear','Right'),self.r.ranges)]
+        stops = self.r.stops
+        ranges = [(k,fmt(v,' m'),RED if lidar_near(stops, i, v) else TEXT)
+                  for i,(k,v) in enumerate(zip(('Front','Left','Rear','Right'),self.r.ranges))]
         for side in ('left','right'):
             v = get('sonar_'+side)
-            ranges.append(('Sonar '+side,fmt(v,' m'),RED if v is not None and v <= .30 else TEXT))
+            near = stops and v is not None and stops.sonar_blocked(v)
+            ranges.append(('Sonar '+side,fmt(v,' m'),RED if near else TEXT))
         for d in ('front','rear'):
             fl = get(d+'_flags')
             ranges.append((d.title()+' flag',DASH if fl is None else 'Clear reported' if fl[1] else 'Block reported',

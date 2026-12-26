@@ -340,3 +340,36 @@ no previous ROS setup).
 - The operator reported no interruptions during the follow-up drive with
   both Wi-Fi settings active. The drive and video deadlines remained at
   500 ms and 1,000 ms respectively.
+
+### 2026-12-26 — Configurable obstacle stop distances
+
+- The sensor nodes and the drive controller now share [three limits](drive_controller.md#stop-distances)
+  in `rover_params.yaml`. Either front sonar blocks at or below 15 cm.
+  LiDAR blocks below 30 cm in front and below 15 cm behind. The scanner
+  sits about 15 cm behind the sonars.
+- The console shows the Pi's active values under **Hardware → Protection**.
+  The offline simulator uses the local configuration.
+- Checked the boundaries and a second configuration with synthetic scans,
+  simulated sonar and a fake serial port in an isolated ROS Jazzy container.
+  Physical stopping distances still need verification.
+
+### 2026-12-26 — Mission speed limits and hardware settings
+
+- Unified the preview, terminal executor and managed missions. Each
+  straight leg uses its direction's profile speed, capped by `S` and
+  the approach speed. The editor starts new speed steps at the profile's
+  forward speed and warns when a request is limited. Terminal scripts
+  accept trailing comments and fail to load on invalid speed values.
+- Centralised [rover protections and device settings](drive_controller.md#configuration-and-protection)
+  in `rover_params.yaml` and laptop preferences in `gui_params.yaml`.
+  Core and EKF launches now share SLAM's selected chassis calibration.
+  **Hardware → Protection** displays the Pi's active settings.
+- Corrected the [sonar line](hardware_guide.md#2-physical-layout) to 15 cm
+  ahead of the LiDAR centre. Kept the existing laser transform. Simulated
+  ranges now start at the joint origins in the robot description.
+- Preserved the one-sided pivot mixer. All 4,451 serial frames from the
+  transition and rapid-input replays matched `1ce2a35` byte for byte.
+  Both runs included 18 small opposing commands during transitions.
+  Tested alternative limits in an isolated ROS Jazzy build with simulated
+  sensors and UART. The image lacked Nav2, so the SLAM launch description
+  check used a substitute for its parameter loader.

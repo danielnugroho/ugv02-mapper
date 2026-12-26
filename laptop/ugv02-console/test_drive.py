@@ -75,6 +75,39 @@ class LocalControls(unittest.TestCase):
         self.assertEqual(self.out[-1],'STOP')
         self.assertFalse(self.c.armed)
 
+    def test_live_thresholds_follow_pi_and_expire(self):
+        from hardware_ui import HardwarePanel
+        from live_ui import LiveView
+        from rover_config import PROTECTION
+        w = self.w
+        data = dict(sonar=.24, lidar_front=.18, lidar_rear=.40)
+        limits = dict(vars(PROTECTION), command_timeout_s=.35, control_rate_hz=15., chassis_cutoff_v=10.1)
+        state = dict(stop_distances=data, protection=limits, one_sided_pivot=True)
+        w.live.accept('ros', dict(sent=time.time(), drive_state=state,
+                                  front=.20, rear=.20, left=1., right=1.,
+                                  front_flags=[1,True], rear_flags=[1,True]))
+        self.assertEqual(LiveView(None, w).near_status()[0], 'Rear  ·  0.20 m')
+        w.live.accept('ros', dict(sent=time.time(), sonar_right=.22))
+        self.assertEqual(LiveView(None, w).near_status()[0], 'Front alert')
+        with patch.object(HardwarePanel, 'request'):
+            w.action('Hardware')
+        h = w.hardware
+        self.assertEqual(h.limits['lidar'].text(), '0.18 / 0.4 m')
+        self.assertEqual(h.limits['sonar'].text(), '0.24 m')
+        self.assertEqual(h.limits['cutoff'].text(), '10.1 V')
+        self.assertEqual(h.limits['command'].text(), '350 ms')
+        self.assertEqual(h.limits['rate'].text(), '15 Hz')
+        self.assertEqual(h.limits['pivot'].text(), 'One side only')
+        w.live.values['drive_state'] = (time.monotonic()-2, state)
+        h.sync()
+        self.assertEqual(h.limits['sonar'].text(), '—')
+        self.assertEqual(h.limits['command'].text(), '—')
+        self.assertEqual(h.limits['cutoff'].text(), '—')
+        w.live.accept('ros', dict(sent=time.time(), drive_state={}, front_flags=[1,False]))
+        self.assertEqual(LiveView(None, w).near_status()[0], 'Front alert')
+        h.sync()
+        self.assertEqual(h.limits['lidar'].text(), '—')
+
     def test_hardware_locks_drive_and_only_queues_next_launch(self):
         from hardware_profile import ORIGINAL
         from hardware_ui import HardwarePanel, QMessageBox
@@ -113,6 +146,17 @@ class LocalControls(unittest.TestCase):
         self.assertFalse(h.writable())
         w.action('Monitor')
         self.assertFalse(w.hardware_open or self.c.armed)
+
+    def test_lease_and_radio_deadlines_follow_the_pi(self):
+        link = self.link
+        packet = dict(link.status, ticket=15, radio_timeout_s=1.4)
+        packet['drive'] = dict(packet['drive'], ticket=15, lease=.35)
+        link.accept(packet)
+        self.assertEqual(self.c.link_timeout, .35)
+        with patch('mission_client.time.monotonic', return_value=link.last+1.3):
+            self.assertTrue(link.online)
+        with patch('mission_client.time.monotonic', return_value=link.last+1.5):
+            self.assertFalse(link.online)
 
     def test_drive_link_waits_for_500_ms(self):
         self.arm()

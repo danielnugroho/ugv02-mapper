@@ -1,8 +1,11 @@
 """Controller tests run on a workstation without ROS, Qt or a rover."""
 import unittest
+from array import array
+from copy import deepcopy
 from types import SimpleNamespace
 
 from ugv_bringup.drive_policy import Gate, ZERO
+from ugv_bringup.stop_distances import ROVER_PARAMS, STOPS, StopDistances
 
 TUNING = SimpleNamespace(SPEED_FORWARD=.30, ARC_LINEAR=.15, ARC_ANGULAR=.10, SPEED_PIVOT=.25)
 
@@ -11,6 +14,58 @@ def update(g, now):
     for k,v in dict(chassis=12.,moving=False,power=0,laser_front=True,laser_rear=True,sonar_front=True,
                     front=1.,rear=1.,left_sonar=1.2,right_sonar=1.3).items():
         g.sample(k,v,now)
+
+
+class DistanceTest(unittest.TestCase):
+    def test_configured_boundaries_with_clear_sensor_flags(self):
+        for mode in ('manual', 'ros'):
+            for sensor, limit, at_limit in (
+                    ('left_sonar', STOPS.sonar, True), ('right_sonar', STOPS.sonar, True),
+                    ('front', STOPS.lidar_front, False), ('rear', STOPS.lidar_rear, False)):
+                for offset, blocked in ((-.001, True), (0., at_limit), (.001, False)):
+                    with self.subTest(mode=mode, sensor=sensor, offset=offset):
+                        g = Gate(TUNING, mode)
+                        update(g, 1.)
+                        # Match the Float32 messages consumed by the bridge.
+                        g.sample(sensor, array('f', [limit + offset])[0], 1.)
+                        g.refresh(1.)
+                        front_blocked = sensor != 'rear' and blocked
+                        rear_blocked = sensor == 'rear' and blocked
+                        self.assertEqual(g.front_ok, not front_blocked)
+                        self.assertEqual(g.rear_ok, not rear_blocked)
+                        self.assertEqual(bool(g.blocked('Q')), blocked)
+                        self.assertEqual(bool(g.blocked('W')), front_blocked)
+                        self.assertEqual(bool(g.blocked('S')), rear_blocked)
+
+    def test_custom_parameters_change_both_directions_independently(self):
+        params = deepcopy(ROVER_PARAMS)
+        params['virtual_bumper']['ros__parameters']['stop_distance'] = .25
+        params['laser_safety']['ros__parameters'].update(front_stop_distance=.18, rear_stop_distance=.40)
+        g = Gate(TUNING, 'ros', stops=StopDistances.from_params(params))
+        update(g, 1.)
+        g.sample('front', .20, 1.)
+        g.sample('rear', .20, 1.)
+        g.refresh(1.)
+        self.assertTrue(g.front_ok)
+        self.assertTrue(g.rear_blocked)
+        g.sample('right_sonar', .20, 1.)
+        g.refresh(1.)
+        self.assertTrue(g.front_blocked)
+
+    def test_missing_or_invalid_distances_cannot_disable_protection(self):
+        params = deepcopy(ROVER_PARAMS)
+        del params['laser_safety']['ros__parameters']['rear_stop_distance']
+        with self.assertRaises(KeyError):
+            StopDistances.from_params(params)
+        for field in vars(STOPS):
+            for bad in (True, '0.1', None, 0., -.1, float('nan'), float('inf')):
+                with self.subTest(field=field, bad=bad), self.assertRaises(ValueError):
+                    StopDistances(**{**vars(STOPS), field: bad})
+        params = deepcopy(ROVER_PARAMS)
+        lidar = params['laser_safety']['ros__parameters']
+        lidar['rear_stop_distance'] = lidar['min_valid_range'] + 1e-12
+        with self.assertRaises(ValueError):
+            StopDistances.from_params(params)  # No closer return at Float32 precision.
 
 
 class PolicyTest(unittest.TestCase):
@@ -68,8 +123,9 @@ class PolicyTest(unittest.TestCase):
         self.assertFalse(self.g.armed)
 
     def test_obstacles_cancel_without_resuming(self):
-        for name,key,value in [('left_sonar','A',.26), ('right_sonar','D',.25),
-                               ('laser_rear','S',False), ('front','W',.34), ('rear','E',.28),
+        for name,key,value in [('left_sonar','A',STOPS.sonar-.01), ('right_sonar','D',STOPS.sonar),
+                               ('laser_rear','S',False), ('front','W',STOPS.lidar_front-.01),
+                               ('rear','E',STOPS.lidar_rear-.01),
                                ('sonar_front','Q',False), ('laser_front','W',False)]:
             self.g=Gate(TUNING, 'manual')
             update(self.g,1.)
@@ -131,7 +187,7 @@ class PolicyTest(unittest.TestCase):
         self.issue('ARM',1.)
         self.issue('W',1.05)
         t=self.g.status(1.1)['ticket']
-        self.g.sample('front',.2,1.11)
+        self.g.sample('front',STOPS.lidar_front-.01,1.11)
         for intent in ('W','IDLE','NEUTRAL','BRAKE','STOP','ARM'):
             self.g.receive([t,intent],1.12)
         self.assertEqual(self.g.status(1.13)['why'],'Front blocked')
@@ -141,7 +197,7 @@ class PolicyTest(unittest.TestCase):
 
     def test_obstacle_only_in_requested_direction(self):
         self.issue('ARM',1.)
-        self.g.sample('rear',.12,1.02)
+        self.g.sample('rear',STOPS.lidar_rear-.01,1.02)
         self.issue('A',1.03)
         self.assertEqual(self.g.check(1.04),(.15,.10))
         self.issue('S',1.05)
@@ -231,6 +287,13 @@ class RosDriveTest(unittest.TestCase):
                 self.assertEqual(self.g.key, 'W')
             self.assertEqual(self.request(1.3, 0., source='drive/nav2'), ZERO)
 
+    def test_external_straight_mission_respects_each_direction(self):
+        self.g = Gate(SimpleNamespace(**{**vars(TUNING), 'SPEED_FORWARD':.15, 'SPEED_REVERSE':.12}), 'ros')
+        update(self.g, 1.)
+        self.assertEqual(self.request(1.02, .30), (.15, 0.))
+        self.assertEqual(self.request(1.04, -.30), (-.12, 0.))
+        self.assertEqual(self.request(1.06, .05), (.05, 0.))
+
     def test_nav2_gain_does_not_change_other_profiles(self):
         for source in ('cmd_vel', 'drive/mission', 'drive/behavior'):
             self.g = Gate(TUNING, 'ros', wheel_base=.175, nav2_steering_gain=2.)
@@ -239,11 +302,11 @@ class RosDriveTest(unittest.TestCase):
                 self.assertEqual(self.request(1.02+i*.05, v, w, source), (v, w))
 
     def test_nav2_turn_and_stop_protection(self):
-        self.g = Gate(TUNING, 'ros', wheel_base=.175)
+        self.g = Gate(TUNING, 'ros', wheel_base=.175, nav2_steering_gain=1.)
         update(self.g, 1.)
         self.assertAlmostEqual(self.request(1.02, .10, 1.5, 'drive/nav2')[1], .13125)
         self.assertEqual(self.g.key, 'Q')
-        self.g.sample('rear', .15, 1.03)
+        self.g.sample('rear', STOPS.lidar_rear-.01, 1.03)
         self.assertEqual(self.g.check(1.04), ZERO)
         self.assertTrue(self.g.paused)
         self.assertEqual(self.g.reason, 'Rear blocked')
@@ -293,7 +356,7 @@ class RosDriveTest(unittest.TestCase):
         self.request(1.01, -.30)
         self.g.track_ramp(-.1, 0.)
         self.request(1.02, .3)
-        self.g.sample('rear', .22, 1.03)
+        self.g.sample('rear', STOPS.lidar_rear-.01, 1.03)
         self.assertTrue(self.g.paused)
         self.g.track_ramp(0., 0.)
         self.g.sample('moving', False, 1.04)

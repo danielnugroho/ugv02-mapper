@@ -35,6 +35,21 @@ class Editor(unittest.TestCase):
         self.w.close()
         APP.processEvents()
 
+    def test_new_speed_uses_selected_profile_and_edits_keep_user_value(self):
+        from mission_ui import StepDialog
+        self.w.set_profile(self.w.profile._replace(name='Test slow', speed_forward=.15))
+        self.e.new()
+        def accept():
+            dlg = APP.activeModalWidget()
+            dlg.kind.setCurrentIndex(2)
+            dlg.submit()
+        QTimer.singleShot(0, accept)
+        self.e.actions['add'].click()
+        self.assertEqual(self.e.document[0], 'S:0.15')
+        dlg = StepDialog(self.e, 'S:0.05', self.w.profile)
+        self.assertEqual(dlg.value.text(), '0.05')
+        dlg.reject()
+
     def test_dual_view_and_file(self):
         e = self.e
         e.new()

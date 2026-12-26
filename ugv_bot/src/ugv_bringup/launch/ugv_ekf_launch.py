@@ -61,7 +61,9 @@ Date: February 2026
 """
 
 import os
+from ugv_bringup.rover_config import ROVER_PARAMS
 from launch import LaunchDescription
+from ugv_bringup.profile_store import FOLDER, Library, launch_settings
 from launch_ros.actions import Node
 from launch.actions import ExecuteProcess, DeclareLaunchArgument, TimerAction
 from launch.substitutions import LaunchConfiguration
@@ -75,25 +77,13 @@ def generate_launch_description():
     
     lidar_serial_port_arg = DeclareLaunchArgument(
         'lidar_serial_port',
-        default_value='/dev/ttyUSB0',
+        default_value=ROVER_PARAMS['sllidar_node']['ros__parameters']['serial_port'],
         description='Serial port for RPLidar C1'
-    )
-    
-    lidar_angle_offset_arg = DeclareLaunchArgument(
-        'lidar_angle_offset',
-        default_value='0.0',
-        description='Fine-tune angle offset in degrees'
-    )
-    
-    stop_distance_arg = DeclareLaunchArgument(
-        'stop_distance',
-        default_value='0.35',
-        description='Stop if obstacle closer than this (meters)'
     )
     
     imu_rate_arg = DeclareLaunchArgument(
         'imu_rate',
-        default_value='50.0',
+        default_value=str(ROVER_PARAMS['bno085_imu']['ros__parameters']['publish_rate']),
         description='IMU publish rate in Hz'
     )
     
@@ -105,6 +95,8 @@ def generate_launch_description():
     mediamtx_config = '/root/mediamtx.yml'
     
     pkg_path = get_package_share_directory('ugv_bringup')
+    rover_config = os.path.join(pkg_path, 'config', 'rover_params.yaml')
+    bridge_params, _, profile_env = launch_settings(Library(FOLDER).selected())
     urdf_file = os.path.join(pkg_path, 'urdf', 'ugv02.urdf')
     ekf_config = os.path.join(pkg_path, 'config', 'ekf.yaml')
     
@@ -121,8 +113,6 @@ def generate_launch_description():
         # LAUNCH ARGUMENTS
         # ---------------------------------------------------------------------
         lidar_serial_port_arg,
-        lidar_angle_offset_arg,
-        stop_distance_arg,
         imu_rate_arg,
         
         # ---------------------------------------------------------------------
@@ -158,14 +148,8 @@ def generate_launch_description():
             executable='serial_bridge',
             name='ugv_serial_bridge',
             output='screen',
-            parameters=[
-                {'serial_port': '/dev/ttyAMA0'},
-                {'baud_rate': 115200},
-                {'wheel_base': 0.175},
-                {'dist_scale': 0.01003},
-                {'publish_tf': False},     # <-- EKF handles TF now!
-                {'publish_pose': True},    # <-- EKF needs pose data
-            ]
+            additional_env=profile_env,
+            parameters=[rover_config, bridge_params]
         ),
         
         # ---------------------------------------------------------------------
@@ -176,13 +160,7 @@ def generate_launch_description():
             executable='sllidar_node',
             name='sllidar_node',
             output='screen',
-            parameters=[
-                {'serial_port': LaunchConfiguration('lidar_serial_port')},
-                {'serial_baudrate': 460800},
-                {'frame_id': 'laser'},
-                {'inverted': False},
-                {'angle_compensate': True},
-            ]
+            parameters=[rover_config, {'serial_port': LaunchConfiguration('lidar_serial_port')}]
         ),
         
         # ---------------------------------------------------------------------
@@ -193,15 +171,7 @@ def generate_launch_description():
             executable='laser_safety',
             name='laser_safety',
             output='screen',
-            parameters=[
-                {'stop_distance': LaunchConfiguration('stop_distance')},
-                {'warn_distance': 0.60},
-                {'angle_offset': LaunchConfiguration('lidar_angle_offset')},
-                {'front_min_angle': -30.0},
-                {'front_max_angle': 30.0},
-                {'rear_min_angle': 150.0},
-                {'rear_max_angle': 210.0},
-            ]
+            parameters=[rover_config]
         ),
         
         # ---------------------------------------------------------------------
@@ -221,11 +191,7 @@ def generate_launch_description():
             executable='virtual_bumper',
             name='virtual_bumper',
             output='screen',
-            parameters=[
-                {'stop_distance': 0.30},
-                {'max_range': 2.0},
-                {'publish_rate': 10.0},
-            ]
+            parameters=[rover_config]
         ),
         
         # ---------------------------------------------------------------------
@@ -250,16 +216,7 @@ def generate_launch_description():
                     executable='bno085_imu',
                     name='bno085_imu',
                     output='screen',
-                    parameters=[
-                        {'i2c_address': 0x4A},
-                        {'publish_rate': LaunchConfiguration('imu_rate')},
-                        {'frame_id': 'imu_link'},
-                        {'publish_mag': True},
-                        # Covariance parameters (tune based on your environment)
-                        {'orientation_variance': 0.003},       # ~3° accuracy
-                        {'angular_velocity_variance': 0.0004}, # ~1°/s accuracy
-                        {'linear_acceleration_variance': 0.01},
-                    ]
+                    parameters=[rover_config, {'publish_rate': LaunchConfiguration('imu_rate')}]
                 ),
             ]
         ),

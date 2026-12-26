@@ -4,11 +4,14 @@ The SLAM launch pins the same validated hardware profile for the bridge,
 mission executor and Nav2. Explicit mission speed commands remain supported.
 """
 from ugv_bringup.profile_store import process_profile
+from ugv_bringup.rover_config import BRIDGE, PROTECTION
 
 HARDWARE = process_profile()
 
 SPEED_FORWARD = HARDWARE.speed_forward
 SPEED_REVERSE = HARDWARE.speed_reverse
+# With no S step, either direction can use its own full profile speed.
+MISSION_SPEED_LIMIT = max(SPEED_FORWARD, SPEED_REVERSE)
 ARC_LINEAR = HARDWARE.arc_linear
 ARC_ANGULAR = HARDWARE.arc_angular
 SPEED_PIVOT = HARDWARE.speed_pivot
@@ -27,16 +30,9 @@ COMMAND_TIMEOUT = HARDWARE.command_timeout
 # =============================================================================
 # 3. TIMING
 # =============================================================================
-# Loop rates for the main control loop and command publisher.
-# All motion nodes should use these to stay synchronized.
-#
-# 20 Hz matches the ESP32's expected command rate. Going higher wastes
-# CPU on the Pi 5 with no benefit (the ESP32 won't process faster).
-# Going lower causes jerky motion.
-# =============================================================================
-
-CONTROL_RATE_HZ = 20        # Hz â€” main control loop frequency
-CMD_PUBLISH_RATE_HZ = 20    # Hz â€” cmd_vel publish rate
+CONTROL_RATE_HZ = PROTECTION.control_rate_hz
+CONTROL_PERIOD = 1.0 / CONTROL_RATE_HZ
+CMD_PUBLISH_RATE_HZ = CONTROL_RATE_HZ
 
 
 # =============================================================================
@@ -102,19 +98,11 @@ TOPIC_SAFETY_LIDAR_RIGHT = 'safety/min_right_dist'   # Float32 â€” LiDAR ri
 # DO NOT tune these for your specific rover â€” tune rover_params.yaml instead.
 # =============================================================================
 
-DEFAULT_SERIAL_PORT = '/dev/ttyAMA0'    # Pi 5 UART to ESP32
-DEFAULT_BAUD_RATE = 115200              # ESP32 serial baud rate
-DEFAULT_WHEEL_BASE = 0.185             # meters â€” distance between wheel centers
-DEFAULT_DIST_SCALE = 0.001             # encoder ticks â†’ meters conversion
+DEFAULT_SERIAL_PORT = BRIDGE['serial_port']
+DEFAULT_BAUD_RATE = BRIDGE['baud_rate']
+DEFAULT_WHEEL_BASE = BRIDGE['wheel_base']
+DEFAULT_DIST_SCALE = BRIDGE['dist_scale']
 
-
-# =============================================================================
-# 7. BATTERY MONITORING
-# =============================================================================
-# 3S Li-Ion pack parameters for state-of-charge estimation.
-# Used by the dashboard and any future battery management logic.
-# =============================================================================
-
-BATTERY_3S_MIN_V = 9.0      # Volts â€” 3.0V/cell, pack considered empty
-BATTERY_3S_MAX_V = 12.6     # Volts â€” 4.2V/cell, pack considered full
-BATTERY_3S_RANGE_V = 3.6    # Volts â€” voltage swing from empty to full
+BATTERY_3S_MIN_V = PROTECTION.battery_empty_v
+BATTERY_3S_MAX_V = PROTECTION.battery_full_v
+BATTERY_3S_RANGE_V = BATTERY_3S_MAX_V - BATTERY_3S_MIN_V

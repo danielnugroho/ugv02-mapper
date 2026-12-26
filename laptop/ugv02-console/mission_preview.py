@@ -5,7 +5,8 @@ from math import cos, sin, hypot, radians, sqrt, ceil, pi
 
 from mission import parse
 from model import walkable
-from hardware_profile import ORIGINAL
+from gui_config import GUI
+from hardware_profile import ORIGINAL, mission_speed
 
 # Public defaults retained for callers of the standalone preview.
 DEFAULT = ORIGINAL.speed_forward
@@ -77,7 +78,7 @@ def legs(pose, step, speed, profile=ORIGINAL):
                              angular, profile.accel_limit_angular if initial else 0.)
             else:
                 leg = motion(pose, -amount if v < 0 else amount, 0.,
-                             profile.drive_slow_speed if reduced else speed,
+                             mission_speed(profile, v < 0, speed, slowing=reduced),
                              profile.accel_limit_linear if initial else 0.)
             yield leg
             pose = leg.end
@@ -138,12 +139,14 @@ class Preview:
                 self.warnings.append((repeat.line, 'Infinite repeat. Preview shows one pass.'))
         pose = ORIGIN
         for lap in range(1, self.laps+1):
-            speed = profile.speed_forward
+            speed = None
             for row, s in enumerate(body):
                 if s.op == 'S':
                     speed = s.args[0]
-                    if not profile.drive_slow_speed <= speed <= profile.speed_forward:
-                        self.warn(s, f'Speed outside the usual {profile.drive_slow_speed:.2f}–{profile.speed_forward:.2f} m/s range.')
+                if s.op == 'D' and speed is not None:
+                    limit = mission_speed(profile, s.args[0] < 0, speed)
+                    if speed > limit:
+                        self.warn(s, f'{s.label} limited to {limit:g} m/s by the active profile.')
                 if s.op == 'G' and not self.goals:
                     self.goals = True
                     self.warn(s, 'Dashed goals are estimates. Nav2 arrival heading may differ.')
@@ -164,7 +167,7 @@ class Preview:
                 pose = parts[-1].end if parts else pose
                 visit = Visit(row, lap, start, self.seconds, pose, parts)
                 self.visits.append(visit)
-                if workshop and any(not walkable(x, y, profile.robot_radius + .02) for x, y in visit.points(.1)):
+                if workshop and any(not walkable(x, y, profile.robot_radius + GUI.body_margin) for x, y in visit.points(.1)):
                     self.conflicts.add(len(self.visits)-1)
                     self.warn(s, 'Route leaves the sample floor or passes near a wall or fixture.')
         self.starts = [v.start for v in self.visits]

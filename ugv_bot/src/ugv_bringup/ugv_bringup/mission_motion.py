@@ -1,9 +1,10 @@
 """One set of nominal motion profiles for the text executor and managed missions."""
 from .utils import constants as c
+from .hardware_profile import mission_speed
 
 
 def straight(remaining, reverse, speed):
-    linear = c.DRIVE_SLOW_SPEED if remaining < c.DRIVE_SLOW_ZONE else speed
+    linear = mission_speed(c.HARDWARE, reverse, speed, slowing=remaining < c.DRIVE_SLOW_ZONE)
     return (-linear if reverse else linear), 0.
 
 

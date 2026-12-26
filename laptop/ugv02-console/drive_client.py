@@ -2,6 +2,7 @@
 import time
 from PyQt6.QtCore import QObject
 
+from rover_config import PROTECTION, positive
 from model import PROFILES  # Only the six key names travel to the rover.
 
 
@@ -10,7 +11,7 @@ class DriveLink(QObject):
         super().__init__(link)
         self.link = link
         self.ui = window
-        self.link_timeout = .5  # UI fallback until the controller reports its lease.
+        self.link_timeout = PROTECTION.command_timeout_s  # Fallback for older bridges.
         self.state = {}
         self.key = self.problem = self.hold_reason = ''
         self.armed = self.neutral_sent = False
@@ -38,8 +39,7 @@ class DriveLink(QObject):
             self.hold('Drive link delayed')
         self.last = now
         self.state = state
-        if 0 < state.get('lease', 0) <= 1:
-            self.link_timeout = state['lease']
+        self.link_timeout = positive('lease', state.get('lease', PROTECTION.command_timeout_s))
         if not state['armed']:
             if self.armed:
                 # An obstacle can be detected during a transport outage. Never

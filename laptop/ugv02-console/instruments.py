@@ -5,7 +5,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPolygonF
 from paint import (BG, CARD, RECESS, EDGE, DIV, MID, TEXT, SOFT, DIM, LIME, MINT,
                    BLUE, AMBER, RED, Pt, Rect, alpha, grad, pen, point)
-from model import PROFILES, SEGMENTS, OUTLINE, FIXTURES
+from model import PROFILES, SEGMENTS, OUTLINE, FIXTURES, lidar_near
 from video import WARN_AGE
 
 # Stick sectors map to the SIX existing key profiles. No arbitrary wheel mixing.
@@ -317,7 +317,8 @@ class Instruments:
         for i, (deg, v) in enumerate(zip((-90, 180, 90, 0), r.ranges)):
             c = (RED if ((i == 0 and r.front_block) or (i == 2 and r.rear_block)) else MINT)
             if self.a.live is not None:
-                c = DIM if v is None else RED if v < .35 else MINT
+                unknown = v is None or (i in (0, 2) and r.stops is None)
+                c = DIM if unknown else RED if lidar_near(r.stops, i, v) else MINT
             for radius, opacity in ((43, 225), (50, 116), (57, 55)):
                 self.path([point(0, 0, radius, deg+j) for j in range(-31, 32, 2)], alpha(c, opacity), 2)
             tx, ty = point(0, 0, 86 if i%2 == 0 else 90, deg)
@@ -344,8 +345,13 @@ class Instruments:
                 self.label(x+w-22, yy, '—', 15, DIM, 500, 'right', True)
                 self.rect(sx, yy+15, 210, 5, 2.5, '#30393f')
                 continue
-            self.label(x+w-22, yy, f'{v:.2f} m', 15, AMBER if v >= 3.99 else TEXT if v > .30 else RED, 500, 'right', True)
+            color = DIM if not r.stops else RED if r.stops.sonar_blocked(v) else MINT
+            if r.protection and v >= r.protection.sonar_warning:
+                color = AMBER
+            self.label(x+w-22, yy, f'{v:.2f} m', 15, TEXT if color == MINT else color, 500, 'right', True)
             self.rect(sx, yy+15, 210, 5, 2.5, '#30393f')
-            self.rect(sx, yy+15, min(210, max(5., 210*v/4)), 5, 2.5, AMBER if v >= 3.99 else MINT if v > .30 else RED)
+            if r.protection:
+                length = min(210, max(5., 210*v/r.protection.sonar_max_range))
+                self.rect(sx, yy+15, length, 5, 2.5, color)
         self.label(sx, cy+66, 'LiDAR', 13, SOFT)
         self.label(x+w-22, cy+66, 'RPLIDAR C1', 13, SOFT, 500, 'right', True)

@@ -46,6 +46,7 @@ Date: February 2026
 
 import rclpy
 from rclpy.node import Node
+from ugv_bringup.rover_config import ROVER_PARAMS, declare_fixed
 from sensor_msgs.msg import Imu, MagneticField
 from std_msgs.msg import Header, Bool
 
@@ -63,7 +64,6 @@ import busio
 from ugv_bringup.utils.math_helpers import quaternion_multiply
 from ugv_bringup.utils.constants import (
     TOPIC_IMU,                  # '/imu/data'
-    FRAME_IMU,                  # 'imu_link'
 )
 
 # =============================================================================
@@ -89,24 +89,11 @@ except ImportError:
 # Tuned for the UGV02's I2C environment (100kHz, shared bus with INA219,
 # motor EMI present during driving).
 
-# How many consecutive read errors before attempting full re-initialization.
-# At 50Hz, 10 errors = 0.2 seconds of lost data. The EKF can coast on
-# wheel odometry alone for a few seconds, so this is acceptable.
-MAX_CONSECUTIVE_ERRORS = 10
-
-# How many full re-initializations to attempt before giving up and going
-# into a slow retry mode. Each re-init takes ~1-2 seconds.
-MAX_REINIT_ATTEMPTS = 3
-
-# After exhausting all re-init attempts, wait this long before trying
-# again. This prevents hammering a broken I2C bus indefinitely.
-# The node stays alive and keeps publishing /imu/healthy = False.
-REINIT_COOLDOWN_SEC = 10.0
-
-# Brief pause between consecutive I2C read retries (seconds).
-# Gives the BNO085's internal processor time to recover from whatever
-# caused the NACK. Too short = same error repeated. Too long = data gap.
-RETRY_DELAY_SEC = 0.05
+IMU = ROVER_PARAMS['bno085_imu']['ros__parameters']
+MAX_CONSECUTIVE_ERRORS = IMU['max_consecutive_errors']
+MAX_REINIT_ATTEMPTS = IMU['max_reinit_attempts']
+REINIT_COOLDOWN_SEC = IMU['reinit_cooldown_s']
+RETRY_DELAY_SEC = IMU['retry_delay_s']
 
 
 class BNO085ImuNode(Node):
@@ -129,18 +116,12 @@ class BNO085ImuNode(Node):
         # =====================================================================
         # PARAMETERS
         # =====================================================================
-        self.declare_parameter('i2c_address', 0x4A)
-        self.declare_parameter('i2c_frequency', 100000)
-        self.declare_parameter('publish_rate', 50.0)
-        self.declare_parameter('frame_id', FRAME_IMU)  # Was hardcoded 'imu_link'
-        self.declare_parameter('publish_mag', True)
+        for name, default in IMU.items():
+            if name in ('max_consecutive_errors', 'max_reinit_attempts', 'reinit_cooldown_s', 'retry_delay_s'):
+                declare_fixed(self, name, default)
+            else:
+                self.declare_parameter(name, default)
 
-        # Covariance parameters
-        self.declare_parameter('orientation_variance', 0.003)
-        self.declare_parameter('angular_velocity_variance', 0.0004)
-        self.declare_parameter('linear_acceleration_variance', 0.01)
-
-        # Get parameter values
         self.i2c_address = self.get_parameter('i2c_address').value
         self.i2c_frequency = self.get_parameter('i2c_frequency').value
         self.publish_rate = self.get_parameter('publish_rate').value

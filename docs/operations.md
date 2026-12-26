@@ -103,9 +103,10 @@ commands, directional checks and the right-side antenna return.
 | Ctrl+C | Quit teleop |
 
 There is **no** quit-on-Q or stop-on-Space in teleop (older docs were wrong).
-Safety: LiDAR stops forward/backward motion below 0.35 m, ultrasonics below
-0.30 m; motion ramps up/down (no jerks). **Only one teleop at a time**, and
-not while a mission or Nav2 goal is active.
+The default [stop distances](drive_controller.md#stop-distances) are below
+30 cm for front LiDAR, below 15 cm for rear LiDAR and at or below 15 cm
+for either front sonar. Motion ramps up and down. Use **only one teleop at
+a time** and close it before starting a mission or Nav2 goal.
 
 ## 4. Mapping (SLAM)
 

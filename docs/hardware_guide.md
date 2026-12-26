@@ -41,13 +41,18 @@ Positions relative to `base_link` (chassis centre at ground level), from
 | Chassis body | — | — | 0.055 | 260 × 230 × 60 mm box |
 | Pi 5 (`brain_link`) | 0 | 0 | 0.09 | |
 | Camera | −0.01 | 0 | 0.175 | |
-| Sonar left | 0.08 | 0.075 | 0.09 | yaw +0.26 rad |
-| Sonar right | 0.08 | −0.075 | 0.09 | yaw −0.26 rad |
+| Sonar left | 0.06 | 0.075 | 0.09 | yaw +0.26 rad |
+| Sonar right | 0.06 | −0.075 | 0.09 | yaw −0.26 rad |
 | LiDAR (`laser`) | −0.09 | 0 | 0.205 | yaw π (cable to the rear) |
 | IMU | −0.02 | +0.07 | see URDF | Y-forward mount, corrected in software |
 | GPS | — | — | — | placeholder `gps_link`, commented out |
 
-If you move a sensor, update the joint `<origin>` (not the visual origin) and
+The measured longitudinal separation from the LiDAR scanner centre to the
+line joining the two ultrasonic sensors is **15 cm**. With the LiDAR at
+−0.09 m this gives +0.06 m for both sonars. The two transducers point
+outwards, so their individual range readings depend on the target angle.
+
+If you move a sensor, update the joint `<origin>` and
 re-run the checks in §5. The LiDAR sees the WiFi antenna at ~70°; that sector
 is masked in `laser_safety` (exclusion < 0.20 m).
 

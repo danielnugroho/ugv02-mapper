@@ -3,9 +3,11 @@ import os
 import selectors
 import subprocess
 
+from gui_config import GUI
+
 WIDTH, HEIGHT = 320, 240
 FRAME_BYTES = WIDTH * HEIGHT * 3
-JITTER_MS = 80
+JITTER_MS = GUI.video_jitter_ms
 NTP_EPOCH = 2_208_988_800  # seconds between 1900 and 1970
 
 

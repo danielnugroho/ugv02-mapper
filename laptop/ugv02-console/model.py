@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 from math import atan2, cos, degrees, hypot, pi, radians, sin
 
 from hardware_profile import ORIGINAL
+from gui_config import GUI, LASER_MOUNT, SONAR_MOUNTS
+from rover_config import LASER, PROTECTION, Protection
+from stop_distances import STOPS, StopDistances
 
 
 def controls(p):
@@ -22,7 +25,36 @@ def controls(p):
 
 
 PROFILES = controls(ORIGINAL)
-LIDAR_STOP, SONAR_STOP = 0.35, 0.30
+SIDE_WARNING = GUI.side_warning_distance
+ZONE_SAMPLES = int(LASER['zone_half_width'] / 2)  # one simulated ray every two degrees
+SONAR_RAYS = tuple(radians(GUI.sonar_beam_half_deg * i / 5) for i in range(-5, 6))
+
+
+def reported_stops(state):
+    """A live Pi may run a different build or calibration from this checkout."""
+    try:
+        return StopDistances(**state['stop_distances'])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def reported_protection(state):
+    try:
+        return Protection(**state['protection'])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def lidar_near(stops, index, distance):
+    if distance is None:
+        return False
+    if index in (1, 3):  # Side hints are local to the display.
+        return distance < SIDE_WARNING
+    if stops is None:
+        return False
+    return stops.front_blocked(distance) if index == 0 else stops.rear_blocked(distance)
+
+
 # Exact six G: points of missions/nav2_test.txt.
 NAV2_TEST = ((1., 0.), (1.5, 1.), (0.5, 2.), (0., 4.), (-.5, 1.5), (0., 0.))
 
@@ -64,7 +96,7 @@ HORIZONTAL = [(y, min(a, b), max(a, b)) for (a, y), (b, yy) in SEGMENTS if y == 
 
 
 def cast(x, y, yaw):
-    """Distance from the centre to the first wall or fixture along a ray."""
+    """Distance from the given origin to the first wall or fixture along a ray."""
     dx, dy = cos(yaw), sin(yaw)
     hit = 12.
     if abs(dx) > 1e-7:
@@ -80,7 +112,7 @@ def cast(x, y, yaw):
     return hit
 
 
-def walkable(x, y, margin=.2):
+def walkable(x, y, margin):
     if sum(1 for xx, a, b in EXTERIOR if x < xx and a <= y < b) % 2 == 0:
         return False
     if any(a <= x <= c and b <= y <= d for a, b, c, d in FIXTURES):
@@ -93,8 +125,9 @@ def walkable(x, y, margin=.2):
 EXTERIOR = {(x, min(a, b), max(a, b)) for (x, a), (xx, b) in edges(OUTLINE) if x == xx}
 
 
-def battery_pct(volts):
-    return round(max(0., min(1., (volts - 9.) / 3.6)) * 100)
+def battery_pct(volts, limits=PROTECTION):
+    span = limits.battery_full_v - limits.battery_empty_v
+    return round(max(0., min(1., (volts - limits.battery_empty_v) / span)) * 100)
 
 
 def elapsed(seconds):
@@ -105,6 +138,8 @@ def elapsed(seconds):
 @dataclass
 class Rover:
     hardware: object = ORIGINAL
+    stops: StopDistances = STOPS
+    protection: Protection = PROTECTION
     running: bool = True
     slam: bool = True
     latched: bool = False
@@ -163,20 +198,34 @@ class Rover:
     def command(self):
         return controls(self.hardware)[self.key][1:] if self.key and self.manual and not self.blocked else (0., 0.)
 
+    def sensor_xy(self, mount):
+        x, y, _ = mount
+        c, s = cos(self.yaw), sin(self.yaw)
+        return self.x + c*x - s*y, self.y + s*x + c*y
+
     def scan(self):
+        # Simulate rays in chassis directions, starting at the actual sensors.
+        x, y = self.sensor_xy(LASER_MOUNT)
         self.rays = []
         for i in range(180):
             a = self.yaw + radians(2*i)
-            r = cast(self.x, self.y, a)
-            self.rays.append((self.x + r*cos(a), self.y + r*sin(a), r))
-        zones = [[self.rays[(i + j) % 180][2] for j in range(-15, 16)] for i in (0, 45, 90, 135)]
+            r = cast(x, y, a)
+            self.rays.append((x + r*cos(a), y + r*sin(a), r))
+        offsets = range(-ZONE_SAMPLES, ZONE_SAMPLES + 1)
+        zones = [[self.rays[(i + j) % 180][2] for j in offsets] for i in (0, 45, 90, 135)]
         self.ranges = list(map(min, zones))  # front, left, rear, right
-        self.sonar = [min([4.] + [cast(self.x, self.y, self.yaw + radians(sign*a))
-                                  for a in range(5, 26, 2)]) for sign in (1, -1)]
+        self.sonar = []
+        for mount in SONAR_MOUNTS:
+            x, y = self.sensor_xy(mount)
+            nearest = min(cast(x, y, self.yaw + mount[2] + angle) for angle in SONAR_RAYS)
+            self.sonar.append(min(self.protection.sonar_max_range, nearest))
         if self.obstacle:
-            self.sonar[0] = .21
-        self.front_block = sum(r < LIDAR_STOP for r in zones[0]) >= 3 or min(self.sonar) < SONAR_STOP
-        self.rear_block = sum(r < LIDAR_STOP for r in zones[2]) >= 3
+            self.sonar[0] = self.stops.sonar * .7
+        # The drive controller checks the nearest return even when fewer
+        # than three rays trigger the separate LiDAR flag.
+        self.front_block = (self.stops.front_blocked(self.ranges[0]) or
+                            self.stops.sonar_blocked(min(self.sonar)))
+        self.rear_block = self.stops.rear_blocked(self.ranges[2])
 
     def release(self):
         self.key = ''
@@ -216,9 +265,9 @@ class Rover:
             distance = hypot(tx - self.x, ty - self.y)
             self.yaw = atan2(ty - self.y, tx - self.x)
             ds = min(self.hardware.desired_linear_vel * dt, distance)
-            if (self.obstacle or cast(self.x, self.y, self.yaw) <= LIDAR_STOP or
+            if (self.obstacle or self.stops.front_blocked(cast(*self.sensor_xy(LASER_MOUNT), self.yaw)) or
                     not walkable(self.x + ds*cos(self.yaw), self.y + ds*sin(self.yaw),
-                                 self.hardware.robot_radius + .02)):
+                                 self.hardware.robot_radius + GUI.body_margin)):
                 self.playing = False
                 self.event('Missions', 'Preview paused at an obstacle. Choose another path.')
                 self.scan()
@@ -236,7 +285,7 @@ class Rover:
         else:
             return
         x, y = self.x + ds*cos(self.yaw), self.y + ds*sin(self.yaw)
-        if walkable(x, y, self.hardware.robot_radius + .02):
+        if walkable(x, y, self.hardware.robot_radius + GUI.body_margin):
             turn = (self.yaw - previous_yaw + pi) % (2*pi) - pi
             self.left_m += ds - turn*self.hardware.wheel_base/2
             self.right_m += ds + turn*self.hardware.wheel_base/2

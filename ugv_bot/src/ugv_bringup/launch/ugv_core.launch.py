@@ -15,23 +15,20 @@ The laser frame transform is now defined in the URDF (ugv02.urdf), NOT as a
 static transform in this launch file. This is cleaner and keeps all frame
 definitions in one place.
 
-The URDF has the laser frame rotated 180° (yaw = π) because the LiDAR's
-cable faces forward on the robot, but the LiDAR's 0° points away from cable.
+The URDF rotates the laser frame by 180 degrees for the rear-facing cable.
 
 USAGE:
 ------
-  # Standard launch (LiDAR cable faces forward on robot)
+  # Standard launch (LiDAR cable faces rear on robot)
   ros2 launch ugv_bringup ugv_core_lidar.launch.py
 
-  # If you need to fine-tune the angle offset in software:
-  ros2 launch ugv_bringup ugv_core_lidar.launch.py lidar_angle_offset:=5.0
-  
-  # Change stop distance:
-  ros2 launch ugv_bringup ugv_core_lidar.launch.py stop_distance:=0.40
+  # Set front/rear LiDAR and front sonar limits in config/rover_params.yaml.
 """
 
 import os
+from ugv_bringup.rover_config import ROVER_PARAMS
 from launch import LaunchDescription
+from ugv_bringup.profile_store import FOLDER, Library, launch_settings
 from launch_ros.actions import Node
 from launch.actions import ExecuteProcess, DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
@@ -47,23 +44,8 @@ def generate_launch_description():
     # LiDAR serial port
     lidar_serial_port_arg = DeclareLaunchArgument(
         'lidar_serial_port',
-        default_value='/dev/ttyUSB0',
+        default_value=ROVER_PARAMS['sllidar_node']['ros__parameters']['serial_port'],
         description='Serial port for RPLidar C1'
-    )
-    
-    # Software angle offset for fine-tuning
-    # The main 180° rotation is in the URDF, this is for small adjustments
-    lidar_angle_offset_arg = DeclareLaunchArgument(
-        'lidar_angle_offset',
-        default_value='0.0',
-        description='Fine-tune angle offset in degrees (after URDF transform)'
-    )
-    
-    # Safety stop distance
-    stop_distance_arg = DeclareLaunchArgument(
-        'stop_distance',
-        default_value='0.35',
-        description='Stop if obstacle closer than this (meters)'
     )
     
     # =========================================================================
@@ -76,6 +58,8 @@ def generate_launch_description():
     
     # URDF path
     pkg_path = get_package_share_directory('ugv_bringup')
+    rover_config = os.path.join(pkg_path, 'config', 'rover_params.yaml')
+    bridge_params, _, profile_env = launch_settings(Library(FOLDER).selected())
     urdf_file = os.path.join(pkg_path, 'urdf', 'ugv02.urdf')
     
     # Read URDF content
@@ -91,8 +75,6 @@ def generate_launch_description():
         # LAUNCH ARGUMENTS
         # ---------------------------------------------------------------------
         lidar_serial_port_arg,
-        lidar_angle_offset_arg,
-        stop_distance_arg,
         
         # ---------------------------------------------------------------------
         # NODE 1: ROBOT STATE PUBLISHER
@@ -131,12 +113,8 @@ def generate_launch_description():
             executable='serial_bridge',
             name='ugv_serial_bridge',
             output='screen',
-            parameters=[
-                {'serial_port': '/dev/ttyAMA0'},
-                {'baud_rate': 115200},
-                {'wheel_base': 0.185},
-                {'dist_scale': 0.001}
-            ]
+            additional_env=profile_env,
+            parameters=[rover_config, bridge_params, {'publish_tf': True}]
         ),
         
         # ---------------------------------------------------------------------
@@ -153,40 +131,20 @@ def generate_launch_description():
             executable='sllidar_node',
             name='sllidar_node',
             output='screen',
-            parameters=[
-                {'serial_port': LaunchConfiguration('lidar_serial_port')},
-                {'serial_baudrate': 460800},      # C1 uses 460800 baud
-                {'frame_id': 'laser'},            # Must match URDF link name!
-                {'inverted': False},              # True if mounted upside-down
-                {'angle_compensate': True},       # Improves angular accuracy
-            ]
+            parameters=[rover_config, {'serial_port': LaunchConfiguration('lidar_serial_port')}]
         ),
         
         # ---------------------------------------------------------------------
         # NODE 5: LASER SAFETY
         # 
-        # Converts /scan data into safety flags.
-        # 
-        # Since the URDF already rotates the laser frame 180°, the scan data
-        # is now in the correct orientation (0° = robot forward).
-        # 
-        # The angle_offset parameter here is for FINE-TUNING only.
-        # If your front detection is slightly off, adjust it here.
+        # Raw scan orientation and filtering come from rover_params.yaml.
         # ---------------------------------------------------------------------
         Node(
             package='ugv_bringup',
             executable='laser_safety',
             name='laser_safety',
             output='screen',
-            parameters=[
-                {'stop_distance': LaunchConfiguration('stop_distance')},
-                {'warn_distance': 0.60},
-                {'angle_offset': LaunchConfiguration('lidar_angle_offset')},
-                {'front_min_angle': -30.0},
-                {'front_max_angle': 30.0},
-                {'rear_min_angle': 150.0},
-                {'rear_max_angle': 210.0},
-            ]
+            parameters=[rover_config]
         ),
         
         # ---------------------------------------------------------------------
@@ -199,7 +157,8 @@ def generate_launch_description():
             package='ugv_bringup',
             executable='virtual_bumper',
             name='virtual_bumper',
-            output='screen'
+            output='screen',
+            parameters=[rover_config]
         ),
         
         # ---------------------------------------------------------------------

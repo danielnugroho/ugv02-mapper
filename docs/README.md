@@ -9,6 +9,8 @@ the order you will usually need them.
 | Understand the whole system as it is **today** | [system_documentation.md](system_documentation.md) |
 | Install the console, run the simulator, build the Python app or run its tests | [Console README](../laptop/ugv02-console/README.md) |
 | Understand the shared controller, switch between manual and ROS modes or diagnose a stop | [drive_controller.md](drive_controller.md) |
+| Adjust front sonar and front or rear LiDAR limits | [Stop distances](drive_controller.md#stop-distances) |
+| Find drive limits, timeouts, battery settings or laptop video thresholds | [Configuration and protection](drive_controller.md#configuration-and-protection) |
 | Drive with the Python GUI, recover from a pause or distinguish the 500 ms command and 1,000 ms video deadlines | [operator_console.md](operator_console.md) |
 | Investigate periodic **Command timed out** bursts or change the rover's access point | [Pi Wi-Fi setup, verification and rollback](operations.md#pi-wi-fi-and-command-timeouts) |
 | Check video lag, compare UDP and TCP or apply the Pi camera settings | [Camera indicators and stationary test](operator_console.md#camera-and-map) · [MediaMTX configuration](operations.md#camera-server-settings) |
@@ -43,7 +45,7 @@ the order you will usually need them.
 | operator_console.md, laptop_setup.md, operations.md, development_history.md | December 2026 updates cover video freshness, SLAM performance and Pi Wi-Fi scans. |
 | Console README and printable driving reference | Included with the source in December 2026. |
 | hardware_guide.md, roadmap.md | Nov 2026. |
-| calibration_reference.md, mission_executor_reference.md | Current; reviewed against the code Nov 2026. |
+| calibration_reference.md, mission_executor_reference.md | December 2026 updates cover profile speeds, approach limits and calibration settings. |
 | ugv02_node_graph_v5.svg | Architecture diagram (Feb 2026). Still accurate for node/topic flow. |
 
 ## Keeping the docs alive

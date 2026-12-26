@@ -66,13 +66,13 @@ import time
 # Now imported from shared math_helpers to eliminate duplication.
 # DEFAULT_DIST_SCALE was previously a local constant at line 56.
 # Topic and frame constants prevent typo-induced silent failures.
-from ugv_bringup.drive_policy import DEFAULT_WHEEL_BASE, Gate
+from ugv_bringup.drive_policy import Gate
+from ugv_bringup.rover_config import BRIDGE, PROTECTION, declare_fixed
 from ugv_bringup.pi_health import PowerMonitor
 from ugv_bringup.profile_store import publish_running, SNAPSHOT
 from ugv_bringup.utils import constants
 from ugv_bringup.utils.math_helpers import euler_to_quaternion
 from ugv_bringup.utils.constants import (
-    DEFAULT_DIST_SCALE,             # Was hardcoded 0.001 at module level
     TOPIC_CMD_VEL,                  # 'cmd_vel'
     TOPIC_ODOM_RAW,                 # 'odom'
     TOPIC_IMU_RAW,                  # 'imu/data_raw'
@@ -104,45 +104,18 @@ class UGVSerialBridge(Node):
         # =====================================================================
         # PARAMETERS
         # =====================================================================
-        self.declare_parameter('serial_port', '/dev/ttyAMA0')
-        self.declare_parameter('baud_rate', 115200)
-        self.declare_parameter('wheel_base', DEFAULT_WHEEL_BASE)  # Distance between L/R wheels (meters)
-        nav2_gain = self.declare_parameter('nav2_steering_gain', 1.0).value
-        self.declare_parameter('dist_scale', DEFAULT_DIST_SCALE)
-        
-        # Control whether this node publishes TF
-        # Set to False when using robot_localization EKF!
+        for name, value in BRIDGE['protection'].items():
+            declare_fixed(self, 'protection.' + name, value)
+        for name in ('serial_read_timeout_s', 'serial_write_timeout_s',
+                     'heading_odom_timeout_s', 'heading_angular_deadband'):
+            declare_fixed(self, name, BRIDGE[name])
+        for name in ('serial_port', 'baud_rate', 'wheel_base', 'dist_scale', 'nav2_steering_gain',
+                     'publish_pose', 'heading_correction', 'heading_kp', 'heading_max_correction',
+                     'heading_min_speed'):
+            self.declare_parameter(name, BRIDGE[name])
+        # Standalone and core launches own TF. EKF/SLAM override this with false.
         self.declare_parameter('publish_tf', True)
-        
-        # Control whether to publish raw odometry pose
-        self.declare_parameter('publish_pose', True)
-        
-        # =====================================================================
-        # HEADING HOLD CONTROLLER PARAMETERS
-        # =====================================================================
-        
-        # Master switch: enable/disable heading correction
-        # Requires EKF to be running and publishing /odometry/filtered
-        self.declare_parameter('heading_correction', True)
-        
-        # Proportional gain (Kp) for the heading correction
-        # Higher = more aggressive correction, but can oscillate
-        # Lower = gentler correction, but slower to respond
-        # Start with 0.5 and tune from there:
-        #   - If rover oscillates (wiggles side to side): reduce gain
-        #   - If rover still drifts noticeably: increase gain
-        self.declare_parameter('heading_kp', 0.5)
-        
-        # Maximum correction in rad/s that the controller can apply
-        # This prevents the correction from overwhelming the commanded speed
-        # 0.1 rad/s is a gentle nudge â€” enough to fix drift without
-        # visibly jerking the rover
-        self.declare_parameter('heading_max_correction', 0.1)
-        
-        # Minimum linear speed to activate correction (m/s)
-        # Don't correct when stationary â€” the yaw rate noise at rest
-        # would cause the wheels to twitch pointlessly
-        self.declare_parameter('heading_min_speed', 0.05)
+        nav2_gain = self.get_parameter('nav2_steering_gain').value
 
         # Read all parameters
         self.port = self.get_parameter('serial_port').value
@@ -176,6 +149,7 @@ class UGVSerialBridge(Node):
         mode = self.declare_parameter('drive_mode', 'ros').value
         self.gate = Gate(constants, 'ros' if mode == 'mission' else mode,
                          wheel_base=self.wheel_base, nav2_steering_gain=nav2_gain)
+        self.get_logger().info(f'Stop distances (m): {self.gate.stops}')
         self.get_logger().info(
             f'Nav2 steering: gain={nav2_gain:g}, offset per rad/s={self.gate.nav2_turn_scale:g} m/s')
         self.last_reason = ''
@@ -189,8 +163,8 @@ class UGVSerialBridge(Node):
 
         # --- SERIAL CONNECTION ---
         try:
-            self.ser = serial.Serial(self.port, self.baud, timeout=0.05,
-                                     write_timeout=.08, exclusive=True)
+            self.ser = serial.Serial(self.port, self.baud, timeout=BRIDGE['serial_read_timeout_s'],
+                                     write_timeout=BRIDGE['serial_write_timeout_s'], exclusive=True)
             self.get_logger().info(f'Connected to ESP32 on {self.port} @ {self.baud}')
         except serial.SerialException as e:
             self.get_logger().error(f'Could not open serial port: {e}')
@@ -278,7 +252,7 @@ class UGVSerialBridge(Node):
         if mode in ('mission', 'manual'):
             from ugv_bringup.mission_runtime import MissionRuntime
             self.mission = MissionRuntime(self)
-        self.timer = self.create_timer(0.05, self.control_loop)
+        self.timer = self.create_timer(constants.CONTROL_PERIOD, self.control_loop)
 
     def sensor_callback(self, name):
         def read(msg, info):
@@ -375,7 +349,7 @@ class UGVSerialBridge(Node):
                 self.gate.sample('moving', None, now)
                 return
             self.gate.sample('chassis', volts / 100. if volts > 100 else volts, now)
-            self.gate.sample('moving', abs(left) >= .01 or abs(right) >= .01, now)
+            self.gate.sample('moving', max(abs(left), abs(right)) >= PROTECTION.standstill_speed, now)
 
         # Extract Odom (Accumulated Distance)
         # Note: We apply the dist_scale here.
@@ -522,7 +496,7 @@ class UGVSerialBridge(Node):
         
         # Check 3: Is the EKF data fresh? (stale after 0.5 seconds)
         # If EKF stops publishing (crashed, not launched), stop correcting
-        if (time.time() - self.ekf_last_time) > 0.5:
+        if (time.time() - self.ekf_last_time) > BRIDGE['heading_odom_timeout_s']:
             return 0.0
         
         # Calculate error: how far is actual yaw rate from commanded?
@@ -563,6 +537,8 @@ class UGVSerialBridge(Node):
             'mode': 'manual' if g.manual else 'mission' if self.mission else 'ros',
             'source': 'console' if g.manual else g.owner,
             'armed': g.armed, 'paused': g.paused, 'reason': reason,
+            'stop_distances': vars(g.stops), 'protection': vars(PROTECTION),
+            'one_sided_pivot': True, 'pi_voltage_advisory': True,
         })))
 
     def shutdown(self):
@@ -604,9 +580,8 @@ class UGVSerialBridge(Node):
         #
         # The gate clears both ramps on a protective stop. Normal key
         # transitions and deliberate release keep the calibrated ramps.
-        # dt is fixed at 0.05s (20 Hz timer). We use the constant rather than
-        # measuring wall-clock dt to avoid jitter from timer scheduling.
-        dt = 0.05  # seconds (matches self.timer period)
+        # Use one configured timer period to avoid scheduling jitter.
+        dt = constants.CONTROL_PERIOD
 
         # --- Linear velocity ramp ---
         max_linear_step = ACCEL_LIMIT_LINEAR * dt
@@ -641,7 +616,7 @@ class UGVSerialBridge(Node):
         # Only apply when the rover is actually moving
         # (no point correcting heading while stationary -- just noise)
 
-        if abs(lin) >= self.heading_min_speed and abs(ang) < 0.01:
+        if abs(lin) >= self.heading_min_speed and abs(ang) < BRIDGE['heading_angular_deadband']:
             correction = self.compute_heading_correction(ang)
             ang += correction
         
@@ -668,9 +643,7 @@ class UGVSerialBridge(Node):
         #     Turn left  (ang > 0): L = ang - ang = 0, R = ang + ang = 2*ang
         #     Turn right (ang < 0): L = |ang| - ang = 2*|ang|, R = |ang| + ang = 0
         #
-        #   Center of rotation is at the stationary wheel (not robot center),
-        #   turning radius = wheel_base (0.185m). Odometry handles this
-        #   correctly — EKF + IMU fusion compensates for the offset.
+        #   The nominal centre of rotation is at the stationary wheel.
         #
         # This lives in serial_bridge because it's the single chokepoint
         # before the motors. Every cmd_vel source (Nav2, teleop, mission
@@ -687,9 +660,9 @@ class UGVSerialBridge(Node):
         # Case 3: Near-stationary pivot request — one-sided pivot
         elif abs(lin) < 0.05 and abs(ang) > 0.01:
             # Cap pivot speed to prevent excessive outer wheel speed
-            # At 0.4 rad/s: outer wheel = 2 * 0.4 = 0.8 (within 1.0 max)
-            MAX_PIVOT_ANGULAR = 0.4
-            ang = max(-MAX_PIVOT_ANGULAR, min(MAX_PIVOT_ANGULAR, ang))
+            # The outer wheel command is twice the capped input.
+            cap = PROTECTION.max_pivot_input
+            ang = max(-cap, min(cap, ang))
 
             # Inner wheel zeroes out, outer wheel drives forward
             lin = abs(ang)
@@ -715,9 +688,9 @@ class UGVSerialBridge(Node):
         left_speed = lin - ang
         right_speed = lin + ang
         
-        # Clamp -1.0 to 1.0
-        left_speed = max(min(left_speed, 1.0), -1.0)
-        right_speed = max(min(right_speed, 1.0), -1.0)
+        limit = PROTECTION.max_motor_command
+        left_speed = max(min(left_speed, limit), -limit)
+        right_speed = max(min(right_speed, limit), -limit)
 
         cmd = {'T': 1, 'L': round(left_speed, 3), 'R': round(right_speed, 3)}
         

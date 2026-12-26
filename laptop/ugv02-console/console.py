@@ -10,6 +10,7 @@ from PyQt6.QtCore import QPointF, Qt, QEvent, QTimer
 from PyQt6.QtGui import QImage, QPainter, QColor
 from PyQt6.QtWidgets import QApplication, QWidget, QToolTip
 
+from gui_config import GUI
 from model import Rover, PROFILES, NAV2_TEST, walkable
 from hardware_profile import Library, ORIGINAL
 from paint import BG
@@ -239,7 +240,7 @@ class Console(QWidget):
             self.release_drive()
             self.pressed = ''
             return
-        if math.hypot(dx, dy) < radius*.15:
+        if math.hypot(dx, dy) < radius*GUI.stick_dead_zone:
             self.release_drive()
         else:
             # Measure from straight ahead. Positive angles are to the right.
@@ -321,8 +322,8 @@ class Console(QWidget):
             return
         tx, ty, k = self.map_transform
         x, y = round((pos.x()-tx)/k, 2), round((ty-pos.y())/k, 2)
-        if not walkable(x, y, .35):
-            self.notice = 'Choose open floor at least 0.35 m from a wall.'
+        if not walkable(x, y, GUI.goal_clearance):
+            self.notice = f'Choose open floor at least {GUI.goal_clearance:g} m from a wall.'
             return
         self.plan, self.notice = 'goal', ''
         r.path, r.step = ((x, y),), 0
@@ -439,7 +440,7 @@ class Console(QWidget):
         elif key == 'obstacle':
             r.obstacle = not r.obstacle
             r.scan()
-            r.event('Warning' if r.obstacle else 'Sonar', 'Front obstacle at 0.21 m.' if r.obstacle
+            r.event('Warning' if r.obstacle else 'Sonar', f'Front obstacle at {r.sonar[0]:.2f} m.' if r.obstacle
                     else 'Simulated front obstruction removed.')
         elif key == 'low_power':
             r.undervolt = not r.undervolt

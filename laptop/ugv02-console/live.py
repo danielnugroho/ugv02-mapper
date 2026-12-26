@@ -13,6 +13,7 @@ from PyQt6.QtCore import QObject, QProcess
 from PyQt6.QtGui import QImage, QColor
 
 from model import elapsed
+from rover_config import DASHBOARD
 from slam_log import SlamLog, metrics
 
 
@@ -44,7 +45,9 @@ def ssh_args(host, kind):
                               'source /opt/ros/jazzy/setup.bash && exec python3 -u -c "$1"',
                               'ugv_console_observer', source('ros_reader.py')])
     else:
-        command = shlex.join(['python3', '-u', '-c', source('host_reader.py'), repo])
+        # The transient host reader runs outside ROS and needs no YAML package.
+        command = shlex.join(['python3', '-u', '-c', source('host_reader.py'), repo,
+                              str(DASHBOARD['ina219_bus']), str(DASHBOARD['ina219_address'])])
     return options + [command]
 
 

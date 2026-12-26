@@ -57,6 +57,18 @@ MAX_FILE = 8192
 MAX_CUSTOM = 64
 
 
+def valid_mission_speed(value):
+    """File and wire format range for S, independent of the selected profile."""
+    return type(value) in (float, int) and 1e-6 <= value <= 1.
+
+
+def mission_speed(profile, reverse, requested, *, slowing=False):
+    """Positive D-step speed. Neither S nor entering the slow zone can raise it."""
+    limit = profile.speed_reverse if reverse else profile.speed_forward
+    speed = limit if requested is None else min(limit, requested)
+    return min(speed, profile.drive_slow_speed) if slowing else speed
+
+
 def unique(pairs):
     data = dict(pairs)
     if len(data) != len(pairs):

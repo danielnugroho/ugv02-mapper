@@ -38,12 +38,13 @@ If you put positions only in the visual origin, RViz looks correct but
 SLAM thinks all sensors are at (0,0,0) and produces garbage output
 (diagonal drift, crabbing, map distortion).
 
-MEASUREMENTS (all in meters, measured February 2026):
+MEASUREMENTS (February 2026, sonar separation corrected December 2026):
 - Chassis visual: 260mm x 230mm x 60mm (L x W x H)
 - LiDAR:  9cm behind center, centered L/R, 20.5cm above ground
 - Camera: 1cm behind center, centered L/R, 17.5cm above ground
 - IMU:    2cm behind center, 7cm left, 9cm above ground
-- Sonar:  8cm forward, 7.5cm to each side, 9cm above ground
+- Sonar:  6cm forward, 7.5cm to each side, 9cm above ground
+- The line joining the sonars is 15cm ahead of the scanner center.
 - Sonar yaw: ±15° outward (~0.26 rad)
 -->
 <robot name="ugv02">
@@ -122,14 +123,13 @@ MEASUREMENTS (all in meters, measured February 2026):
   <!-- ===================================================================
   SONAR_LEFT_LINK - Front-left ultrasonic sensor (RCWL-1601)
 
-  Position: 8cm forward, 7.5cm left, 9cm above ground
+  Position: 6cm forward, 7.5cm left, 9cm above ground
   Angled 15° outward (~0.26 rad)
   =================================================================== -->
   <joint name="sonar_left_joint" type="fixed">
     <parent link="base_link"/>
     <child link="sonar_left_link"/>
-    <!-- x=0.08 (8cm forward), y=0.075 (7.5cm left), z=0.09 (9cm up) -->
-    <origin xyz="0.08 0.075 0.09" rpy="0 0 0.26"/>
+    <origin xyz="0.06 0.075 0.09" rpy="0 0 0.26"/>
   </joint>
 
   <link name="sonar_left_link">
@@ -145,14 +145,13 @@ MEASUREMENTS (all in meters, measured February 2026):
   <!-- ===================================================================
   SONAR_RIGHT_LINK - Front-right ultrasonic sensor (RCWL-1601)
 
-  Position: 8cm forward, 7.5cm right, 9cm above ground
+  Position: 6cm forward, 7.5cm right, 9cm above ground
   Angled 15° outward (~-0.26 rad)
   =================================================================== -->
   <joint name="sonar_right_joint" type="fixed">
     <parent link="base_link"/>
     <child link="sonar_right_link"/>
-    <!-- x=0.08 (8cm forward), y=-0.075 (7.5cm right), z=0.09 (9cm up) -->
-    <origin xyz="0.08 -0.075 0.09" rpy="0 0 -0.26"/>
+    <origin xyz="0.06 -0.075 0.09" rpy="0 0 -0.26"/>
   </joint>
 
   <link name="sonar_right_link">

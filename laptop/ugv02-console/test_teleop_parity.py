@@ -134,6 +134,25 @@ class StockParity(unittest.TestCase):
         # Frozen from e8a84c7 before moving the controller onto the Pi.
         self.assertEqual(zlib.crc32(b''.join(self.gui.frames)), 0x98bb7ef3)
 
+    def test_one_sided_pivots_with_configured_caps(self):
+        from dataclasses import replace
+        for limit, expected in ((.5, .30), (.25, .25)):
+            settings = replace(self.mod.PROTECTION, max_pivot_input=.15, max_motor_command=limit)
+            with patch.object(self.mod, 'PROTECTION', settings):
+                for key, left, right in [('Q', 0., expected), ('E', expected, 0.)]:
+                    commands = []
+                    for _ in range(35):
+                        self.tick(key)
+                        frame = json.loads(self.gui.frames[-1])
+                        commands.append((frame['L'], frame['R']))
+                    # The stock pivot ramp cycles. Check the entire held
+                    # input and its peak, independent of which tick ends it.
+                    for wheels, peak in zip(zip(*commands), (left, right)):
+                        self.assertGreaterEqual(min(wheels), 0.)
+                        self.assertEqual(max(wheels), peak)
+                    for _ in range(35):
+                        self.tick('IDLE')
+
     def test_nav2_only_steering_at_the_motor_writer(self):
         # Same inputs, different units. Check actual serial frames, including
         # the direction of the differential and the final protective stop.

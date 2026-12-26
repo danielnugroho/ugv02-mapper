@@ -8,10 +8,12 @@ import math
 import secrets
 
 from . import mission_motion
+from .hardware_profile import valid_mission_speed
 from .utils import constants as c
+from .rover_config import PROTECTION
 
-RADIO_TIMEOUT = 1.0
-NAV_TIMEOUT = 120.
+RADIO_TIMEOUT = PROTECTION.radio_timeout_s
+NAV_TIMEOUT = PROTECTION.nav2_goal_timeout_s
 ACTIVE = ('running', 'waiting', 'stopping', 'paused')
 FAILURES = ('pause', 'abort', 'skip')
 
@@ -34,7 +36,7 @@ def validate(plan):
         if not all(type(x) in (int, float) and abs(x) <= 1e6 and math.isfinite(x) for x in args):
             raise error
         v = args[0]
-        if ((op in ('W','P') and v < 0) or (op == 'S' and not 1e-6 <= v <= 1.)
+        if ((op in ('W','P') and v < 0) or (op == 'S' and not valid_mission_speed(v))
                 or (op == 'T' and abs(v) > 180)):
             raise error
         if op == 'R' and (not i or i != len(steps)-1 or v < 0 or int(v) != v or i*(1+v) > 2048):
@@ -56,7 +58,7 @@ class Supervisor:
         self.started = self.last_tick = self.origin = None
         self.retry = self.nav_sent = False
         self.after = self.deferred = None
-        self.speed = c.SPEED_FORWARD
+        self.speed = c.MISSION_SPEED_LIMIT
 
     @property
     def active(self):
@@ -173,7 +175,7 @@ class Supervisor:
             self.lap = 1
             self.last_failure = ''
             self.after = self.deferred = None
-            self.speed = c.SPEED_FORWARD
+            self.speed = c.MISSION_SPEED_LIMIT
             self.reset_step()
         elif action == 'retry':
             self.reset_step()
@@ -222,7 +224,7 @@ class Supervisor:
                 return
             self.index = 0
             self.lap += 1
-            self.speed = c.SPEED_FORWARD
+            self.speed = c.MISSION_SPEED_LIMIT
         else:
             self.index += 1
         self.reset_step()

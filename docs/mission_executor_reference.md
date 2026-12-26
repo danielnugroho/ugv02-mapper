@@ -1,6 +1,6 @@
 # UGV02 Mission Executor - Reference Guide
 
-> Reviewed against `mission_executor.py` and `utils/constants.py` on 2026-11-29.
+> Updated on 2026-12-26 for directional speed limits and approach behaviour.
 > Run missions from the **goals & missions** window of `ugvsession` (a shell
 > inside `ugv_brain`), see [operations.md](operations.md).
 
@@ -83,12 +83,20 @@ The path from inside the container will be:
 | **D** | `D:<meters>` | Drive forward (+) or backward (-) |
 | **T** | `T:<degrees>` | Turn right (+) or left (-). Uses arc turns, not pivot. |
 | **P** | `P:<seconds>` | Pause for N seconds (rover stationary) |
-| **S** | `S:<m/s>` | Set drive speed for subsequent D: commands (0 < S ≤ 1.0) |
+| **S** | `S:<m/s>` | Set a ceiling for subsequent straight drives (0.000001 ≤ S ≤ 1.0 m/s). |
 | **W** | `W:<seconds>` | Wait for ENTER keypress. W:0 = wait forever. |
 | **G** | `G:<x>, <y>[, <yaw>]` | Navigate to map coordinates via Nav2 (`/navigate_to_pose`). Optional yaw in degrees, bearing convention (+ = clockwise). Needs `ugv_slam_launch.py`. |
 | **R** | `R:<count>` | Repeat mission. R:3 = 3 more times (4 total). R:0 = infinite. **Must be last line.** |
 
-Comments start with `#`. Blank lines are ignored.
+Comments start with `#` and may follow a command on the same line.
+Blank lines are ignored. An invalid `S:` value stops the file loading
+so the next drive cannot silently use a faster speed.
+
+Each `D` step takes the lower of the requested speed and the active
+profile's forward or reverse speed. For example, a reverse limit of
+0.12 m/s still applies after `S:0.20`. During approach, the slow speed
+is an additional ceiling. With `S:0.05`, the rover never requests
+0.10 m/s on approach. An `S` step has no effect on `T` or `G`.
 
 ### Sign Conventions (Bearing Convention)
 
@@ -188,17 +196,20 @@ Compare closure after 5 loops vs 1 loop. Linear growth = normal dead-reckoning d
 
 ## Default Motion Parameters
 
-Values from `utils/constants.py` (shared with `wasd_teleop.py`):
+These are the [UGV02 Original profile](hardware_profiles.md) values.
+The terminal and managed executors share the same straight-drive rules.
+The optional terminal `drive_speed` parameter sets the initial ceiling
+for each pass. A later `S` replaces it within the profile limits.
 
 | Parameter | Value | Description |
 |-----------|-------|-------------|
-| Drive speed | 0.30 m/s | Straight line speed |
+| Forward / reverse | 0.30 / 0.30 m/s | Independent straight drive limits |
 | Arc forward | 0.15 m/s | Linear speed during turns (`ARC_LINEAR`) |
-| Arc angular | 0.10 rad/s | Rotational speed during turns |
+| Arc wheel offset | 0.10 m/s | Steering input during turns |
 | Drive tolerance | 3 cm | Stop within this distance of target |
 | Turn tolerance | 1.5° | Stop within this angle of target (`TURN_TOLERANCE_DEG`) |
-| Drive slow zone | 15 cm | Decelerate this far from target |
-| Turn slow zone | 90° | Decelerate this far from target angle (`TURN_SLOW_ZONE_DEG`; the code comment still says 10°) |
+| Drive slow zone | 15 cm | Limit requested speed to at most 0.10 m/s |
+| Turn slow zone | 90° | Begin the slow arc this far from the target angle |
 
 ## Writing Your Own Missions
 
@@ -218,4 +229,5 @@ D:-0.5          # Reverse 0.5m
 R:2             # Repeat 2 more times (3 total)
 ```
 
-Remember: `R:` must be the **last command** in the file. Drive speed resets to default at the start of each loop — any `S:` commands in the mission re-apply each iteration.
+`R:` must be the **last command** in the file. Each pass resets the speed
+ceiling and applies the script's `S` steps again.

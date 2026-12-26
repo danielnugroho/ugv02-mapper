@@ -1,13 +1,13 @@
 # UGV02 operator console
 
-**Updated 25 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
+**Updated 26 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
 
 Use **Monitor** for the live camera, SLAM map, two dashboards and control stick. The simulator opens on **Drive** with a sample image and simulated sensors. It runs without ROS or a connected rover.
 
 ## Run from a checkout
 
 Use Python 3.10+ on the workstation. From the repository root, open the
-source folder. If PyQt6 is already installed, run `python3 console.py`
+source folder. If PyQt6 and PyYAML are already installed, run `python3 console.py`
 there. Otherwise create an environment outside the checkout.
 
 ```bash
@@ -46,11 +46,28 @@ Open **Hardware** to [manage chassis profiles](../../docs/hardware_profiles.md).
 Simulation uses a local library. Drive mode uses the connected Pi and
 queues changes for the next launch. Live monitoring is read-only.
 Keep the source checkout together. The console links to the rover's
-`hardware_profile.py` and `ugv02_original.yaml`. The zipapp includes both.
+profile, configuration, robot description and stop-distance files. The
+zipapp bundles them. Simulated range rays start at the URDF joint origins,
+with the sonar line 15 cm ahead of the LiDAR centre. The laptop's copy of
+`ugv_dashboard` in `rover_params.yaml` supplies the UPS bus and address
+for the read-only host monitor.
+Edit [gui_params.yaml](gui_params.yaml) for laptop video warning and
+stop ages (250 and 1,000 ms by default), timing indicators, joystick
+dead zone, battery and side warnings, and simulator clearances.
+Restart the console or rebuild the zipapp after editing.
+
+**Hardware → Protection** shows the [active limits](../../docs/drive_controller.md#configuration-and-protection).
+The simulator reads the local rover file. The live console shows the
+Pi's stop distances, command and sensor deadlines, battery settings and
+motor limits alongside the laptop video ages. A dash means a report
+is missing or stale. Combined clearance flags still work with an older Pi.
 
 Open **Missions** in `ugvsession sim` to [edit and preview a route](../../docs/operator_console.md#plan-and-test-a-mission).
 Visual and Script views edit one local text file. The file stores radio-loss and
 failure behaviour. Supervised radio and pause on failure are the defaults.
+Straight drives follow the profile's forward and reverse speeds. Each
+`S` step limits later straight drives in the pass. The preview warns
+when a leg reaches a profile ceiling below the requested speed.
 
 In `ugvsession drive`, select **Missions** to see the editor or follow the
 uploaded plan. Choose **Mission control** for [live execution](../../docs/operator_console.md#run-a-managed-mission).
@@ -120,7 +137,7 @@ Manual mode reads the rover's installed `ugv_bringup.utils.constants` at launch.
 | A / D | +0.15 m/s | +0.10 / −0.10 m/s |
 | Q / E | 0 | +0.25 / −0.25 m/s |
 
-The original serial bridge handles all normal transitions at 20 Hz, with the installed linear and angular ramp limits of 0.50 m/s² and 0.30 rad/s². Its heading settings, wheel mixing and one-sided pivot logic are unchanged. The values above are requests. Measured odometry appears below the stick.
+By default, the serial bridge handles transitions at 20 Hz with linear and steering ramps of 0.50 and 0.30 m/s². Steering input is a per-wheel speed offset. The bridge retains the one-sided pivot. The values above are requests. Measured odometry appears below the stick.
 
 The terminal waits up to 0.6 s for another character because it cannot see a key release. The GUI sees the release directly. It maintains a held direction independently of keyboard repeat and requests zero on release. **Space**, **Esc**, **Stop motion**, a lock or a lost link bypass normal deceleration and clear the ramp on the next motor tick once the stop is detected. The rover continues checking clearance as the wheels ramp down.
 
@@ -150,12 +167,12 @@ Omit `--live` for the offline simulator. Its **Live monitor** button switches to
 ### What the tabs show
 
 - **Monitor** displays the RTSP camera, SLAM occupancy grid, laser hits projected with TF, measured odometry, map yaw, proximity, two batteries and host health. The heading dial uses ROS yaw, with zero along positive X. It is separate from magnetic heading. The map's offset is the difference between displayed XY coordinates in the map and odometry frames. It does not measure ground-truth position error.
-- **Sensors** shows detailed distances, chassis counters, IMU readings and feed ages. No recent velocity request is shown as a dash. The Pi publishes combined clearance flags and the controller status. The observed ROS request is separate from the manual console input. Side warnings use 0.35 m as a display cue. They do not change the rover's control logic.
+- **Sensors** shows detailed distances, chassis counters, IMU readings and feed ages. No recent velocity request is shown as a dash. The Pi publishes combined clearance flags and the controller status. The observed ROS request is separate from the manual console input. Side warnings use `side_warning_distance` in `gui_params.yaml` (0.35 m by default) for display only.
 - **Session** shows connection state, Pi diagnostics, [SLAM performance](../../docs/operator_console.md#slam-performance), detected ROS nodes and reconnect events. Detection of a node does not establish its lifecycle state. Time in the header is elapsed viewer time. In read-only mode, **Reconnect feeds** restarts the readers and camera. In manual mode it also reconnects to the existing bridge, with driving locked. It cannot start or upgrade a stopped bridge.
 
 ### Live data path
 
-The laptop needs Python 3.10+, PyQt6, OpenSSH and GStreamer 1.22+ or FFmpeg with H.264 support. The default target is `ugv02.local`, using the same `UGV_USER`, `UGV_HOST` and `UGV_REPO` settings as the existing launcher. SSH uses your known host and unlocked agent, in batch mode. No keys are bundled. If SSH is refused, run `ugvsession status` in your normal terminal to unlock the agent, then press **Reconnect feeds**. On a new boot the sensor launch must already be running. The read-only viewer never starts or stops ROS, Docker or the rover.
+The laptop needs Python 3.10+, PyQt6, PyYAML, OpenSSH and GStreamer 1.22+ or FFmpeg with H.264 support. The default target is `ugv02.local`, using the same `UGV_USER`, `UGV_HOST` and `UGV_REPO` settings as the existing launcher. SSH uses your known host and unlocked agent, in batch mode. No keys are bundled. If SSH is refused, run `ugvsession status` in your normal terminal to unlock the agent, then press **Reconnect feeds**. On a new boot the sensor launch must already be running. The read-only viewer never starts or stops ROS, Docker or the rover.
 
 1. `ros_reader.py` runs temporarily in the existing `ugv_brain` container via SSH. It subscribes to ROS 2 Jazzy telemetry, wheel and filtered odometry, IMU, proximity, clearance, scan, map and command topics. The local-to-rover subscriber avoids intermittent laptop DDS discovery. It sends snapshots at up to 5 Hz, plus the compressed occupancy grid on new messages. Scan projection uses the actual static laser transform and the available map or odometry transforms. The console avoids overlaying scans in the wrong frame.
 2. `host_reader.py` runs under the Pi login. It samples the existing `utilities/rover_health.sh`, Linux counters and the UPS monitor every two seconds. The INA219 calibration register read zero during the December test. The reader leaves it untouched and derives signed current from the shunt voltage using the 0.01 Ω shunt and computes signed watts. Negative is the observed shunt polarity. Charging direction has not been independently verified. Battery percentages are approximate linear estimates from 9.0 to 12.6 V.
@@ -272,7 +289,7 @@ app while parked before replacing any copy in use.
 
 ### Manual commands
 
-The stick chooses the same six profiles as [`wasd_teleop.py`](../../ugv_bot/src/ugv_bringup/ugv_bringup/wasd_teleop.py). The numbers below are **UGV02 Original** requests from [`constants.py`](../../ugv_bot/src/ugv_bringup/ugv_bringup/utils/constants.py). Some older comments in the teleop file still quote different values.
+The stick chooses the same six profiles as [`wasd_teleop.py`](../../ugv_bot/src/ugv_bringup/ugv_bringup/wasd_teleop.py). The numbers below are **UGV02 Original** requests from [`constants.py`](../../ugv_bot/src/ugv_bringup/ugv_bringup/utils/constants.py).
 
 | Keys | Direction on stick | Linear x | Steering offset |
 | --- | --- | --- | --- |

@@ -16,16 +16,15 @@ The "closure error" tells you how accurate your odometry + EKF fusion is:
 MOVEMENT STYLE:
 ===============
 Uses ARC TURNS matching the WASD teleop settings:
-  - Forward:  linear=0.3,  angular=0.0   (both wheels equal)
-  - Arc turn: linear=0.2,  angular=0.1   (outer wheel faster)
+  - Forward speed, arc speed and wheel offset default to the running profile.
 
 Arc turns keep both wheels rolling forward, avoiding motor brownout.
 
 SMOOTH MOTION:
 ==============
-This node uses two separate timers:
-  - Command publisher (20 Hz): Continuously publishes cmd_vel every 50ms
-  - State machine (10 Hz): Makes decisions, updates target velocities
+Both timers run at the configured controller rate.
+  - The command publisher sends cmd_vel every tick.
+  - The state machine updates the target velocities.
 
 This ensures the ESP32 receives a steady stream of motor commands with no
 gaps, matching the smooth behavior of wasd_teleop.
@@ -67,7 +66,9 @@ import time
 # in this file (14 lines total). Now imported from shared math_helpers.
 # Motion constants replace hardcoded 0.3/0.2/0.1 parameter defaults.
 from ugv_bringup.utils.math_helpers import yaw_from_quaternion, normalize_angle
+from ugv_bringup.rover_config import ROVER_PARAMS
 from ugv_bringup.utils.constants import (
+    CONTROL_PERIOD,
     SPEED_FORWARD,              # Default drive speed (was hardcoded 0.3)
     ARC_LINEAR,                 # Default arc forward speed (was hardcoded 0.2)
     ARC_ANGULAR,                # Default arc angular speed (was hardcoded 0.1)
@@ -82,8 +83,8 @@ class SquareTest(Node):
     Drives the rover in a square using arc turns (matching teleop).
     
     KEY DESIGN: Two separate timers for smooth motion.
-      - cmd_timer (20 Hz): Publishes target velocities every 50ms, always.
-      - state_timer (10 Hz): Decides what target velocities should be.
+      - cmd_timer publishes target velocities every tick.
+      - state_timer updates those targets.
     
     The cmd_timer never stops publishing. This keeps the ESP32 fed with
     a continuous stream of commands — no gaps, no jitter, smooth motion.
@@ -171,8 +172,9 @@ class SquareTest(Node):
         self.pause_until = 0.0
         self.next_state = ''
         
-        self.distance_tolerance = 0.02   # 2 cm
-        self.angle_tolerance = 0.035     # ~2 degrees
+        self.settings = ROVER_PARAMS['square_test']['ros__parameters']
+        self.distance_tolerance = self.settings['distance_tolerance_m']
+        self.angle_tolerance = self.settings['angle_tolerance_rad']
         
         self.corner_poses = []
         
@@ -180,13 +182,9 @@ class SquareTest(Node):
         # TWO TIMERS — the key to smooth motion
         # =====================================================================
         
-        # Timer 1: COMMAND PUBLISHER (20 Hz)
-        # Publishes cmd_vel every 50ms — never skips, never pauses.
-        self.cmd_timer = self.create_timer(0.05, self.publish_command)
-        
-        # Timer 2: STATE MACHINE (10 Hz)
-        # Decides what the target velocities should be.
-        self.state_timer = self.create_timer(0.05, self.state_machine)
+        # Publish and update targets on separate timers at the same rate.
+        self.cmd_timer = self.create_timer(CONTROL_PERIOD, self.publish_command)
+        self.state_timer = self.create_timer(CONTROL_PERIOD, self.state_machine)
         
         # =====================================================================
         # STARTUP MESSAGE
@@ -202,7 +200,7 @@ class SquareTest(Node):
         self.get_logger().info(f'  Straight run   : {self.straight_run:.2f} m (per segment)')
         self.get_logger().info(f'  Turn radius    : {self.turn_radius} m')
         self.get_logger().info(f'  Drive speed    : lin={self.drive_linear} m/s')
-        self.get_logger().info(f'  Arc speed      : lin={self.arc_linear}, ang={self.arc_angular} rad/s')
+        self.get_logger().info(f'  Arc speed      : lin={self.arc_linear}, offset={self.arc_angular} m/s')
         self.get_logger().info(f'  Turn direction : {direction}')
         self.get_logger().info(f'  Odometry source: {odom_src}')
         self.get_logger().info('')
@@ -227,12 +225,12 @@ class SquareTest(Node):
         self.raw_current_y = msg.pose.pose.position.y
     
     # =========================================================================
-    # COMMAND PUBLISHER — 20 Hz, runs independently, never stops
+    # COMMAND PUBLISHER
     # =========================================================================
     
     def publish_command(self):
         """
-        Publish current velocity targets at 20 Hz.
+        Publish current velocity targets at the controller rate.
         Always runs. Never skips. Keeps the ESP32 fed.
         """
         twist = Twist()
@@ -241,7 +239,7 @@ class SquareTest(Node):
         self.cmd_pub.publish(twist)
     
     # =========================================================================
-    # STATE MACHINE — 10 Hz, only updates velocity targets
+    # STATE MACHINE
     # =========================================================================
     
     def state_machine(self):
@@ -254,7 +252,7 @@ class SquareTest(Node):
         if self.state == 'WAITING':
             if self.got_odom:
                 self.get_logger().info('')
-                self.get_logger().info('Odometry received! Starting in 3 seconds...')
+                self.get_logger().info(f"Odometry received! Starting in {self.settings['countdown_s']:g} seconds...")
                 self.get_logger().info('Mark the starting position with tape!')
                 
                 self.start_x = self.current_x
@@ -271,7 +269,7 @@ class SquareTest(Node):
                     (self.current_x, self.current_y, self.current_yaw)
                 )
                 
-                self.pause_until = time.time() + 3.0
+                self.pause_until = time.time() + self.settings['countdown_s']
                 self.next_state = 'START_DRIVE'
                 self.state = 'PAUSING'
             return
@@ -321,7 +319,7 @@ class SquareTest(Node):
                     f'yaw={math.degrees(self.current_yaw):.1f} deg'
                 )
                 
-                self.pause_until = time.time() + 0.5
+                self.pause_until = time.time() + self.settings['settle_s']
                 self.next_state = 'START_TURN'
                 self.state = 'PAUSING'
             # Otherwise cmd_linear stays at drive_linear (already set)
@@ -369,12 +367,12 @@ class SquareTest(Node):
                 
                 if self.current_side >= self.total_sides:
                     # All done
-                    self.pause_until = time.time() + 1.0
+                    self.pause_until = time.time() + self.settings['finish_settle_s']
                     self.next_state = 'DONE'
                     self.state = 'PAUSING'
                 else:
                     # Next straight segment
-                    self.pause_until = time.time() + 0.5
+                    self.pause_until = time.time() + self.settings['settle_s']
                     self.next_state = 'START_DRIVE'
                     self.state = 'PAUSING'
             # Otherwise arc velocities stay as set (cmd_timer keeps publishing)

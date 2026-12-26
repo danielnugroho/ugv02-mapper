@@ -170,9 +170,9 @@ instead of starting a second one. To switch between SLAM and core, run
 ### Python console on the host
 
 The [operator console](../laptop/ugv02-console/README.md) runs on the
-workstation host with Python 3.10+ and PyQt6. From the repository root
+workstation host with Python 3.10+, PyQt6 and PyYAML. From the repository root
 on Ubuntu, install the dependencies and open the offline simulator.
-If your Python already has the version of PyQt6 in
+If your Python already has the packages listed in
 [requirements.txt](../laptop/ugv02-console/requirements.txt), you can
 skip the virtual environment and pip steps.
 

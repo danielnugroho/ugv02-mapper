@@ -60,6 +60,8 @@ from rclpy.time import Time
 # Now imported from its own module for reusability.
 # Battery and topic constants imported from shared constants.
 from ugv_bringup.drivers.ina219 import INA219
+from ugv_bringup.rover_config import DASHBOARD
+from ugv_bringup.stop_distances import STOPS
 from ugv_bringup.utils.constants import (
     BATTERY_3S_MIN_V,               # 9.0V â€” empty threshold
     BATTERY_3S_RANGE_V,             # 3.6V â€” voltage swing (empty to full)
@@ -142,7 +144,7 @@ class UGVDashboard(Node):
         # INA219 imported from ugv_bringup.drivers.ina219
         self.ina219_connected = False
         try:
-            self.ina = INA219(addr=0x41)
+            self.ina = INA219(i2c_bus=DASHBOARD['ina219_bus'], addr=DASHBOARD['ina219_address'])
             self.ina219_connected = True
         except Exception as e:
             self.get_logger().warn(f"INA219 not found: {e}")
@@ -398,8 +400,8 @@ def draw_screen(stdscr, node):
     temp = node.sys_data['cpu_temp']
     usage = node.sys_data['cpu_usage']
     
-    t_attr = curses.A_BLINK | curses.A_BOLD if temp > 75 else curses.A_NORMAL
-    u_attr = curses.A_BOLD if usage > 80 else curses.A_NORMAL
+    t_attr = curses.A_BLINK | curses.A_BOLD if temp > DASHBOARD['temperature_warning_c'] else curses.A_NORMAL
+    u_attr = curses.A_BOLD if usage > DASHBOARD['cpu_warning_pct'] else curses.A_NORMAL
 
     stdscr.addstr(3, 2, f"CPU Temp : {temp:.1f} C", t_attr)
     stdscr.addstr(4, 2, f"CPU Load : {usage:.1f} %", u_attr)
@@ -471,7 +473,7 @@ def draw_screen(stdscr, node):
         ch = node.power_data["chassis"]
         c_pct = ch["pct"]
         c_attr = curses.A_BOLD
-        if c_pct < 20: c_attr |= curses.A_BLINK | curses.A_REVERSE
+        if c_pct < DASHBOARD['battery_warning_pct']: c_attr |= curses.A_BLINK | curses.A_REVERSE
 
         stdscr.addstr(3, c2, "DRIVE (Motors)", curses.A_UNDERLINE)
         stdscr.addstr(4, c2, f"Volt : {ch['v']:.2f} V")
@@ -483,7 +485,7 @@ def draw_screen(stdscr, node):
         br = node.power_data["brain"]
         b_pct = br["pct"]
         b_attr = curses.A_BOLD
-        if b_pct < 20: b_attr |= curses.A_BLINK | curses.A_REVERSE
+        if b_pct < DASHBOARD['battery_warning_pct']: b_attr |= curses.A_BLINK | curses.A_REVERSE
         
         stdscr.addstr(9, c2, "BRAIN (Pi 5)", curses.A_UNDERLINE)
         stdscr.addstr(10, c2, f"Volt : {br['v']:.2f} V")
@@ -506,8 +508,8 @@ def draw_screen(stdscr, node):
         dl = node.sensor_data['dist_l']
         dr = node.sensor_data['dist_r']
         
-        dl_attr = curses.A_REVERSE | curses.A_BLINK if dl < 0.3 else curses.A_NORMAL
-        dr_attr = curses.A_REVERSE | curses.A_BLINK if dr < 0.3 else curses.A_NORMAL
+        dl_attr = curses.A_REVERSE | curses.A_BLINK if STOPS.sonar_blocked(dl) else curses.A_NORMAL
+        dr_attr = curses.A_REVERSE | curses.A_BLINK if STOPS.sonar_blocked(dr) else curses.A_NORMAL
         
         stdscr.addstr(8, c3, "Sonar Obstacle:", curses.A_UNDERLINE)
         stdscr.addstr(9, c3, f"Left : {dl:.2f}m", dl_attr)

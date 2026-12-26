@@ -19,6 +19,20 @@ APP = QApplication.instance() or QApplication([])
 
 
 class LiveTests(unittest.TestCase):
+    def test_read_only_ups_uses_configured_bus_and_address(self):
+        import shlex
+        from host_reader import battery
+        from rover_config import DASHBOARD
+        args = shlex.split(ssh_args('ugv02.local', 'host')[-1])
+        self.assertEqual(list(map(int, args[-2:])), [DASHBOARD['ina219_bus'], DASHBOARD['ina219_address']])
+        with patch('host_reader.smbus') as driver:
+            bus = driver.SMBus.return_value
+            bus.read_i2c_block_data.side_effect = [bytes.fromhex('5dc0'), bytes.fromhex('03e8')]
+            self.assertEqual(battery(3, 0x42), [12., 1., 12.])
+            driver.SMBus.assert_called_once_with(3)
+            self.assertTrue(all(call.args[0] == 0x42 for call in bus.read_i2c_block_data.call_args_list))
+            bus.close.assert_called_once()
+
     def test_pack_units(self):
         self.assertAlmostEqual(chassis('{"v":1217}')['v'],12.17)
         self.assertAlmostEqual(chassis('{"v":12.17}')['v'],12.17)

@@ -69,6 +69,15 @@ class Documents(unittest.TestCase):
 
 
 class Geometry(unittest.TestCase):
+    def test_speed_ceiling_and_directional_preview(self):
+        p = sim.ORIGINAL._replace(speed_forward=.15, speed_reverse=.12)
+        plan = Preview('D:-1\nS:.30\nD:1\nD:-1\nS:.05\nD:1', profile=p)
+        self.assertEqual([line for line, _ in plan.warnings], [3, 4])
+        self.assertEqual(plan.visits[0].parts, Preview('S:.12\nD:-1', profile=p).visits[1].parts)
+        self.assertAlmostEqual(plan.visits[0].parts[0].seconds, plan.visits[3].parts[0].seconds)
+        tail = plan.visits[-1].parts[-1]
+        self.assertAlmostEqual(abs(tail.distance) / tail.seconds, .05)
+
     def test_forward_arc_and_reverse(self):
         p = Preview('D:-1\nT:90\nD:1')
         r = sim.TURN_SLOW_LINEAR / sim.TURN_SLOW_ANGULAR
