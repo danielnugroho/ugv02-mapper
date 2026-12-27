@@ -391,10 +391,16 @@ plan cuts a corner too closely, Explore can stop beside the turn first,
 check a fresh map and then approach the frontier.
 
 **When can the rover reverse?** Watch for **Backing up straight**.
-If Nav2 requests recovery, or no checked approach to a viewpoint works,
-Explore can back straight up once. The default is 30 cm at up to 0.15 m/s.
-It checks the whole strip behind the rover on known floor and monitors
-clearance throughout. It stops, waits for a fresh map and chooses again.
+Explore can back up once for Nav2 recovery, when no checked approach
+works, or after two consecutive **Mapped clearance ahead lost** stops.
+After the second stop it waits for standstill and a fresh map. If the
+floor ahead has cleared, it plans again without reversing.
+
+The default backup is 30 cm straight at up to 0.15 m/s. For both the
+backup and the 7 cm check ahead, the Pi measures clearance along the
+rover centre's path. The original rover still needs 30 cm of mapped
+free space on every side. The Pi checks the strip before and during
+reverse, then stops and waits for a fresh map before choosing again.
 A backup never counts as an arrival. Another backup requires a confirmed
 forward arrival or your explicit resume. A front or rear sensor stop
 always pauses Explore. Keep the area behind the rover clear.
@@ -417,7 +423,7 @@ A **Paused** run always needs your decision.
 |---|---|
 | **Unmapped nearby** | Inspect the area. If clear, use manual control to observe the missing patch from another position. If the original start is still unmapped, abort the paused run and start **Explore** again on known floor. SLAM keeps running. |
 | **No accessible frontier viewpoint** | Inspect the boundary and map. Try observing it from a different position under manual control. |
-| **No clear mapped space for a straight backup** | Some of the required strip behind the rover is occupied, uncertain or unknown. Inspect it before repositioning. |
+| **No clear mapped space for a straight backup** | The strip lacks mapped clearance or the endpoint lacks a clear way out. Inspect the rear area before repositioning. |
 | **No forward approach after backup** | The new position still offers no usable forward approach. Check the area and consider manual control. |
 | **Low clearance** | Check for obstacles or uncertain cells near the rover. Both directions require the same clearance. |
 | **Straight backup no longer clear or on course** | Inspect the rear area and check map alignment. The rover stopped during the backup. |

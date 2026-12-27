@@ -118,8 +118,9 @@ class MissionDock(QWidget):
             prompt = ('Start a new survey' if action == 'explore' else 'Resume from this position')
             if not self.ask('Allow supervised exploration?',
                             f'{prompt} on {self.ui.host}? Nav2 can change route as it drives to each viewpoint. '
-                            'For recovery or when no forward approach works, the rover may reverse '
-                            'a short distance in a straight line. Keep the area behind it clear.\n\n'
+                            'The rover may reverse a short distance in a straight line for Nav2 recovery, '
+                            'when no approach works or after two stops for low mapped clearance ahead. '
+                            'Keep the area behind it clear.\n\n'
                             'After stopping, the rover may replan and move again automatically. '
                             'Use Pause to keep it stopped.\n\n'
                             'This replaces any uploaded plan. Your editor draft stays on the laptop. '

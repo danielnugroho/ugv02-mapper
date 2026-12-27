@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from ugv_bringup.exploration import Survey, checked_leg, clear_prefix
+from ugv_bringup.exploration import Survey, along_heading, checked_leg, clear_prefix
 from ugv_bringup.frontiers import SETTINGS, Preview, detect
 
 
@@ -16,6 +16,13 @@ def sample(rows, resolution=.1, origin=(0., 0., 0.)):
 
 HALL = ['?'*4 + '.'*33 + '?'*4]*17
 POSE = (2.05, .85, 0.)
+
+
+def corner_grid(mark='#', yaw=0.):
+    # A single obstacle corner at (1, 1) in the grid's local coordinates.
+    rows = ['.'*44]*42 + ['?'*44]*2
+    rows[19] = '.'*20 + mark + '.'*23
+    return sample(rows, .05, (-.4, -.7, yaw))
 
 
 class DetectionTests(unittest.TestCase):
@@ -117,6 +124,36 @@ class DetectionTests(unittest.TestCase):
         self.assertTrue(view.clear(a) and view.clear(b))
         self.assertFalse(view.segment_clear(a, b))
         self.assertFalse(view.segment_clear(b, a))
+
+    def test_backup_uses_line_to_cell_distance_on_rotated_grids(self):
+        # The closest cell corners are 29.15 cm apart, but the actual
+        # centre line stays 34.28 cm from the obstacle.
+        for yaw in (0., .5, pi/2):
+            x, y = 1.0184, 1.39625
+            pose = (x*cos(yaw)-y*sin(yaw)-.4, x*sin(yaw)+y*cos(yaw)-.7, yaw+.481)
+            target = along_heading(pose, -.3)
+            grid = corner_grid(yaw=yaw)
+            view = detect(grid, pose, automatic=True)
+            self.assertFalse(view.segment_clear(pose, target))
+            self.assertTrue(view.line_clear(pose, target))
+            self.assertTrue(view.line_clear(target, pose))
+            wider = detect(grid, pose, SETTINGS.for_radius(.23), automatic=True)
+            self.assertFalse(wider.line_clear(pose, target))
+
+    def test_backup_checks_interior_endpoints_and_map_edges(self):
+        for mark in ('#', '?', '~'):
+            view = detect(corner_grid(mark), (.2, .7, 0.), automatic=True)
+            for gap, allowed in ((.2999, False), (.3001, True)):
+                # The obstacle is closest halfway down the diagonal.
+                x, y = .6-gap*cos(pi/4), .3+gap*sin(pi/4)
+                a, b = (x-.1, y-.1), (x+.1, y+.1)
+                self.assertTrue(view.line_clear(a, a) and view.line_clear(b, b))
+                self.assertEqual(view.line_clear(a, b), allowed)
+                self.assertEqual(view.line_clear(b, a), allowed)
+            self.assertFalse(view.line_clear((.6, .8), (.6, .5999)))
+            self.assertFalse(view.line_clear((.6, .5999), (.6, .5999)))
+            self.assertFalse(view.line_clear((.2, .7), (-.1001, .7)))
+            self.assertFalse(view.line_clear((.2, .7), (-.5, .7)))
 
     def test_corner_stop_only_when_both_sides_of_the_bend_are_clear(self):
         rows = ['.'*35+'#'*4]*18 + ['#'*17+'.'*18+'#'*4]*14 + ['?'*39]*3
@@ -432,6 +469,50 @@ class SurveyTests(unittest.TestCase):
         self.io.map_pose.return_value = (1.05, .74, pi/2)
         self.assertEqual(self.s.tick(self.io, 11.6)[0], 'next')
 
+    def test_backup_crosses_cell_corner_but_checks_actual_pose(self):
+        pose = (.6184, .69625, .481)
+        view = detect(corner_grid(), pose, automatic=True)
+        self.s = Survey(pose)
+        self.s.begin(10.)
+        self.s.backup_requested = True
+        self.io.map_pose.return_value = pose
+        self.io.explorer.latest = (11., view)
+        self.assertIsNone(self.s.tick(self.io, 11.))
+        self.io.back_up.assert_called_once_with(.3, .15)
+        x, y = along_heading(pose, -.22)
+        self.assertFalse(view.clear((x, y)))
+        self.io.map_pose.return_value = (x, y, pose[2])
+        self.assertIsNone(self.s.tick(self.io, 11.1))
+        # A 5 cm lateral slip is within the alignment limit but would
+        # bring the real centre within 30 cm of the occupied corner.
+        self.io.map_pose.return_value = (x+.05*sin(pose[2]), y-.05*cos(pose[2]), pose[2])
+        self.assertIn('no longer clear', self.s.tick(self.io, 11.2)[1])
+
+    def test_forward_lookahead_after_backup_keeps_a_checked_link_to_home(self):
+        start = (.6184, .69625, .481)
+        pose = (*along_heading(start, -.3), start[2])
+        self.s = Survey(start)
+        self.s.begin(10.)
+        self.s.backed_up = True
+        view = detect(corner_grid(), pose, automatic=True)
+        self.goal, = view.goals
+        self.io.explorer.latest = (11., view)
+        self.io.map_pose.return_value = pose
+        self.io.planned = (pose[:2], self.goal)
+        self.start_leg()
+        self.assertFalse(view.segment_clear(pose, along_heading(pose, .07)))
+        for cm in (0, 5, 7, 9, 10):
+            p = (*along_heading(pose, cm/100), pose[2])
+            self.io.map_pose.return_value = p
+            # Simulate fresh grids even while crossing the clipped square.
+            view = detect(corner_grid(), self.s.anchor, automatic=True)
+            self.io.explorer.latest = (12., view)
+            self.assertIsNone(self.s.tick(self.io, 12.))
+            self.assertEqual(view.clear(p), cm not in (7, 9))
+            self.assertTrue(view.clear(self.s.anchor) and view.clear(self.s.home))
+        self.assertEqual(self.s.anchor, p)
+        self.io.back_up.assert_not_called()
+
     def test_misaligned_plan_is_not_a_reason_to_reverse(self):
         self.io.planned = self.path[6:]
         self.assertIsNone(self.s.tick(self.io, 11.))
@@ -483,6 +564,15 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(state, 'next')
         self.assertIn('clearance ahead', reason)
         self.io.back_up.assert_not_called()
+
+    def test_ahead_stops_must_be_consecutive_and_respect_replan_limit(self):
+        self.s.replan('Mapped clearance ahead lost', ahead=True)
+        self.s.replan('Exploration target no longer clear')
+        self.assertEqual(self.s.ahead_stops, 0)
+        self.s.replan('Mapped clearance ahead lost', ahead=True)
+        self.assertEqual(self.s.replan('Mapped clearance ahead lost', ahead=True)[0], 'paused')
+        self.s.begin(12., resume=True)
+        self.assertEqual((self.s.replans, self.s.ahead_stops), (0, 0))
 
     def test_replanning_is_bounded_and_preserves_coverage(self):
         self.s.legs, self.s.stalled, self.s.area = 2, 2, self.view.area

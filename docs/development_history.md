@@ -578,3 +578,19 @@ no previous ROS setup).
   In an isolated open-floor test Nav2 completed the 152° turn with forward
   wheel commands. Clearance, exit, one-sided pivot and straight backup
   checks are unchanged. Physical testing of the new selection is pending.
+
+### 2026-12-27 — Check short Explore movements past grid corners
+
+- A 158° approach ended when the 7 cm forward check left only 27 cm of
+  mapped clearance. Explore kept retrying the turn. No backup ran. In
+  replay, a 5 cm grid square would have blocked the backup because one
+  corner was 29.2 cm from an obstacle. The proposed centre line stayed
+  34.3 cm from that obstacle and at least 33.2 cm from all obstacles.
+- [Explore](drive_controller.md#straight-backup-during-exploration) now
+  checks the actual line for the forward lookahead and straight backup.
+  After two consecutive mapped stops ahead it can use the existing
+  single backup if a fresh map still shows the blockage. The 30 cm
+  clearance, exit check, replan limit and protective stops still apply.
+- All seven recorded retry maps passed the backup check. In an isolated
+  Jazzy simulation the rover stopped twice, backed up once, turned and
+  reached the frontier. Physical verification is pending.

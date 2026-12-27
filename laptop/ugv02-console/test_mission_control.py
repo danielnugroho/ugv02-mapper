@@ -61,6 +61,7 @@ class LiveMission(unittest.TestCase):
         with patch.object(d, 'ask', return_value=False) as ask:
             d.buttons['explore'].click()
             self.assertIn('may reverse', ask.call_args.args[1])
+            self.assertIn('two stops', ask.call_args.args[1])
             self.assertIn('a short distance in a straight line', ask.call_args.args[1])
             self.assertIn('replan and move again automatically', ask.call_args.args[1])
         self.assertNotIn('explore',[p['action'] for p in self.raw])

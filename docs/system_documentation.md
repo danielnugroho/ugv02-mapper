@@ -662,8 +662,10 @@ confirmation, the supervisor checks short approaches, mapped clearance
 and a route to the original start. It sends each forward destination to
 the same Nav2 navigator as a `G` goal. The Pi verifies each
 [arrival in the SLAM map](drive_controller.md#arrival-in-the-slam-map)
-after standstill. Recovery or lack of a forward approach can trigger a
-single checked straight backup, followed by a fresh survey. A lost link
+after standstill. Nav2 recovery, lack of a usable approach or two
+consecutive stops for lost mapped clearance ahead can trigger a
+[single checked straight backup](drive_controller.md#straight-backup-during-exploration),
+followed by a fresh survey. A lost link
 or protective stop pauses exploration until the operator intervenes.
 
 ---

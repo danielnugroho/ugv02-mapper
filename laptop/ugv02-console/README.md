@@ -77,6 +77,8 @@ The Pi checks for 30 cm of mapped clearance around the original rover's
 centre and a way out. It favours new ground and gentler starts. Nav2 can
 replan as it drives to each viewpoint, as for a `G` goal. **Backing up
 straight** means a short recovery (30 cm at up to 0.15 m/s by default).
+After two consecutive stops for lost mapped clearance ahead, the Pi can
+also request this backup if the next map still shows the approach blocked.
 Watch behind the rover throughout the run. After a backup the rover
 stops and chooses again. **Checking arrival on a fresh map** means the Pi
 is verifying the settled SLAM position before counting a forward leg.

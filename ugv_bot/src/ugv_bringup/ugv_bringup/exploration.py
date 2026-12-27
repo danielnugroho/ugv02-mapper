@@ -24,6 +24,10 @@ def along_heading(pose, distance):
     return x + distance*cos(yaw), y + distance*sin(yaw)
 
 
+def clear_ahead(view, pose):
+    return view.line_clear(pose, along_heading(pose, SETTINGS.path_deviation))
+
+
 def initial_turn(pose, leg):
     """Prefer gentler starts when ranking goals. Nav2 handles turns of any size."""
     x, y = next((p for p in leg if dist(pose[:2], p) >= HARDWARE.min_lookahead_dist), leg[-1])
@@ -67,7 +71,7 @@ class Survey:
     """One confirmed survey. A pause discards the goal, never the original exit."""
     def __init__(self, start):
         self.home = start[:2]
-        self.legs = self.stalled = self.replans = 0
+        self.legs = self.stalled = self.replans = self.ahead_stops = 0
         self.area = None
         self.arrival = ()
         self.visited = []
@@ -79,9 +83,10 @@ class Survey:
     def begin(self, now, resume=False):
         if resume:
             self.stalled, self.area, self.arrival = 0, None, ()
-            self.replans = 0
+            self.replans = self.ahead_stops = 0
             self.backup_requested = self.backed_up = False
         self.since = now
+        self.anchor = None
         self.leg, self.target = (), None
         self.reverse = False
         self.plans = []
@@ -91,11 +96,12 @@ class Survey:
         prefix = f'Replan {self.replans}/{SETTINGS.max_replans} · ' if self.replans else ''
         return dict(legs=self.legs, detail=prefix+self.detail, target=self.leg[-1] if self.leg else None)
 
-    def replan(self, reason):
+    def replan(self, reason, *, ahead=False):
         """Brake and reassess on a fresh map without counting a leg."""
         if self.replans >= SETTINGS.max_replans:
             return 'paused', reason + ('. Replan limit reached' if self.replans else '')
         self.replans += 1
+        self.ahead_stops = self.ahead_stops+1 if ahead else 0
         return 'next', f'{reason}. Replanning {self.replans}/{SETTINGS.max_replans}'
 
     def tick(self, io, now):
@@ -115,7 +121,7 @@ class Survey:
         stamp, view = latest
         if not 0 <= now-stamp < SETTINGS.map_timeout_s:
             return 'paused', 'Exploration map stale'
-        if view.message or not view.clear(pose) or not view.clear(self.home):
+        if view.message or not view.clear(self.home) or not self.connected(view, pose):
             return 'paused', view.message or 'Clear route back to start lost'
         if self.leg:
             return self.follow(io, pose, view, now)
@@ -131,7 +137,7 @@ class Survey:
                 return self.replan('Exploration target no longer clear')
             if dist(pose[:2], target) > HARDWARE.xy_goal_tolerance + view.geometry[2]:
                 return 'paused', 'Exploration leg ended short of its target'
-            self.replans = 0
+            self.replans = self.ahead_stops = 0
             self.backed_up = False
             self.legs += 1
             self.visited.append(target)
@@ -156,6 +162,10 @@ class Survey:
             return 'paused', 'No accessible frontier viewpoint'
         if self.backup_requested:
             return self.start_backup(io, pose, view, now)
+        if self.ahead_stops >= 2 and not self.backed_up:
+            self.ahead_stops = 0
+            if not clear_ahead(view, pose):
+                return self.start_backup(io, pose, view, now)
         if len(self.plans) < 3:
             for goal in view.goals:
                 if any(dist(goal, old) < SETTINGS.frontier_min_distance for old, _ in self.plans):
@@ -194,13 +204,25 @@ class Survey:
     def near_previous(self, point):
         return any(dist(point, old) < SETTINGS.frontier_min_distance for old in self.visited)
 
+    def connected(self, view, pose):
+        """Keep a checked link to the exit while passing a clipped cell corner."""
+        if not self.reverse and view.clear(pose):
+            self.anchor = pose
+            return True
+        if not self.leg or not self.anchor or not view.clear(self.anchor):
+            return False
+        # follow() checks the full reverse line. Forward travel must regain
+        # a fully clear cell within one lookahead of the last one.
+        return self.reverse or (dist(self.anchor[:2], pose[:2]) <= SETTINGS.path_deviation
+                                and view.line_clear(self.anchor, pose))
+
     def start_backup(self, io, pose, view, now):
         """Only from rest, once between confirmed forward arrivals."""
         self.backup_requested = False
         if self.backed_up:
             return 'paused', 'No forward approach after backup. Check the area.'
         end = along_heading(pose, -SETTINGS.backup_distance)
-        if not view.segment_clear(pose, end):
+        if not view.clear(end) or not view.line_clear(pose, end):
             return 'paused', 'No clear mapped space for a straight backup'
         if not io.back_up(SETTINGS.backup_distance, SETTINGS.reverse_limit(HARDWARE)):
             return 'paused', 'Nav2 backup unavailable'
@@ -218,9 +240,10 @@ class Survey:
             # would actually take us. SLAM can disagree with Nav2's odometry.
             remaining = max(0., SETTINGS.backup_distance - dist(start, pose[:2]))
             end = along_heading(pose, -remaining)
-            if (dist(end, target) > SETTINGS.path_deviation
-                    or not view.segment_clear(start, target)
-                    or not view.segment_clear(pose, end)):
+            if (dist(end, target) > SETTINGS.path_deviation or not view.clear(target)
+                    or not view.line_clear(start, target)
+                    or not view.line_clear(start, pose)
+                    or not view.line_clear(pose, end)):
                 return 'paused', 'Straight backup no longer clear or on course'
             if io.result == 'success' or not remaining:
                 return 'next', 'Stopping to reassess after backup'
@@ -240,5 +263,5 @@ class Survey:
             return self.replan('Exploration leg range reached')
         # The path can change every second. Guard the actual direction of
         # travel on every motor tick, independent of the original preview.
-        if io.moving_forward and not view.segment_clear(pose, along_heading(pose, SETTINGS.path_deviation)):
-            return self.replan('Mapped clearance ahead lost')
+        if io.moving_forward and not clear_ahead(view, pose):
+            return self.replan('Mapped clearance ahead lost', ahead=True)

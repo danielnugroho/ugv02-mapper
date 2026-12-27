@@ -63,6 +63,8 @@ class Preview:
     reachable: bytes = b''
     area: float = 0.
     pose: tuple = ()
+    known: bytes = b''
+    clearance: float = 0.
 
     def grid_point(self, point):
         _, _, res, ox, oy, yaw = self.geometry
@@ -72,6 +74,29 @@ class Preview:
     def clear(self, point):
         """Every reachable cell already has the required clearance on all sides."""
         return self.segment_clear(point, point)
+
+    def line_clear(self, start, end):
+        """Check a short motion directly against the edges of non-free cells."""
+        if not self.known or not self.reachable:
+            return False
+        if self.segment_clear(start, end):
+            return True  # Even the corners of every crossed cell have room.
+        w, h, res = self.geometry[:3]
+        x, y = self.grid_point(start)
+        a, b = self.grid_point(end)
+        r = self.clearance/res
+        left, right = floor(min(x, a)-r), ceil(max(x, a)+r)
+        bottom, top = floor(min(y, b)-r), ceil(max(y, b)+r)
+        if left < 0 or bottom < 0 or right > w or top > h:
+            return False
+        for j in range(bottom, top):
+            row = (j+1)*(w+2)+1  # known includes a one-cell closed border.
+            index = self.known.find(0, row+left, row+right)
+            while index >= 0:
+                if near_cell(x-(index-row), y-j, a-x, b-y, r):
+                    return False
+                index = self.known.find(0, index+1, row+right)
+        return True
 
     def segment_clear(self, start, end):
         """Walk every cell crossed by a line, even if it clips just a corner."""
@@ -97,6 +122,26 @@ class Preview:
                 y += sy
                 dy += 1
         return False
+
+
+def near_cell(x, y, dx, dy, radius):
+    """Does a segment come strictly within radius of the unit square at (0, 0)?"""
+    # The minimum is at an endpoint, an edge crossing or the projection
+    # of a corner onto the line. Include both ends even for a stationary pose.
+    times = [0., 1.]
+    if dx:
+        times.extend((-x/dx, (1-x)/dx))
+    if dy:
+        times.extend((-y/dy, (1-y)/dy))
+    length2 = dx*dx + dy*dy
+    if length2:
+        times.extend(((i-x)*dx + (j-y)*dy)/length2 for i in (0, 1) for j in (0, 1))
+    for t in times:
+        if 0 <= t <= 1:
+            u, v = x+t*dx, y+t*dy
+            if hypot(max(-u, 0., u-1), max(-v, 0., v-1)) < radius:
+                return True
+    return False
 
 
 def clusters(cells, offsets, minimum):
@@ -253,5 +298,6 @@ def detect(grid, pose, settings=SETTINGS, automatic=False):
     result = Preview(edges, tuple(goals))
     if automatic:
         return replace(result, geometry=grid[:6], reachable=bytes(int(n >= 0) for n in steps),
-                       area=(w*h-data.count(UNKNOWN))*res**2, pose=pose)
+                       area=(w*h-data.count(UNKNOWN))*res**2, pose=pose,
+                       known=bytes(known), clearance=margin)
     return result

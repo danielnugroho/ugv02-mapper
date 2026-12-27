@@ -341,11 +341,23 @@ battery, sonar and LiDAR protections apply throughout.
 
 The Pi uses the larger of `travel_clearance` and the sum of body radius,
 `path_deviation` and `body_margin`. The original profile requires
-18 + 7 + 5 = 30 cm. The check uses the nearest edges of grid cells and
-rounds the radius up to whole cells. A diagonal corridor no longer has to
-fit the corners of a square. A larger chassis can still require more room.
-Connectivity is a map check. It cannot guarantee turning room or an exit
-if the physical environment changes.
+18 + 7 + 5 = 30 cm. A larger chassis can require more room. Frontier
+selection, route checks and stopping points use whole grid cells with
+the radius rounded up. Connectivity cannot guarantee turning room or
+an exit if the physical environment changes.
+
+For the short forward check (7 cm by default) and the straight backup,
+the Pi first checks those same cells. If a cell corner fails, it measures
+the minimum distance from the full line traced by the rover centre to
+the edges and corners of occupied, uncertain and unknown cells. The
+same 30 cm minimum applies along the line and at both ends. The strip
+must stay inside the map.
+
+During forward travel the Pi can cross a clipped corner only while a
+clear line links the live SLAM position to the last fully clear cell
+within `path_deviation`. During a backup it checks the line back to the
+approved backup start. In both cases that position must remain connected
+to the original survey start on each new map.
 
 Forward motion uses Nav2's progress checker (30 cm in 10 s) and the same
 `protection.nav2_goal_timeout_s` as `G` (120 s). A normal route update
@@ -365,7 +377,7 @@ leg or marking the endpoint as visited.
 
 #### Straight backup during exploration
 
-There are two ways to request one backup.
+Explore can request one straight backup in three situations.
 
 - Nav2 requests reverse during recovery. The bridge withholds the tree's
   ordinary 50 cm backup command. It requires [recovery feedback](https://github.com/ros-navigation/navigation2/blob/jazzy/nav2_bt_navigator/src/navigators/navigate_to_pose.cpp)
@@ -375,8 +387,14 @@ There are two ways to request one backup.
 - At rest, Explore has a frontier viewpoint but no usable forward approach
   after comparing plans. If the map has no qualifying edges the run ends.
   If it has edges but no accessible viewpoint the rover pauses.
+- Two consecutive stops for **Mapped clearance ahead lost** each consume
+  a replan. After the second, Explore waits for cancellation, standstill,
+  settling and a fresh map and pose. If the floor ahead is still blocked,
+  it checks for a backup. If the floor cleared, it plans normally. Other
+  replan causes break the sequence. The replan limit still applies, so a
+  value below two disables this trigger. Sensor stops always pause the run.
 
-In both cases the Pi projects a straight segment behind the current SLAM
+For each request the Pi projects a straight segment behind the current SLAM
 pose. The entire strip must be mapped free with the same radial clearance
 and connection to the start. The bridge sends its own
 [BackUp](https://api.nav2.org/actions/jazzy/backup.html) action. Only
@@ -467,6 +485,7 @@ python3 -B test/mission_nav2_smoke.py --explore-replan
 python3 -B test/mission_nav2_smoke.py --explore-corridor
 python3 -B test/mission_nav2_smoke.py --explore-bend
 python3 -B test/mission_nav2_smoke.py --explore-recovery
+python3 -B test/mission_nav2_smoke.py --explore-clearance
 python3 -B test/mission_nav2_smoke.py --explore-blocked-strip
 python3 -B test/mission_nav2_smoke.py --explore-reverse
 python3 -B test/mission_nav2_smoke.py --explore-correction
@@ -508,6 +527,8 @@ forward wheel commands. `--explore-corridor` uses a diagonal 90 cm passage.
 updates the path under the same goal. `--explore-correction` shifts
 `map → odom` by 12 cm and checks the settled target error.
 
+`--explore-clearance` checks two consecutive stops for low mapped clearance
+ahead, one straight backup past a grid corner and a forward arrival.
 `--explore-recovery` forces Nav2 recovery and checks for a fresh map
 before and after straight reverse. `--explore-blocked-strip` changes the
 map while stopped to veto the backup. In `--explore-reverse` an uncertain

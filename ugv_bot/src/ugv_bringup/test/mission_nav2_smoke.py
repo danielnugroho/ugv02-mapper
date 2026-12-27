@@ -47,6 +47,7 @@ def main():
     block_rear = '--explore-rear' in sys.argv
     interrupt = '--explore-takeover' in sys.argv
     correction = '--explore-correction' in sys.argv
+    clearance = '--explore-clearance' in sys.argv
     reverse = '--explore-reverse' in sys.argv
     corridor = '--explore-corridor' in sys.argv
     bend = '--explore-bend' in sys.argv
@@ -119,6 +120,10 @@ def main():
     x = y = 0.
     map_shift = 0.
     yaw = .25 if reverse else 0.  # Even off-axis, the backup must stay straight.
+    if clearance:
+        # Reproduce the angle and sub-cell offsets at the apartment stop.
+        yaw = .481
+        floor.info.origin.position.x, floor.info.origin.position.y = -4.0184, -3.99625
     if corridor:
         yaw = math.pi/4
     if turn:
@@ -149,7 +154,7 @@ def main():
                 assert -SETTINGS.reverse_limit(HARDWARE) - .001 <= v <= 0., (cmd, x, yaw)
                 assert max(cmd['L'], cmd['R']) <= 0., cmd
             if survey and v < 0:
-                assert (reverse or explore_recovery) and not block_strip
+                assert (reverse or explore_recovery or clearance) and not block_strip
                 assert w == 0 and v >= -SETTINGS.reverse_limit(HARDWARE) - .001, cmd
                 assert bridge.mission.kind == 'backup'
                 assert bridge.mission.supervisor.survey.reverse
@@ -167,12 +172,15 @@ def main():
             yaw += w*dt
             supervisor = bridge.mission.supervisor
             g = bridge.gate
-            if explore_recovery and supervisor.survey:
+            if (explore_recovery or clearance) and supervisor.survey:
                 run = supervisor.survey
-                if run.backup_requested and not g.armed and not v and not w:
+                if (run.backup_requested or run.ahead_stops == 2) and not g.armed and not v and not w:
                     recovery_stop = recovery_stop or now
                 if run.reverse and v:
                     assert recovery_stop and bridge.mission.explorer.latest[0] >= run.since > recovery_stop
+                    if clearance:
+                        assert run.replans == 2 and yaw == .481 and not backup_stop
+                        assert not bridge.mission.explorer.latest[1].segment_clear(*run.leg)
                 if backup_end and not g.armed and not v and not w:
                     backup_stop = backup_stop or now
                 if backup_end and v > 0:
@@ -207,9 +215,15 @@ def main():
                     else:
                         floor.data = [-1 if i >= 116 else 0 for j in range(160) for i in range(160)]
                         floor.data[80*160+102] = 50
+                elif clearance:
+                    # The goal is behind us. The forward arc is blocked,
+                    # but a straight backup clears the rear-right corner.
+                    if supervisor.survey and supervisor.survey.arrival and not supervisor.survey.leg:
+                        revealed = True
+                    floor.data = [-1 if not revealed and i < 44 else 0 for j in range(160) for i in range(160)]
+                    floor.data[80*160+87] = floor.data[71*160+80] = 100
                 elif reverse:
-                    # An uncertain cell leaves too little clear approach for a
-                    # goal. A frontier behind the rover is now a valid goal.
+                    # Too little clear approach for a minimum-length goal.
                     if backup_end and not g.armed and not v and not w:
                         revealed = True
                     floor.data = [-1 if not revealed and i >= 116 else 0 for j in range(160) for i in range(160)]
@@ -282,7 +296,7 @@ def main():
             if status['switching']:
                 assert not g.armed and not g.ramp_direction
             elif survey and status['mode'] == 'mission':
-                if not (reverse or explore_recovery):
+                if not (reverse or explore_recovery or clearance):
                     assert 'drive/behavior' not in seen
                     assert v >= 0
                 if partial and supervisor.nav_sent:
@@ -340,9 +354,14 @@ def main():
                         assert status['survey']['legs'] == 1 and seen == {'drive/nav2'}, status
                         print('PASS shortened leg, standstill and fresh map before reassessment.')
                         return
-                    if reverse or explore_recovery:
+                    if reverse or explore_recovery or clearance:
                         assert backup_start and backup_end and not g.armed and not v and not w, status
                         assert abs(math.dist(backup_start, backup_end)-SETTINGS.backup_distance) < .04
+                        if clearance:
+                            assert recovery_stop and backup_stop and revealed
+                            assert status['survey']['legs'] == 1 and seen == {'drive/nav2','drive/behavior'}, status
+                            print('PASS two mapped stops, one checked backup past a cell corner and forward arrival.')
+                            return
                         if reverse:
                             assert not block_rear and revealed and status['survey']['legs'] == 0
                             assert seen == {'drive/behavior'} and yaw == .25, seen

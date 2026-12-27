@@ -382,7 +382,12 @@ class MissionRuntime:
         if self.explorer:
             s = self.supervisor
             mode = 'manual' if s.mode == 'manual' else 'survey' if s.survey and s.active else ''
-            self.explorer.update(mode, self.map_pose() if mode else None, now)
+            pose = self.map_pose() if mode else None
+            if pose and s.nav_sent and s.survey:
+                # Flood from a fully clear cell even during a corner crossing.
+                # Survey checks the link from there to the live pose each tick.
+                pose = s.survey.anchor
+            self.explorer.update(mode, pose, now)
         self.supervisor.tick(now)
         self.transport.report(now)
 

@@ -289,6 +289,62 @@ class Sequencing(unittest.TestCase):
                     self.io.back_up.assert_called_once_with(.30, .15)
                     self.assertTrue(self.s.nav_sent and self.s.survey.reverse)
 
+    def test_second_ahead_stop_rechecks_both_directions_after_cancellation(self):
+        for change in ('blocked ahead', 'clear ahead', 'unknown behind', 'Rear blocked', 'disconnect'):
+            with self.subTest(change=change):
+                self.setUp()
+                self.start_explore_leg()
+                # West-facing start, eastward path. The rover needs room
+                # to move west first. The obstacle leaves only 28 cm ahead.
+                self.io.pose = (1.05, 1.05, math.pi)
+                raw = bytearray(self.floor[-1])
+                raw[10*44+6] = 100
+                view = detect((*self.floor[:-1], bytes(raw)), self.io.pose, automatic=True)
+                for attempt in (1, 2):
+                    self.io.explorer.latest = (self.now, view)
+                    self.tick()
+                    self.assertIn('Mapped clearance ahead lost', self.s.reason)
+                    self.assertEqual((self.s.state, self.s.after), ('stopping', 'next'))
+                    self.assertEqual(self.s.survey.replans, attempt)
+                    self.assertTrue(self.io.cancelled)
+                    self.io.nav_busy, self.io.result = False, 'Nav2 cancelled'
+                    self.tick()
+                    self.assertEqual(self.s.state, 'stopping')
+                    self.io.stationary = True
+                    self.tick()
+                    self.tick()
+                    self.tick()
+                    self.assertEqual(self.s.state, 'running')
+                    self.assertEqual(self.io.plan_to.call_count, attempt)
+                    self.io.back_up.assert_not_called()
+                    if attempt == 1:
+                        self.io.explorer.latest = (self.now, view)
+                        self.tick()
+                        self.io.result = 'success'
+                        self.tick()
+                        self.assertEqual(self.io.navigate.call_count, 2)
+                        self.io.nav_busy, self.io.stationary, self.io.result = True, False, None
+                        self.io.cancelled = False
+                if change == 'clear ahead':
+                    raw[10*44+6] = 0
+                elif change == 'unknown behind':
+                    raw[10*44+15] = 255
+                elif change == 'Rear blocked':
+                    self.io.explore_inhibit.return_value = change
+                elif change == 'disconnect':
+                    self.s.lost(self.now)
+                self.io.explorer.latest = (self.now, detect((*self.floor[:-1], bytes(raw)), self.io.pose, automatic=True))
+                self.tick()
+                if change == 'blocked ahead':
+                    self.io.back_up.assert_called_once_with(.30, .15)
+                    self.assertTrue(self.s.survey.reverse)
+                else:
+                    self.io.back_up.assert_not_called()
+                    if change == 'clear ahead':
+                        self.assertEqual(self.io.plan_to.call_count, 3)
+                    else:
+                        self.assertEqual(self.s.after, 'paused')
+
     def test_explore_replan_never_overrides_a_stop_during_cancellation(self):
         for cause in ('Front blocked', 'Rear blocked', 'Nav2 aborted', 'Lost pose',
                       'disconnect', 'pause', 'manual', 'abort'):
