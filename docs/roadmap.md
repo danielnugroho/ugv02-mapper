@@ -68,7 +68,7 @@ Done when: `throttled=0x0` and 5 V rail ≥ 4.9 V through a 1 h Nav2 mission on 
 - Rewrite `mission_executor` cleanly (Feb 2026 plan).
 - Frontier exploration — [manual preview](operator_console.md#frontier-preview)
   tested while driving. Milestone B adds [supervised exploration](operator_console.md#supervised-exploration)
-  on the Pi. Next, field-test the forward paths, open-space margins, pause
+  on the Pi. Next, field-test 90° turns, checked reverse paths, clearance, pause
   and takeover in a level area with an operator present.
 - Better recovery in narrow corridors (arc-backup instead of straight backup).
 - [Onboard arbitration](drive_controller.md) stops on conflict and supports

@@ -466,3 +466,19 @@ no previous ROS setup).
   unseen patch. The console now distinguishes **Unmapped nearby** from
   **Low clearance**. After a short pass the floor was mapped without a
   trail of false obstacles. Physical testing of the changes remains open.
+
+### 2026-12-27 — Right-angle turns and reverse exploration
+
+- Live scan pairs confirmed the antenna filter was removing the close
+  returns. After a Nav2 startup timeout and a relaunch, the rover reached
+  a frontier. On a later attempt Nav2 found three paths. One failed the
+  clearance check and the other two exceeded the former 45° turn limit.
+- Raised the [exploration turn limit](drive_controller.md#supervised-frontier-exploration)
+  to 90° inclusive. Explore checks forward options first, then permits a
+  checked reverse leg at up to 0.15 m/s by default. Each leg ends with
+  a stop and a new map check. The original 30 cm clearance and one-sided
+  pivot protection remain in place.
+- An angled reverse start in simulation produced a brief forward pivot.
+  Reverse exploration now keeps steering straight through the low-speed
+  part of the ramp. Isolated Nav2 tests verified reverse wheel direction,
+  rear obstruction and link loss. Physical testing of this change is pending.

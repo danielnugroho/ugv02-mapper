@@ -51,11 +51,18 @@ def publish_running(p, path=RUNNING):
 
 
 def launch_settings(p):
+    from .frontiers import SETTINGS
+
     bridge = {k: getattr(p, k) for k in ('dist_scale', 'wheel_base', 'nav2_steering_gain')}
     nav = {k: str(getattr(p, k)) for k in (
         'desired_linear_vel', 'min_approach_linear_velocity', 'approach_velocity_scaling_dist',
         'lookahead_time', 'min_lookahead_dist', 'max_lookahead_dist', 'xy_goal_tolerance',
         'robot_radius')}
+    # RewrittenYaml applies full paths after the profile's shared leaf values.
+    reverse = 'controller_server.ros__parameters.ExploreReverse.'
+    speed = SETTINGS.reverse_limit(p)
+    nav[reverse+'desired_linear_vel'] = str(speed)
+    nav[reverse+'min_approach_linear_velocity'] = str(min(speed, p.min_approach_linear_velocity))
     return bridge, nav, {SNAPSHOT: encode(p)}
 
 

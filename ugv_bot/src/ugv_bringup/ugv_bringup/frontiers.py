@@ -21,6 +21,7 @@ class Settings:
     body_margin: float
     max_leg: float
     max_turn_deg: float
+    reverse_speed: float
     path_deviation: float
     map_timeout_s: float
     progress_timeout_s: float
@@ -32,7 +33,7 @@ class Settings:
     def __post_init__(self):
         for name, value in vars(self).items():
             positive(name, value)
-        if (self.travel_clearance < self.frontier_clearance or self.max_turn_deg >= 90
+        if (self.travel_clearance < self.frontier_clearance or self.max_turn_deg > 90
                 or self.path_deviation >= self.travel_clearance or self.max_leg < self.frontier_min_distance
                 or type(self.max_legs) is not int or type(self.no_gain_limit) is not int):
             raise ValueError('Check exploration clearance, leg, turn and retry limits')
@@ -41,6 +42,9 @@ class Settings:
         """Reserve the footprint, worst permitted tracking error and body margin once."""
         required = radius + self.path_deviation + self.body_margin
         return replace(self, travel_clearance=max(self.travel_clearance, required))
+
+    def reverse_limit(self, profile):
+        return min(self.reverse_speed, profile.speed_reverse, profile.desired_linear_vel)
 
 
 SETTINGS = Settings(**BRIDGE['exploration'])

@@ -297,18 +297,33 @@ Resume always requires a new decision.
    while stationary. Planning grants no drive authority. If no route
    exists or the route fails inspection, another candidate can be tried
    before moving. Previously reached areas are excluded from selection.
-3. Check the whole returned path, sampling at half-cell intervals. Trim it to
-   a short first section. Reject tight bends, backward approaches and legs
-   shorter than the greater of the minimum suggestion distance and twice
-   the profile's XY goal tolerance. Send that section to `FollowPath`.
-   Only the accepted controller may drive forward. Early commands are
-   dropped. There is no recovery behaviour tree, backup or spin in this mode.
-   Ordinary `G` steps retain `NavigateToPose` and the recovery handover below.
-4. Recheck the leg and route back as maps arrive. A lost route, stale
+3. The Pi tries forward travel first, in viewpoint rank order. It checks
+   clearance along the entire plan at half-cell intervals, then checks the
+   direction of the first leg. The leg must reach at least the greater of
+   the minimum suggestion distance and twice the profile's XY goal tolerance.
+   Each sampled segment must stay within the turn limit of both the starting
+   direction and the previous segment. A right angle is allowed at 90°.
+4. If no forward leg passes, the Pi rechecks the returned plans against
+   the latest map, pose and suggested viewpoints, measuring angles from
+   the rear of the rover. A reverse leg follows the path towards the
+   viewpoint with the chassis facing against the direction of travel.
+   Both directions require clear front and rear sensors and the same
+   mapped clearance. A protective stop or failed drive pauses exploration.
+5. The Pi sends one leg to the Nav2 `FollowPath` action. The normal
+   `FollowPath` controller remains forward-only. The separate
+   `ExploreReverse` controller enables reverse tracking and collision
+   checks. The bridge drops early commands and rejects motion in the wrong
+   direction, pure rotation, excessive reverse speed and behaviour-server
+   motion. During a reverse leg it holds steering straight below 0.05 m/s
+   so the ramp cannot trigger a forward pivot. The one-sided pivot
+   protection remains in effect. Ordinary `G` steps retain `NavigateToPose`
+   and the recovery handover below.
+6. The Pi rechecks the leg and route back as maps arrive. A lost route, stale
    position or map, departure from the path, excessive heading change,
    stalled motion, front or rear sensor stop or controller failure brakes
-   and pauses the run. Cancellation and
-   standstill must finish before any new movement. The exit check measures
+   and pauses the run. Every successful leg ends at standstill. The Pi
+   discards the old plans and waits for a new map before trying forward
+   travel again. The exit check measures
    grid connectivity. It cannot establish physical turning room, detect
    every hazard or guarantee a future route home.
 
@@ -322,7 +337,8 @@ one-sided pivot, battery, sonar and LiDAR limits still apply.
 | `frontier_min_length`, `frontier_min_distance` | 0.50 m, 0.60 m | Minimum boundary size and viewpoint separation in both modes |
 | `frontier_clearance`, `travel_clearance` | 0.30 m each | Known free floor on each side of the rover centre for manual hints and exploration respectively |
 | `body_margin` | 0.05 m | Extra room beyond body radius and permitted departure from the planned path |
-| `max_leg`, `max_turn_deg` | 1.50 m, 45° | Cap planned travel and changes in direction over each leg |
+| `max_leg`, `max_turn_deg` | 1.50 m, 90° | Maximum leg length and turn in either direction. The angle must be positive and at most 90°. The same limit applies to measured heading change from the start of the leg. |
+| `reverse_speed` | 0.15 m/s | Maximum linear speed on a reverse exploration leg. The profile's reverse speed and Nav2 cruise speed can lower this cap. |
 | `path_deviation` | 0.07 m | Limit departure from the path and mismatch at the planner endpoints |
 | `map_timeout_s`, `progress_timeout_s` | 8 s, 6 s | Stop on an old grid or failure to approach the endpoint by a grid cell |
 | `leg_timeout_s` | 20 s | Deadline for planning and a separate deadline for driving one leg |
@@ -401,6 +417,9 @@ python3 -B test/mission_nav2_smoke.py --recovery
 python3 -B test/mission_nav2_smoke.py --blocked-backup
 python3 -B test/mission_nav2_smoke.py
 python3 -B test/mission_nav2_smoke.py --explore
+python3 -B test/mission_nav2_smoke.py --explore-reverse
+python3 -B test/mission_nav2_smoke.py --explore-reverse --explore-rear
+python3 -B test/mission_nav2_smoke.py --explore-reverse --explore-link
 python3 -B test/mission_nav2_smoke.py --explore-front
 python3 -B test/mission_nav2_smoke.py --explore-rear
 python3 -B test/mission_nav2_smoke.py --explore-link
@@ -426,7 +445,11 @@ measure physical braking, tyre slip or the rover’s actual turning radius.
 
 The exploration scenarios check two successive legs, front and rear sensor stops,
 loss of supervision, a newly blocked exit and manual takeover with explicit
-resume. They require forward travel only and no behaviour-server motion.
+resume. The forward scenarios check that no reverse motion occurs.
+`--explore-reverse` places the only frontier behind the rover at a slight
+angle. It checks the signed wheel commands, speed cap, standstill and fresh
+map. Combine it with `--explore-rear` or `--explore-link` to check a stop
+during reverse travel. All exploration scenarios exclude behaviour-server motion.
 
 A separate stress test started the synthetic obstacle run near x = 0.15 m,
 y = −0.001 m and yaw = 0.01 rad. The simulated rover circled and exceeded

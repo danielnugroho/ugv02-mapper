@@ -86,6 +86,8 @@ from ugv_bringup.utils.constants import (
     ACCEL_LIMIT_ANGULAR,
 )
 
+PIVOT_LINEAR_THRESHOLD = 0.05  # m/s
+
 
 def message_age(info):
     """DDS source time includes queue/network delay. Use monotonic time thereafter."""
@@ -525,7 +527,8 @@ class UGVSerialBridge(Node):
         self.front_clear, self.rear_clear = g.front_ok, g.rear_ok
         if not g.armed or g.paused:
             self.stop_wheels()
-        self._write_target()
+        survey = self.mission.supervisor.survey if self.mission and self.mission.supervisor.nav_sent else None
+        self._write_target(reverse_leg=bool(survey and survey.reverse))
         g.track_ramp(self.ramped_linear, self.ramped_angular)
         self.pub_f.publish(Bool(data=self.front_clear))
         self.pub_r.publish(Bool(data=self.rear_clear))
@@ -534,7 +537,6 @@ class UGVSerialBridge(Node):
             self.last_reason = reason
             self.get_logger().info('Drive: ' + (reason or 'ready'))
         mode = self.mission.explorer.mode if self.mission and self.mission.explorer else ''
-        survey = self.mission.supervisor.survey if mode == 'survey' and self.mission.supervisor.nav_sent else None
         self.pub_state.publish(String(data=json.dumps({
             'mode': 'manual' if g.manual else 'mission' if self.mission else 'ros',
             'source': 'console' if g.manual else g.owner,
@@ -561,7 +563,7 @@ class UGVSerialBridge(Node):
             if self.mission:
                 self.mission.close()
 
-    def _write_target(self):
+    def _write_target(self, *, reverse_leg=False):
         # Final direction check, before the original rate limiter and mixer.
         lin = self.target_linear
         ang = self.target_angular
@@ -625,7 +627,12 @@ class UGVSerialBridge(Node):
         if abs(lin) >= self.heading_min_speed and abs(ang) < BRIDGE['heading_angular_deadband']:
             correction = self.compute_heading_correction(ang)
             ang += correction
-        
+
+        # A reverse exploration leg must never request the forward pivot below.
+        # Start and finish straight while the ramp crosses the pivot speed band.
+        if reverse_leg and abs(lin) < PIVOT_LINEAR_THRESHOLD:
+            ang = self.ramped_angular = 0.
+
         # =====================================================================
         # STEP 3.5: BROWNOUT PROTECTION (ONE-SIDED PIVOT)
         # =====================================================================
@@ -664,7 +671,7 @@ class UGVSerialBridge(Node):
             ang = math.copysign(abs(lin), ang)
 
         # Case 3: Near-stationary pivot request — one-sided pivot
-        elif abs(lin) < 0.05 and abs(ang) > 0.01:
+        elif abs(lin) < PIVOT_LINEAR_THRESHOLD and abs(ang) > 0.01:
             # Cap pivot speed to prevent excessive outer wheel speed
             # The outer wheel command is twice the capped input.
             cap = PROTECTION.max_pivot_input

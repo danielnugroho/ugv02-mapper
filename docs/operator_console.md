@@ -319,9 +319,10 @@ now live on the Pi. Update the console and Pi package together.
 ### Supervised exploration
 
 **Explore** lets the rover choose successive viewpoints while you watch.
-One confirmation authorises multiple short drives. Stay in sight of the
-rover with the power cutoff within reach. Use level, open floor with people
-and pets clear. Physically block stairs, drop-offs and areas to keep out.
+**One confirmation authorises multiple short drives, including reverse.**
+Keep the rover and the area behind it in sight, with the power cutoff
+within reach. Use level, open floor with people and pets clear.
+Physically block stairs, drop-offs and areas to keep out.
 The map can miss obstacles and a doorway can close. **The rover cannot
 guarantee an exit or drive itself home.**
 
@@ -341,11 +342,14 @@ guarantee an exit or drive itself home.**
    radio and failure policies.
 3. **Monitor** opens when the Pi starts the run. Purple numbers are
    candidates. The **green target** and **Active leg** coordinates show
-   where the current drive should end. The Pi checks a Nav2 path, drives
-   up to 1.50 m, stops and waits for a newer map before deciding again.
-   Expect a few seconds of standstill between drives. The bottom strip
-   counts completed legs. Hiding **Frontiers** or changing tabs keeps
-   exploration running.
+   where the current drive should end. The Pi tries forward paths first.
+   If none passes, it may follow a checked path backwards towards a
+   viewpoint. The strip shows **Reversing on checked path**. The default
+   reverse speed limit is 0.15 m/s. Each leg allows up to 90° of heading
+   change and 1.50 m of travel. The rover stops and waits for a new map
+   before choosing again. Expect a few seconds between drives. The bottom
+   strip counts completed legs. Hiding **Frontiers** or changing tabs
+   keeps exploration running.
 4. Use **Pause**, **Space** or **Esc** to pause. **Take manual control**
    also cancels navigation and waits for standstill. To reposition,
    wait for **Drive locked**, check the area and arm manually. Back in
@@ -358,17 +362,19 @@ guarantee an exit or drive itself home.**
 
 ![Simulated exploration with the green target on the approach to viewpoint 2](console-previews/exploration.png)
 
-*In this simulated example, the direct turn towards 1 is too sharp.
-The green target is a short drive towards 2. The rover will stop there
+*In this simulated example, the Pi selected a short drive towards 2.
+The green target marks the end of the leg. The rover will stop there
 and inspect the next map before choosing again.*
 
 | What the strip reports | What to do |
 |---|---|
 | **Unmapped nearby** | Inspect the area. If clear, use manual control to observe the missing patch from another position. If the original start is still unmapped, abort the paused run and start **Explore** again on known floor. SLAM keeps running. |
-| **No clear forward approach** or **Low clearance** | Check the surroundings. A narrow opening or sharp turn can exclude a manual suggestion. Take over and reposition in open space if appropriate. |
+| **No clear forward or reverse approach** | None of the suggested paths passed all checks. A sharp bend or narrow section farther along a path can rule it out even when the floor beside the rover is clear. Inspect the map before repositioning. |
+| **Low clearance** | Check for obstacles or uncertain cells near the rover. Both directions require the same clearance. |
+| **Exploration turn limit reached** | Heading changed by more than 90° from the start of the leg. Check the pose and available turning room before resuming. |
 | **Clear route back to start lost** | Stop and inspect the route behind the rover. Check for an obstruction or map shift. Clear the exit before considering another run. |
 | **Supervision lost**, stale map or a protective stop | Verify physical standstill. Restore the link, check pose and sensors, then decide whether to resume. Reconnecting alone never resumes exploration. |
-| Little new coverage, no progress or a failed leg | Inspect the area and map. The rover waits for a decision without attempting a spin, reverse or repeated escape manoeuvre. |
+| Little new coverage, no progress or a failed leg | Inspect the area and map. The rover pauses for a decision. It does not back away from a sensor stop or retry a failed drive automatically. |
 | **Completed** | The Pi found no qualifying reachable boundaries or reached its 20-leg limit. Unmapped areas can remain. |
 
 See the [onboard path checks and limits](drive_controller.md#supervised-frontier-exploration).

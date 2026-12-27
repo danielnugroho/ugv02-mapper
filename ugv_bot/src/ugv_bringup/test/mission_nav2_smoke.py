@@ -26,9 +26,14 @@ def main():
     from rclpy.node import Node
     from geometry_msgs.msg import TransformStamped
     from nav_msgs.msg import Odometry, OccupancyGrid, Path as NavPath
+    from launch import LaunchContext
+    from nav2_common.launch import RewrittenYaml
     from sensor_msgs.msg import LaserScan
     from tf2_ros import TransformBroadcaster
     from ugv_bringup.mission_transport import SOCKET
+    from ugv_bringup.frontiers import SETTINGS
+    from ugv_bringup.profile_store import launch_settings
+    from ugv_bringup.utils.constants import HARDWARE
     from ugv_bringup.utils.math_helpers import euler_to_quaternion
 
     frames = []
@@ -41,7 +46,8 @@ def main():
     block_front = '--explore-front' in sys.argv
     block_rear = '--explore-rear' in sys.argv
     interrupt = '--explore-takeover' in sys.argv
-    survey = '--explore' in sys.argv or lose_link or block_exit or block_front or block_rear or interrupt
+    reverse = '--explore-reverse' in sys.argv
+    survey = '--explore' in sys.argv or reverse or lose_link or block_exit or block_front or block_rear or interrupt
     requested_mission = requested_explore = False
     blocked_backup = '--blocked-backup' in sys.argv
     recovery = '--recovery' in sys.argv or blocked_backup
@@ -84,12 +90,15 @@ def main():
         for i in range(22):
             scan.ranges[i] = scan.ranges[360-i] = .23
     processes = []
+    _, nav, _ = launch_settings(HARDWARE)
+    params = RewrittenYaml(source_file='config/nav2_params.yaml', param_rewrites=nav,
+                           convert_types=True).perform(LaunchContext())
     for package, name, topic in [
             ('controller','controller_server','nav2'), ('planner','planner_server',''),
             ('behaviors','behavior_server','behavior'), ('bt_navigator','bt_navigator',''),
             ('waypoint_follower','waypoint_follower',''), ('lifecycle_manager','lifecycle_manager','')]:
         args = [f'/opt/ros/jazzy/lib/nav2_{package}/{name}', '--ros-args',
-                '--params-file', 'config/nav2_params.yaml', '--log-level','warn']
+                '--params-file', params, '--log-level','warn']
         if topic:
             args += ['-r', 'cmd_vel:=drive/'+topic]
         if name == 'lifecycle_manager':
@@ -99,7 +108,8 @@ def main():
     peer.connect(str(SOCKET))
     peer.send(json.dumps(dict(version=2, action='hello', owner='b'*32, resume=False)).encode())
     peer.setblocking(False)
-    x = y = yaw = 0.
+    x = y = 0.
+    yaw = .25 if reverse else 0.  # Exercise steering during the initial reverse ramp.
     last = start = time.monotonic()
     seen, previous, path_offset = set(), '', 0.
     directions = []
@@ -115,6 +125,9 @@ def main():
             # Decode the actual wheel commands using the odometry geometry.
             # Dividing the differential by two would hide a yaw-unit error.
             v, w = (cmd['R']+cmd['L'])/2, (cmd['R']-cmd['L'])/bridge.wheel_base
+            if reverse:
+                assert -SETTINGS.reverse_limit(HARDWARE) - .001 <= v <= 0., (cmd, x, yaw)
+                assert max(cmd['L'], cmd['R']) <= 0., cmd
             if recovery:
                 assert v or not w, 'Expected both tracks stopped between changes of direction'
                 direction = 1 if v > 0 else -1 if v < 0 else 0
@@ -126,7 +139,7 @@ def main():
             if g.key:
                 seen.add(g.owner)
             for k, val in dict(chassis=12., moving=bool(v or w), laser_front=True,
-                               laser_rear=not (block_rear and x >= .25),
+                               laser_rear=not (block_rear and abs(x) >= .25),
                                sonar_front=not (block_front and x >= .25), front=3., rear=3.,
                                left_sonar=3., right_sonar=3.).items():
                 g.sample(k, val, now)
@@ -136,9 +149,13 @@ def main():
                 floor.header.stamp = stamp
                 # Reveal a second opening, then finish the map. For the exit
                 # test, close a door behind the rover while following the path.
-                end = 116 if x < .8 else 144 if x < 2. else 160
-                floor.data = [100 if block_exit and x >= .65 and i == 80 else -1 if i >= end else 0
-                              for j in range(160) for i in range(160)]
+                if reverse:
+                    # A single rear frontier disappears as the rover backs towards it.
+                    floor.data = [-1 if x > -.6 and i < 50 else 0 for j in range(160) for i in range(160)]
+                else:
+                    end = 116 if x < .8 else 144 if x < 2. else 160
+                    floor.data = [100 if block_exit and x >= .65 and i == 80 else -1 if i >= end else 0
+                                  for j in range(160) for i in range(160)]
                 grid.publish(floor)
             m = Odometry()
             m.header.stamp, m.header.frame_id, m.child_frame_id = stamp, 'odom', 'base_link'
@@ -182,7 +199,9 @@ def main():
             if status['switching']:
                 assert not g.armed and not g.ramp_direction
             elif survey and status['mode'] == 'mission':
-                assert v >= 0 and 'drive/behavior' not in seen
+                assert 'drive/behavior' not in seen
+                if not reverse:
+                    assert v >= 0
                 if state == 'idle' and not requested_explore and not status['inhibit'] and now-start > 5:
                     assert status['can_explore']
                     requested_explore = True
@@ -204,12 +223,17 @@ def main():
                     print('PASS supervised exploration stopped:', status['reason'])
                     return
                 if state == 'completed':
+                    if reverse:
+                        assert not block_rear and not g.armed and not v and not w and x < -.6, status
+                        assert status['survey']['legs'] == 1 and seen == {'drive/nav2'}, status
+                        print('PASS checked reverse path, standstill and fresh map after the last frontier.')
+                        return
                     assert not (lose_link or block_exit or block_front or block_rear or g.armed) and x >= 2.
                     assert not interrupt or resumed
                     assert status['survey']['legs'] == 2 and seen == {'drive/nav2'}, status
                     print('PASS two checked exploration legs and standstill after the last frontier.')
                     return
-                if lose_link and x > .15:
+                if lose_link and abs(x) > .15:
                     lost = lost or now
                     assert now-lost < 2., status
                     continue

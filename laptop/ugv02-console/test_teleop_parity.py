@@ -153,6 +153,19 @@ class StockParity(unittest.TestCase):
                     for _ in range(35):
                         self.tick('IDLE')
 
+    def test_reverse_exploration_ramp_never_becomes_a_forward_pivot(self):
+        for steering in (-.18, -.04, .04, .18):
+            b = motor(self.mod, 'ros')
+            for b.target_linear, b.target_angular in ((-.15, steering), (0., 0.)):
+                for _ in range(16):
+                    b._write_target(reverse_leg=True)
+                    cmd = json.loads(b.frames[-1])
+                    self.assertLessEqual(max(cmd['L'], cmd['R']), 0.)
+                if b.target_linear:
+                    self.assertLess(min(cmd['L'], cmd['R']), 0.)
+                else:
+                    self.assertEqual((cmd['L'], cmd['R']), (0., 0.))
+
     def test_nav2_only_steering_at_the_motor_writer(self):
         # Same inputs, different units. Check actual serial frames, including
         # the direction of the differential and the final protective stop.

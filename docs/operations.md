@@ -126,8 +126,9 @@ and check the connection log for success before stopping the launch.
 Both mapping modes provide [frontier hints](operator_console.md#frontier-preview)
 in manual control. With the matching Pi and console installed, use
 **Mission control → Explore** for [supervised exploration](operator_console.md#supervised-exploration).
-Each confirmation allows several short Nav2 drives. Keep the rover in
-sight, guard the area and stay ready to stop it. Exploration pauses on
+Each confirmation allows several short Nav2 drives, including checked
+reverse paths when no forward path passes. Keep the rover and the area
+behind it in sight and stay ready to stop it. Exploration pauses on
 loss of supervision. It leaves the map open for inspection and saving.
 
 The console saves each version in its own directory under

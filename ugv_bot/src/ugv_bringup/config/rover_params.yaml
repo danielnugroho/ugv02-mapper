@@ -75,7 +75,8 @@ ugv_serial_bridge:
       travel_clearance: 0.30         # from base_link, for both the approach and the way out
       body_margin: 0.05              # additional space beyond body radius and tracking error
       max_leg: 1.50                  # stop and survey again after each short section
-      max_turn_deg: 45.0             # maximum change from the initial heading per leg
+      max_turn_deg: 90.0             # inclusive limit from the leg's starting heading and between path segments
+      reverse_speed: 0.15            # m/s ceiling for supervised reverse paths
       path_deviation: 0.07           # 18 cm body radius + 7 cm deviation + 5 cm margin
       map_timeout_s: 8.0
       progress_timeout_s: 6.0

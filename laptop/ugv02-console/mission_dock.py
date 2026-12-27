@@ -117,7 +117,8 @@ class MissionDock(QWidget):
             editor.pause()
             prompt = ('Start a new survey' if action == 'explore' else 'Resume from this position')
             if not self.ask('Allow supervised exploration?',
-                            f'{prompt} on {self.ui.host}? The Pi will choose and drive successive short paths.\n\n'
+                            f'{prompt} on {self.ui.host}? The Pi will choose short paths and may reverse '
+                            'if no forward path passes its checks. Keep the area behind the rover clear.\n\n'
                             'This replaces any uploaded plan. Your editor draft stays on the laptop. '
                             'Loss of supervision pauses motion. There is no automatic return.\n\n'
                             'Use a clear, level area with stairs and drop-offs physically blocked. '

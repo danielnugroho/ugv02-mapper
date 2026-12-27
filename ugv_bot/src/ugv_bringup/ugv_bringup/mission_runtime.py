@@ -194,7 +194,8 @@ class MissionRuntime:
                      and not self.cancelling and not self.nav_error and not self.foreign)
         valid = False
         if s.survey and s.active and s.mode == 'mission' and (msg.linear.x or msg.angular.z):
-            if (source != 'drive/nav2' or self.kind != 'follow_path' or msg.linear.x <= 0.):
+            if (source != 'drive/nav2' or self.kind != 'follow_path'
+                    or not s.survey.permits_motion(msg.linear.x)):
                 self.gate.conflict(now)
                 return
         if permitted and source in NAV2_SERVERS and writers == 1:
@@ -238,7 +239,7 @@ class MissionRuntime:
         goal = ComputePathToPose.Goal(goal=self.waypoint(*target, 0.), planner_id='GridBased')
         return self.send_nav(self.planner, 'compute_path_to_pose', goal)
 
-    def follow(self, points):
+    def follow(self, points, *, reverse):
         if self.nav_busy or len(points) < 2 or not self.follower.server_is_ready():
             return False
         path = Path()
@@ -249,8 +250,10 @@ class MissionRuntime:
             j = min(i, len(points)-2)
             x, y = points[j]
             nx, ny = points[j+1]
-            path.poses.append(self.waypoint(*point, math.atan2(ny-y, nx-x)))
-        goal = FollowPath.Goal(path=path, controller_id='FollowPath', goal_checker_id='goal_checker',
+            yaw = math.atan2(ny-y, nx-x) + (math.pi if reverse else 0.)
+            path.poses.append(self.waypoint(*point, yaw))
+        controller = 'ExploreReverse' if reverse else 'FollowPath'
+        goal = FollowPath.Goal(path=path, controller_id=controller, goal_checker_id='goal_checker',
                                progress_checker_id='progress_checker')
         return self.send_nav(self.follower, 'follow_path', goal)
 

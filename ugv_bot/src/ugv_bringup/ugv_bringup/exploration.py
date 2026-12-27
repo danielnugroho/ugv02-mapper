@@ -1,8 +1,13 @@
 """Supervised, short Nav2 paths. Only the mission supervisor can run a survey."""
-from math import ceil, cos, dist, isfinite, radians, sin
+from math import atan2, ceil, dist, isfinite, pi, radians, remainder, tau
 
 from .frontiers import SETTINGS
 from .utils.constants import HARDWARE
+
+
+def within_turn_limit(heading, reference, limit_deg):
+    """Use the shortest angle across ±π and allow roundoff at the inclusive limit."""
+    return abs(remainder(heading - reference, tau)) <= radians(limit_deg) + 1e-12
 
 
 def route_clear(view, start, path):
@@ -23,13 +28,12 @@ def route_clear(view, start, path):
     return True
 
 
-def checked_leg(view, pose, path, target, limits=SETTINGS):
-    """Check the planner's actual route and retain only a short, gentle section."""
+def checked_leg(view, pose, path, target, limits=SETTINGS, *, reverse=False):
+    """Check the whole route and retain one short section in a single direction."""
     xy = pose[:2]
     if (not path or dist(path[0], xy) > limits.path_deviation or dist(path[-1], target) > limits.path_deviation
             or not route_clear(view, xy, path)):
         return ()
-    forward = cos(pose[2]), sin(pose[2])
     length = 0.
     leg = []
     for point in path:
@@ -41,15 +45,16 @@ def checked_leg(view, pose, path, target, limits=SETTINGS):
     if len(leg) < 2 or dist(leg[-1], pose[:2]) < max(limits.frontier_min_distance, 2*HARDWARE.xy_goal_tolerance):
         return ()
     # Average out cell stair-steps. Reject large initial turns and switchbacks.
-    base, previous = pose[:2], forward
+    initial = pose[2] + pi if reverse else pose[2]
+    base, previous = pose[:2], initial
     for point in leg:
         gap = dist(base, point)
         if not gap or (gap < limits.path_deviation and point != leg[-1]):
             continue
-        dx, dy = point[0]-base[0], point[1]-base[1]
-        if min(dx*u+dy*v for u,v in (forward, previous)) < gap*cos(radians(limits.max_turn_deg)):
+        heading = atan2(point[1]-base[1], point[0]-base[0])
+        if not all(within_turn_limit(heading, ref, limits.max_turn_deg) for ref in (initial, previous)):
             return ()
-        base, previous = point, (dx/gap, dy/gap)
+        base, previous = point, heading
     return tuple(leg)
 
 
@@ -62,6 +67,7 @@ class Survey:
         self.check_gain = False
         self.visited = []
         self.leg = ()
+        self.reverse = False
         self.target = None
         self.detail = ''
 
@@ -70,7 +76,9 @@ class Survey:
             self.stalled, self.area, self.check_gain = 0, None, False
         self.since = now
         self.leg, self.target = (), None
+        self.reverse = False
         self.rejected = []
+        self.alternatives = []
         self.detail = 'Waiting for a fresh map'
 
     def status(self):
@@ -106,16 +114,11 @@ class Survey:
                 return
             if io.result not in ('success', 'No path'):
                 return 'paused', io.result
-            if io.result == 'success' and any(dist(self.target, g) <= SETTINGS.path_deviation for g in view.goals):
-                path = checked_leg(view, pose, io.planned, self.target)
-                if path and not self.near_previous(path[-1]):
-                    if not io.follow(path):
-                        return 'paused', 'Nav2 path controller unavailable'
-                    self.leg, self.detail = path, 'Following checked path'
-                    self.heading = pose[2]
-                    self.started = self.progress = now
-                    self.best = dist(pose[:2], path[-1])
-                    return
+            if io.result == 'success':
+                leg = self.candidate(view, pose, self.target, io.planned, reverse=False)
+                if leg:
+                    return self.start_leg(io, pose, leg, now, reverse=False)
+                self.alternatives.append((self.target, io.planned))
             self.rejected.append(self.target)
             self.target = None
         if self.area is None:
@@ -138,13 +141,40 @@ class Survey:
                 self.target = goal
                 self.detail = 'Checking a path'
                 return
-        return 'paused', 'No clear forward approach. Check the map or reposition.'
+        # Only after all forward options fail, recheck the returned plans
+        # against the latest map and pose. Never reverse an active leg.
+        for target, path in self.alternatives:
+            leg = self.candidate(view, pose, target, path, reverse=True)
+            if leg:
+                return self.start_leg(io, pose, leg, now, reverse=True)
+        return 'paused', 'No clear forward or reverse approach. Check the map or reposition.'
+
+    def candidate(self, view, pose, target, path, *, reverse):
+        if not any(dist(target, goal) <= SETTINGS.path_deviation for goal in view.goals):
+            return ()
+        leg = checked_leg(view, pose, path, target, reverse=reverse)
+        return leg if leg and not self.near_previous(leg[-1]) else ()
+
+    def start_leg(self, io, pose, leg, now, *, reverse):
+        if not io.follow(leg, reverse=reverse):
+            return 'paused', 'Nav2 path controller unavailable'
+        self.leg, self.reverse = leg, reverse
+        self.detail = 'Reversing on checked path' if reverse else 'Following checked path'
+        self.heading = pose[2]
+        self.started = self.progress = now
+        self.best = dist(pose[:2], leg[-1])
 
     def near_previous(self, point):
         return any(dist(point, old) < SETTINGS.frontier_min_distance for old in self.visited)
 
+    def permits_motion(self, linear):
+        """A nonzero command must match the direction of this checked leg."""
+        if not self.leg or not isfinite(linear):
+            return False
+        return -SETTINGS.reverse_limit(HARDWARE) <= linear < 0. if self.reverse else linear > 0.
+
     def follow(self, io, pose, view, now):
-        if cos(pose[2]-self.heading) < cos(radians(SETTINGS.max_turn_deg)):
+        if not within_turn_limit(pose[2], self.heading, SETTINGS.max_turn_deg):
             return 'paused', 'Exploration turn limit reached'
         if (not route_clear(view, self.leg[0], self.leg)
                 or min(dist(pose[:2], p) for p in self.leg) > SETTINGS.path_deviation):

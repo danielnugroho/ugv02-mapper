@@ -58,8 +58,9 @@ class LiveMission(unittest.TestCase):
         draft = e.document
         self.assertTrue(d.buttons['explore'].isHidden())
         self.status('idle', plan=None, can_explore=True)
-        with patch.object(d, 'ask', return_value=False):
+        with patch.object(d, 'ask', return_value=False) as ask:
             d.buttons['explore'].click()
+            self.assertIn('may reverse', ask.call_args.args[1])
         self.assertNotIn('explore',[p['action'] for p in self.raw])
         with patch.object(d, 'ask', return_value=True):
             d.buttons['explore'].click()
@@ -79,10 +80,13 @@ class LiveMission(unittest.TestCase):
         self.assertTrue(e.work.isHidden())
         for key in ('skip','restart','retry','start','explore'):
             self.assertTrue(d.buttons[key].isHidden())
-        with patch.object(d, 'ask', return_value=True):
+        with patch.object(d, 'ask', return_value=True) as ask:
             d.buttons['resume'].click()
+            self.assertIn('may reverse', ask.call_args.args[1])
         self.assertEqual(self.raw[-1]['action'], 'resume')
+        running['survey']['detail'] = 'Reversing on checked path'
         self.status('running', **running)
+        self.assertIn('Reversing', d.detail.text())
         d.buttons['abort'].click()
         self.assertEqual(self.raw[-1]['action'], 'abort')
         self.status('aborted', **running)

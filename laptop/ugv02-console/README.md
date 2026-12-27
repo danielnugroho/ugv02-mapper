@@ -74,8 +74,11 @@ Manual suggestions are advisory. In **New map** and **Continue mapping**,
 choose **Mission control → Explore** to start
 [supervised exploration](../../docs/operator_console.md#supervised-exploration).
 The Pi checks 30 cm of mapped floor on each side of the original rover's
-centre, checks Nav2 plans and runs short legs. The raw scan overlay can
-still show close echoes that the Pi filters out of SLAM below 12 cm.
+centre and allows turns up to 90° per leg. It checks forward paths first.
+If none passes, the strip can show **Reversing on checked path** as the
+rover follows a rearward route. Watch behind it throughout the run.
+The raw scan overlay can still show close echoes that the Pi filters out
+of SLAM below 12 cm.
 The laptop supplies explicit start and resume requests and the existing
 supervision heartbeat. The confirmation covers successive legs.
 
