@@ -1,6 +1,6 @@
 """Supervised, short Nav2 paths. Only the mission supervisor can run a survey."""
 from itertools import pairwise
-from math import atan2, ceil, dist, isfinite, pi, radians, remainder, tau
+from math import atan2, ceil, dist, inf, isfinite, pi, radians, remainder, tau
 
 from .frontiers import SETTINGS
 from .utils.constants import HARDWARE
@@ -42,38 +42,41 @@ def tracking_limit(view, xy, nearest, limits=SETTINGS):
     return min(limit, limits.max_path_deviation)
 
 
-def route_clear(view, start, path):
-    """Include gaps between planner samples, with bounded work on the bridge timer."""
+def clear_prefix(view, start, path, max_length=inf):
+    """Keep consecutive Nav2 points only while each entire segment is clear."""
     budget = 8192
-    for point in path:
+    length = 0.
+    for i, point in enumerate(path):
         gap = dist(start, point)
-        if not isfinite(gap) or not view.clear(point):
-            return False
+        if not isfinite(gap):
+            return ()
+        length += gap
+        if length > max_length or not view.clear(point):
+            return path[:i]
         count = max(1, ceil(gap/(view.geometry[2]*.5)))
         budget -= count
         if budget < 0:
-            return False
+            return ()
         dx, dy = point[0]-start[0], point[1]-start[1]
-        if any(not view.clear((start[0]+dx*i/count, start[1]+dy*i/count)) for i in range(1, count)):
-            return False
+        if any(not view.clear((start[0]+dx*j/count, start[1]+dy*j/count)) for j in range(1, count)):
+            return path[:i]
         start = point
-    return True
+    return path
+
+
+def route_clear(view, start, path):
+    """Once sent, the whole leg must remain clear until standstill."""
+    return len(clear_prefix(view, start, path)) == len(path)
 
 
 def checked_leg(view, pose, path, target, limits=SETTINGS, *, reverse=False):
-    """Check the whole route and retain one short section in a single direction."""
+    """Validate the plan, then select one clear leg in a single direction."""
     xy = pose[:2]
-    if (not path or dist(path[0], xy) > limits.path_deviation or dist(path[-1], target) > limits.path_deviation
-            or not route_clear(view, xy, path)):
+    if not path or not all(isfinite(x) and isfinite(y) for x, y in path):
         return ()
-    length = 0.
-    leg = []
-    for point in path:
-        length += dist(xy, point)
-        if length > limits.max_leg:
-            break
-        leg.append(point)
-        xy = point
+    if not (dist(path[0], xy) <= limits.path_deviation and dist(path[-1], target) <= limits.path_deviation):
+        return ()
+    leg = clear_prefix(view, xy, path, limits.max_leg)
     if len(leg) < 2 or dist(leg[-1], pose[:2]) < max(limits.frontier_min_distance, 2*HARDWARE.xy_goal_tolerance):
         return ()
     # Average out cell stair-steps. Reject large initial turns and switchbacks.

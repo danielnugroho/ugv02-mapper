@@ -297,12 +297,17 @@ Resume always requires a new decision.
    while stationary. Planning grants no drive authority. If no route
    exists or the route fails inspection, another candidate can be tried
    before moving. Previously reached areas are excluded from selection.
-3. The Pi tries forward travel first, in viewpoint rank order. It checks
-   clearance along the entire plan at half-cell intervals, then checks the
-   direction of the first leg. The leg must reach at least the greater of
-   the minimum suggestion distance and twice the profile's XY goal tolerance.
-   Each sampled segment must stay within the turn limit of both the starting
-   direction and the previous segment. A right angle is allowed at 90°.
+3. The Pi tries forward travel first, in viewpoint rank order. It verifies
+   that the plan has finite coordinates and matches the start and requested
+   viewpoint. Starting at the rover, it checks each segment at intervals
+   of half a map cell or less. It keeps consecutive Nav2 points until the
+   next segment would lose clearance or exceed `max_leg`. It never skips
+   over a gap. A blockage farther along the plan can therefore leave a
+   usable first leg. The endpoint must be at least 60 cm from the start
+   by default. The Pi uses the larger of `frontier_min_distance` and twice
+   the profile's XY goal tolerance. Each sampled segment must stay within
+   the turn limit of both the starting direction and the previous segment.
+   A right angle is allowed at 90°.
 4. If no forward leg passes, the Pi rechecks the returned plans against
    the latest map, pose and suggested viewpoints, measuring angles from
    the rear of the rover. A reverse leg follows the path towards the
@@ -318,12 +323,14 @@ Resume always requires a new decision.
    so the ramp cannot trigger a forward pivot. The one-sided pivot
    protection remains in effect. Ordinary `G` steps retain `NavigateToPose`
    and the recovery handover below.
-6. The Pi rechecks the leg and route back as maps arrive. A lost route, stale
-   position or map, departure from the path, excessive heading change,
-   stalled motion, front or rear sensor stop or controller failure brakes
-   and pauses the run. Every successful leg ends at standstill. The Pi
-   discards the old plans and waits for a new map before trying forward
-   travel again. The exit check measures
+6. The Pi rechecks the entire active leg and route back as maps arrive.
+   If either loses clearance while driving, the rover brakes and pauses
+   for the operator. It only shortens paths while planning at standstill.
+   Stale position or map, excessive tracking error or heading change,
+   stalled motion, front or rear sensor stops and controller failures
+   also pause the run. After every successful leg the rover stops,
+   discards the unused path and waits for a map captured after settling
+   before choosing a viewpoint and planning again. The exit check measures
    grid connectivity. It cannot establish physical turning room, detect
    every hazard or guarantee a future route home.
 
@@ -334,7 +341,7 @@ one-sided pivot, battery, sonar and LiDAR limits still apply.
 
 | Setting | Default | Effect |
 |---|---:|---|
-| `frontier_min_length`, `frontier_min_distance` | 0.50 m, 0.60 m | Minimum boundary size and viewpoint separation in both modes |
+| `frontier_min_length`, `frontier_min_distance` | 0.50 m, 0.60 m | Minimum boundary size and viewpoint separation in both modes. Explore also uses the distance as a minimum for leg endpoints. |
 | `frontier_clearance`, `travel_clearance` | 0.30 m each | Known free floor on each side of the rover centre for manual hints and exploration respectively |
 | `body_margin` | 0.05 m | Extra room beyond body radius and permitted departure from the planned path |
 | `max_leg`, `max_turn_deg` | 1.50 m, 90° | Maximum leg length and turn in either direction. The angle must be positive and at most 90°. The same limit applies to measured heading change from the start of the leg. |
@@ -440,6 +447,7 @@ python3 -B test/mission_nav2_smoke.py --recovery
 python3 -B test/mission_nav2_smoke.py --blocked-backup
 python3 -B test/mission_nav2_smoke.py
 python3 -B test/mission_nav2_smoke.py --explore
+python3 -B test/mission_nav2_smoke.py --explore-partial
 python3 -B test/mission_nav2_smoke.py --explore-turn
 python3 -B test/mission_nav2_smoke.py --explore-reverse
 python3 -B test/mission_nav2_smoke.py --explore-reverse --explore-rear
@@ -470,6 +478,11 @@ measure physical braking, tyre slip or the rover’s actual turning radius.
 The exploration scenarios check two successive legs, front and rear sensor stops,
 loss of supervision, a newly blocked exit and manual takeover with explicit
 resume. The forward scenarios check that no reverse motion occurs.
+`--explore-partial` places an uncertain cell beside the approach. It checks
+that the controller receives only the clear part of the Nav2 plan and the
+rover stops short. The test reveals the remaining floor after standstill
+and checks that Explore finishes using the new map. Add `--explore-front`,
+`--explore-rear` or `--explore-link` to test a stop during the shortened leg.
 `--explore-turn` starts at an angle on open floor and checks that the rover
 can exceed the base tracking tolerance, stay within the open-floor limit
 and complete both legs.

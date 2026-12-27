@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from ugv_bringup.exploration import Survey, checked_leg, closest_point, tracking_limit
+from ugv_bringup.exploration import Survey, checked_leg, closest_point, route_clear, tracking_limit
 from ugv_bringup.frontiers import SETTINGS, Preview, detect
 
 
@@ -167,16 +167,64 @@ class SurveyTests(unittest.TestCase):
         switchback = (self.pose[:2], (1.4, 1.55), (1.75, 1.05))
         self.assertFalse(checked_leg(self.view, self.pose, switchback, switchback[-1]))
 
-    def test_check_between_points_and_beyond_first_leg(self):
-        # Two clear endpoints on opposite sides of a pillar. A detour is
-        # possible around it, but the planner line crosses the pillar.
-        rows = ['.'*55]*35
-        rows[10] = '.'*32+'#'+'.'*22
-        view = detect(sample(rows), self.pose, automatic=True)
-        path = (self.pose[:2], (2.45, 1.05), (3.95, 1.05))
-        self.assertTrue(all(view.clear(p) for p in path))
-        self.assertFalse(checked_leg(view, self.pose, path, path[-1]))
-        self.assertFalse(checked_leg(view, (*self.pose[:2], pi), path, path[-1], reverse=True))
+    def interrupted_view(self, column, mark='#'):
+        rows = ['.'*40+'?'*4]*21
+        rows[10] = '.'*column+mark+rows[10][column+1:]
+        return detect(sample(rows), self.pose, automatic=True)
+
+    def test_distant_blockage_preserves_the_first_leg_but_invalid_plans_do_not(self):
+        view = self.interrupted_view(32)
+        expected = checked_leg(self.view, self.pose, self.path, self.goal)
+        self.assertTrue(expected)
+        self.assertFalse(route_clear(view, self.pose[:2], self.path))
+        self.assertEqual(checked_leg(view, self.pose, self.path, self.goal), expected)
+        for bad in (float('nan'), float('inf')):
+            path = self.path[:-2]+((bad, 1.05), self.goal)
+            self.assertFalse(checked_leg(view, self.pose, path, self.goal))
+        self.assertFalse(checked_leg(view, self.pose, self.path[:-2], self.goal))
+
+    def test_stop_before_first_unclear_segment_in_either_direction(self):
+        # The planner points themselves are clear, but the segment between
+        # the last two crosses the blocked area. Never skip over it.
+        path = (self.pose[:2], (1.70, 1.05), (2.53, 1.05))
+        for mark in ('#', '?', '~'):
+            view = self.interrupted_view(21, mark)
+            self.assertTrue(all(view.clear(p) for p in path))
+            self.assertFalse(route_clear(view, self.pose[:2], path))
+            for reverse in (False, True):
+                pose = (*self.pose[:2], pi if reverse else 0.)
+                self.assertEqual(checked_leg(view, pose, path, path[-1], reverse=reverse), path[:2])
+                self.assertFalse(checked_leg(view, pose, path[::2], path[-1], reverse=reverse))
+
+    def test_too_little_clear_floor_cannot_start_motion(self):
+        view = self.interrupted_view(19)
+        self.assertTrue(view.clear(self.goal))
+        self.io.explorer.latest = (11., view)
+        self.s.tick(self.io, 11.)
+        self.io.result = 'success'
+        self.assertIn('No clear', self.s.tick(self.io, 11.1)[1])
+        self.io.follow.assert_not_called()
+
+    def test_shortened_leg_stops_and_discards_tail_before_new_plan(self):
+        self.io.explorer.latest = (11., self.interrupted_view(24))
+        self.start_leg()
+        self.assertEqual(self.s.leg, self.path[:21])
+        self.assertEqual(self.s.status()['target'], (2.05, 1.05))
+        # Even if the path opens up, the active leg must end at its original stop.
+        self.io.explorer.latest = (11.5, self.view)
+        self.io.map_pose.return_value = (*self.s.leg[-1], 0.)
+        self.io.result = 'success'
+        self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
+        self.s.begin(13.)
+        self.assertIsNone(self.s.tick(self.io, 13.1))
+        self.io.still.return_value = False
+        self.io.explorer.latest = (14., replace(self.view, pose=self.io.map_pose.return_value))
+        self.assertIsNone(self.s.tick(self.io, 14.))
+        self.assertEqual(self.io.plan_to.call_count, 1)
+        self.io.still.return_value = True
+        self.assertIsNone(self.s.tick(self.io, 14.1))
+        self.assertEqual(self.io.plan_to.call_count, 2)
+        self.assertEqual(self.io.follow.call_count, 1)
 
     def start_leg(self):
         self.assertIsNone(self.s.tick(self.io, 11.))

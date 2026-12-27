@@ -49,7 +49,8 @@ def main():
     interrupt = '--explore-takeover' in sys.argv
     reverse = '--explore-reverse' in sys.argv
     turn = '--explore-turn' in sys.argv
-    survey = ('--explore' in sys.argv or reverse or turn or lose_link or block_exit
+    partial = '--explore-partial' in sys.argv
+    survey = ('--explore' in sys.argv or reverse or turn or partial or lose_link or block_exit
               or block_front or block_rear or interrupt)
     requested_mission = requested_explore = False
     blocked_backup = '--blocked-backup' in sys.argv
@@ -122,6 +123,7 @@ def main():
     takeover_x = returned_x = None
     last_grid = lost = 0.
     resumed = False
+    revealed = False
     try:
         while time.monotonic()-start < 43.:
             now = time.monotonic()
@@ -159,7 +161,17 @@ def main():
                 floor.header.stamp = stamp
                 # Reveal a second opening, then finish the map. For the exit
                 # test, close a door behind the rover while following the path.
-                if reverse:
+                if partial:
+                    # A single uncertain cell interrupts the straight path to
+                    # the viewpoint at 1.475 m. Reveal the rest only once stopped.
+                    if supervisor.survey and supervisor.survey.legs:
+                        assert not g.armed and not v and not w and .3 < x < .85, (x, v, w)
+                        revealed = True
+                        floor.data = [0]*160**2
+                    else:
+                        floor.data = [-1 if i >= 116 else 0 for j in range(160) for i in range(160)]
+                        floor.data[80*160+102] = 50
+                elif reverse:
                     # A single rear frontier disappears as the rover backs towards it.
                     floor.data = [-1 if x > -.6 and i < 50 else 0 for j in range(160) for i in range(160)]
                 else:
@@ -212,6 +224,9 @@ def main():
                 assert 'drive/behavior' not in seen
                 if not reverse:
                     assert v >= 0
+                if partial and supervisor.nav_sent:
+                    leg, plan = supervisor.survey.leg, bridge.mission.planned
+                    assert leg == plan[:len(leg)] and leg[-1][0] < .85 < plan[-1][0]
                 if state == 'idle' and not requested_explore and not status['inhibit'] and now-start > 5:
                     assert status['can_explore']
                     requested_explore = True
@@ -233,6 +248,11 @@ def main():
                     print('PASS supervised exploration stopped:', status['reason'])
                     return
                 if state == 'completed':
+                    if partial:
+                        assert revealed and not g.armed and not v and not w, status
+                        assert status['survey']['legs'] == 1 and seen == {'drive/nav2'}, status
+                        print('PASS shortened leg, standstill and fresh map before reassessment.')
+                        return
                     if reverse:
                         assert not block_rear and not g.armed and not v and not w and x < -.6, status
                         assert status['survey']['legs'] == 1 and seen == {'drive/nav2'}, status

@@ -496,3 +496,15 @@ no previous ROS setup).
 - On the same simulated open turn, the fixed limit paused the run.
   Adaptive tracking allowed a peak error of about 14 cm and both legs
   completed. Physical verification is pending.
+
+### 2026-12-27 — Shorter exploration legs before a blockage
+
+- After five successful drives, Explore rejected six proposed paths for
+  clearance near their ends. Three failed only at the final Nav2 point.
+- [Explore](drive_controller.md#supervised-frontier-exploration) now sends
+  only the continuous clear section from the rover, up to 1.50 m by
+  default. It stops and plans again on a fresh map. A new obstruction
+  on an active leg still causes a pause for operator intervention.
+- Offline replay found first legs of 1.44–1.48 m on all six paths. An isolated
+  Nav2 test verified the shortened drive, standstill and reassessment.
+  Physical testing of this change is pending.

@@ -366,6 +366,14 @@ guarantee an exit or drive itself home.**
 The green target marks the end of the leg. The rover will stop there
 and inspect the next map before choosing again.*
 
+**Why is the green target short of the numbered viewpoint?** Explore can
+use the clear beginning of a longer path in either direction. For example,
+if the first metre is clear and the next point lacks the required 30 cm
+of mapped room, the Pi can send just that first metre. The rover stops,
+waits for a fresh map and plans again. It discards the rest of the old
+path. If clearance changes **during** a drive, the rover brakes and
+pauses for your decision.
+
 **How far can the rover stray from the path?** Explore allows 7 cm in
 tight spaces and up to 20 cm on open floor, in either direction. The Pi
 checks for extra mapped room around the rover and the nearest part of
@@ -375,7 +383,7 @@ clearance. [Tracking settings and examples](drive_controller.md#adaptive-path-tr
 | What the strip reports | What to do |
 |---|---|
 | **Unmapped nearby** | Inspect the area. If clear, use manual control to observe the missing patch from another position. If the original start is still unmapped, abort the paused run and start **Explore** again on known floor. SLAM keeps running. |
-| **No clear forward or reverse approach** | None of the suggested paths passed all checks. A sharp bend or narrow section farther along a path can rule it out even when the floor beside the rover is clear. Inspect the map before repositioning. |
+| **No clear forward or reverse approach** | No candidate has a usable first leg. With the default profile the endpoint must be at least 60 cm away, with room to turn and continuous clearance along the leg. Inspect the map before repositioning. |
 | **Low clearance** | Check for obstacles or uncertain cells near the rover. Both directions require the same clearance. |
 | **Exploration path no longer clear** | Part of the planned leg has lost mapped clearance. Inspect the whole leg, including any newly unmapped area, before resuming. |
 | **Off course by 8.2 cm (limit 7 cm)** | The first number is the distance from the path. The second is the current limit. Check the map alignment and turning room. If necessary, face the rover towards a clearer approach before resuming. |
