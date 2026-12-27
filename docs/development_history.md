@@ -594,3 +594,21 @@ no previous ROS setup).
 - All seven recorded retry maps passed the backup check. In an isolated
   Jazzy simulation the rover stopped twice, backed up once, turned and
   reached the frontier. Physical verification is pending.
+
+### 2026-12-27 — Repeat checked Explore recoveries and steer through near U-turns
+
+- At 20:32 the rover recovered once and reached three more goals. Later,
+  a path starting almost 177° behind it led to forward travel with
+  little steering, even after a backup. A separate `G` retry eventually
+  turned around after four longer Nav2 backups.
+- [Explore](drive_controller.md#straight-backup-during-exploration)
+  now allows up to three 30 cm backups between confirmed forward arrivals
+  or explicit resumes. Each repeat needs a forward attempt and a change
+  of 10 cm or 5° from that attempt's start and every earlier backup start.
+  Nav2 can steer towards a checked offset waypoint before a near U-turn.
+- A start with 30.7 cm of mapped clearance had a grid corner only 25.5 cm
+  from an obstacle. The Pi now checks a short link to the clear grid
+  from the actual pose, keeping the 30 cm margin and the original exit.
+- In isolated Nav2 simulations using the recorded grids, the clipped
+  start led to a confirmed arrival. Both U-turn cases reached a checked
+  goal after two backups each. Physical verification is pending.

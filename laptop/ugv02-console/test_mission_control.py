@@ -62,6 +62,8 @@ class LiveMission(unittest.TestCase):
             d.buttons['explore'].click()
             self.assertIn('may reverse', ask.call_args.args[1])
             self.assertIn('two stops', ask.call_args.args[1])
+            self.assertIn('three', ask.call_args.args[1])
+            self.assertIn('progress or a turn', ask.call_args.args[1])
             self.assertIn('a short distance in a straight line', ask.call_args.args[1])
             self.assertIn('replan and move again automatically', ask.call_args.args[1])
         self.assertNotIn('explore',[p['action'] for p in self.raw])
@@ -96,9 +98,9 @@ class LiveMission(unittest.TestCase):
             self.assertIn('a short distance in a straight line', ask.call_args.args[1])
             self.assertIn('replan and move again automatically', ask.call_args.args[1])
         self.assertEqual(self.raw[-1]['action'], 'resume')
-        running['survey']['detail'] = 'Backing up straight'
+        running['survey']['detail'] = 'Backing up straight 2/3'
         self.status('running', **running)
-        self.assertIn('Backing up straight', d.detail.text())
+        self.assertIn('Backing up straight 2/3', d.detail.text())
         d.buttons['abort'].click()
         self.assertEqual(self.raw[-1]['action'], 'abort')
         self.status('aborted', **running)

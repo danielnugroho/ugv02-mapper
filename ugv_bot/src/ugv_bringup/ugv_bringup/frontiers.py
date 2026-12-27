@@ -22,6 +22,10 @@ class Settings:
     max_leg: float
     backup_distance: float
     reverse_speed: float
+    max_backups: int
+    recovery_progress: float
+    recovery_turn_deg: float
+    turnaround_deg: float
     path_deviation: float
     max_replans: int
     map_timeout_s: float
@@ -36,6 +40,10 @@ class Settings:
                 positive(name, value)
         if type(self.max_replans) is not int or not 0 <= self.max_replans <= 3:
             raise ValueError('max_replans must be an integer from 0 to 3')
+        if type(self.max_backups) is not int or not 1 <= self.max_backups <= 3:
+            raise ValueError('max_backups must be an integer from 1 to 3')
+        if not 90 < self.turnaround_deg <= 180 or self.recovery_turn_deg > 180:
+            raise ValueError('Check exploration turn angles')
         if (self.travel_clearance < self.frontier_clearance
                 or self.path_deviation >= self.travel_clearance or self.backup_distance > .50
                 or self.max_leg < self.frontier_min_distance
@@ -74,6 +82,32 @@ class Preview:
     def clear(self, point):
         """Every reachable cell already has the required clearance on all sides."""
         return self.segment_clear(point, point)
+
+    def linked_cell(self, point, limit=SETTINGS.path_deviation):
+        """Return a reachable grid index and the checked position inside it."""
+        if not self.reachable:
+            return
+        w, h, res, ox, oy, yaw = self.geometry
+        u, v = self.grid_point(point)
+        x, y = floor(u), floor(v)
+        if not (0 <= x < w and 0 <= y < h):
+            return
+        index = (y+1)*(w+2)+x+1
+        if self.reachable[index]:
+            return index, point[:2]
+        # A clipped cell never joins the flood. Check a short, continuous
+        # link to a neighbouring clear centre, starting with the nearest.
+        neighbours = []
+        for j in range(y-1, y+2):
+            for i in range(x-1, x+2):
+                k = (j+1)*(w+2)+i+1
+                gap = res*hypot(i+.5-u, j+.5-v)
+                if self.reachable[k] and gap <= limit:
+                    neighbours.append((gap, k, res*(i+.5), res*(j+.5)))
+        for _, k, a, b in sorted(neighbours):
+            centre = ox+cos(yaw)*a-sin(yaw)*b, oy+sin(yaw)*a+cos(yaw)*b
+            if self.line_clear(point, centre):
+                return k, centre
 
     def line_clear(self, start, end):
         """Check a short motion directly against the edges of non-free cells."""
@@ -158,12 +192,12 @@ def clusters(cells, offsets, minimum):
             yield group
 
 
-def approaches(known, start, stride, radius):
-    """Flood only floor with radial clearance, including in diagonal corridors."""
-    steps = array('i', [-1])*len(known)
+def clear_cells(known, stride, radius):
+    """Keep only floor with radial clearance, including in diagonal corridors."""
+    clear = bytearray(len(known))
     height = len(known)//stride
     if min(stride, height) < 2*radius+3:  # Includes the closed border.
-        return steps
+        return clear
     # Each byte is 0 or 1. A shift by 8 tests a whole row's neighbours.
     # Work from the narrow outer slices of the disk to the widest centre.
     rows = [int.from_bytes(known[i:i+stride], 'little') for i in range(0, len(known), stride)]
@@ -179,19 +213,21 @@ def approaches(known, start, stride, radius):
             width += 1
         for y in range(radius, height-radius):
             safe[y] &= rows[y-dy] & rows[y+dy]
-    clear = bytearray(len(known))
     for y in range(radius, height-radius):
         clear[y*stride:(y+1)*stride] = safe[y].to_bytes(stride, 'little')
+    return clear
 
-    if clear[start]:
-        steps[start] = 0
-        queue = deque([start])
-        while queue:
-            i = queue.popleft()
-            for j in (i-1, i+1, i-stride, i+stride):
-                if clear[j] and steps[j] < 0:
-                    steps[j] = steps[i]+1
-                    queue.append(j)
+
+def approaches(clear, start, stride):
+    steps = array('i', [-1])*len(clear)
+    steps[start] = 0
+    queue = deque([start])
+    while queue:
+        i = queue.popleft()
+        for j in (i-1, i+1, i-stride, i+stride):
+            if clear[j] and steps[j] < 0:
+                steps[j] = steps[i]+1
+                queue.append(j)
     return steps
 
 
@@ -261,8 +297,10 @@ def detect(grid, pose, settings=SETTINGS, automatic=False):
     edges = tuple(world(i) for i in islice(chain.from_iterable(groups), 0, None, skip))
     margin = settings.travel_clearance if automatic else settings.frontier_clearance
     radius = ceil(margin/res)
-    steps = approaches(known, start, stride, radius)
-    if steps[start] < 0:
+    clear = clear_cells(known, stride, radius)
+    floor_map = Preview(geometry=grid[:6], reachable=clear, known=known, clearance=margin)
+    seed = floor_map.linked_cell(pose, settings.path_deviation)
+    if not seed:
         # An unobserved patch behind the antenna can fill in from another
         # viewpoint. It still cannot be used for driving.
         blocked = any(FREE_LIMIT <= v < UNKNOWN
@@ -270,6 +308,7 @@ def detect(grid, pose, settings=SETTINGS, automatic=False):
                       for v in data[row*w+max(0, x-radius):row*w+min(w, x+radius+1)])
         return Preview(edges, message='Low clearance' if blocked else 'Unmapped nearby')
 
+    steps = approaches(clear, seed[0], stride)
     forward = cos(pose[2]), sin(pose[2])
     candidates = []
     for group in groups:

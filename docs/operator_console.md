@@ -335,6 +335,9 @@ guarantee an exit or drive itself home.**
    from more than one position. Stop and wait for the next grid update.
    With the original chassis profile the Pi checks for **30 cm of mapped
    free space from the rover centre** on each side of the route.
+   When a grid corner is too close, the Pi checks the actual SLAM position
+   and a short connection to clear floor within 7 cm. It still requires
+   the full 30 cm along that connection and a route back to the start.
    Park facing an open approach. The Pi remembers this position as the
    start of the exploration run, even if it is away from the map origin.
 2. Choose **Mission control** and wait for standstill. Finish or abort any
@@ -375,11 +378,14 @@ as a goal, then check a fresh map before proceeding. It can also shorten
 a drive to avoid finishing within 60 cm of an earlier stop. It can revisit
 familiar floor when needed.
 
-**Can Explore choose a goal behind the rover?** Yes. Explore favours
-new ground, then gentler turns. Nav2 can steer towards a checked goal
-in any direction. The rover turns in a forward arc with one-sided pivot
-protection, so allow room for the turn. The goal's direction alone
-does not trigger a backup.
+**Can Explore choose a goal behind the rover?** Yes. It prefers an
+approach that avoids a near U-turn, then new ground and gentler turns.
+If every approach starts at 160° or more, **Turning towards frontier**
+means the Pi found a clear intermediate goal off to one side. Nav2
+steers towards it, then the rover stops and surveys again. If there
+is no suitable offset, Nav2 can still try the original checked route.
+Allow room for the forward arc. One-sided pivot protection stays on.
+The goal's direction alone does not trigger a backup.
 
 **How does Explore handle a narrow corridor?** With the original chassis
 the Pi checks 30 cm from the rover centre in every direction, including
@@ -391,7 +397,7 @@ plan cuts a corner too closely, Explore can stop beside the turn first,
 check a fresh map and then approach the frontier.
 
 **When can the rover reverse?** Watch for **Backing up straight**.
-Explore can back up once for Nav2 recovery, when no checked approach
+Explore can back up for Nav2 recovery, when no checked approach
 works, or after two consecutive **Mapped clearance ahead lost** stops.
 After the second stop it waits for standstill and a fresh map. If the
 floor ahead has cleared, it plans again without reversing.
@@ -401,9 +407,15 @@ backup and the 7 cm check ahead, the Pi measures clearance along the
 rover centre's path. The original rover still needs 30 cm of mapped
 free space on every side. The Pi checks the strip before and during
 reverse, then stops and waits for a fresh map before choosing again.
-A backup never counts as an arrival. Another backup requires a confirmed
-forward arrival or your explicit resume. A front or rear sensor stop
-always pauses Explore. Keep the area behind the rover clear.
+A backup never counts as an arrival. A front or rear sensor stop always
+pauses Explore. Keep the area behind the rover clear.
+
+**What does Backing up straight 2/3 mean?** The rover is making its second
+of up to three backups before the next confirmed forward arrival. It must
+try driving forward between backups. The new stopped position must differ
+by at least 10 cm or 5° from both the start of that forward attempt and
+each previous backup start. The Pi measures this on the settled SLAM map.
+**Resume exploration** also resets the allowance after a pause.
 
 **When does a leg count?** Once Nav2 reports success the rover brakes.
 During **Checking arrival on a fresh map** the Pi uses the settled SLAM
@@ -416,7 +428,8 @@ obstacle clearance. Explore can start the next leg automatically.
 If the target or floor immediately ahead loses mapped clearance, or a
 detour takes the rover too far from the start of the leg, Explore brakes
 and requests a fresh survey. It can do this up to three times before
-pausing. A confirmed arrival or **Resume exploration** resets the count.
+pausing. A checked backup has its own count and does not replenish
+replans. A confirmed arrival or **Resume exploration** resets both counts.
 A **Paused** run always needs your decision.
 
 | What the strip reports | What to do |
@@ -425,6 +438,8 @@ A **Paused** run always needs your decision.
 | **No accessible frontier viewpoint** | Inspect the boundary and map. Try observing it from a different position under manual control. |
 | **No clear mapped space for a straight backup** | The strip lacks mapped clearance or the endpoint lacks a clear way out. Inspect the rear area before repositioning. |
 | **No forward approach after backup** | The new position still offers no usable forward approach. Check the area and consider manual control. |
+| **No progress after backup** | Explore did not gain enough distance or heading, or returned to an earlier blockage. Check the turning room before resuming. |
+| **Exploration backup limit reached** | The rover used its available backups. Inspect the area and consider repositioning manually. |
 | **Low clearance** | Check for obstacles or uncertain cells near the rover. Both directions require the same clearance. |
 | **Straight backup no longer clear or on course** | Inspect the rear area and check map alignment. The rover stopped during the backup. |
 | **Exploration leg ended short of its target** | The settled SLAM position is still outside the arrival limit. The leg did not count. Check scan alignment and the route before resuming. |

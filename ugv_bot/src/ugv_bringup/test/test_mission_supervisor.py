@@ -305,7 +305,8 @@ class Sequencing(unittest.TestCase):
                     self.tick()
                     self.assertIn('Mapped clearance ahead lost', self.s.reason)
                     self.assertEqual((self.s.state, self.s.after), ('stopping', 'next'))
-                    self.assertEqual(self.s.survey.replans, attempt)
+                    self.assertEqual(self.s.survey.replans, 1)
+                    self.assertEqual(self.s.survey.ahead_stops, attempt)
                     self.assertTrue(self.io.cancelled)
                     self.io.nav_busy, self.io.result = False, 'Nav2 cancelled'
                     self.tick()
@@ -336,11 +337,13 @@ class Sequencing(unittest.TestCase):
                 self.io.explorer.latest = (self.now, detect((*self.floor[:-1], bytes(raw)), self.io.pose, automatic=True))
                 self.tick()
                 if change == 'blocked ahead':
+                    self.assertEqual(self.s.survey.replans, 1)
                     self.io.back_up.assert_called_once_with(.30, .15)
                     self.assertTrue(self.s.survey.reverse)
                 else:
                     self.io.back_up.assert_not_called()
                     if change == 'clear ahead':
+                        self.assertEqual(self.s.survey.replans, 2)
                         self.assertEqual(self.io.plan_to.call_count, 3)
                     else:
                         self.assertEqual(self.s.after, 'paused')

@@ -54,6 +54,8 @@ def main():
     block_strip = '--explore-blocked-strip' in sys.argv
     explore_recovery = '--explore-recovery' in sys.argv or block_strip
     turn = '--explore-turn' in sys.argv
+    turnaround = '--explore-turnaround' in sys.argv
+    clipped = '--explore-start' in sys.argv
     partial = '--explore-partial' in sys.argv
     drift = '--explore-replan' in sys.argv
     survey = any(arg.startswith('--explore') for arg in sys.argv)
@@ -128,6 +130,10 @@ def main():
         yaw = math.pi/4
     if turn:
         yaw = math.radians(152)  # The initial turn Explore declined in the apartment.
+    if turnaround:
+        yaw = math.radians(177)
+    if clipped:
+        floor.info.origin.position.x, floor.info.origin.position.y = -3.999, -4.01
     peak_error = 0.
     last = start = time.monotonic()
     seen, previous, path_offset = set(), '', 0.
@@ -179,7 +185,7 @@ def main():
                 if run.reverse and v:
                     assert recovery_stop and bridge.mission.explorer.latest[0] >= run.since > recovery_stop
                     if clearance:
-                        assert run.replans == 2 and yaw == .481 and not backup_stop
+                        assert run.replans == 1 and yaw == .481 and not backup_stop
                         assert not bridge.mission.explorer.latest[1].segment_clear(*run.leg)
                 if backup_end and not g.armed and not v and not w:
                     backup_stop = backup_stop or now
@@ -190,7 +196,7 @@ def main():
             if drift and supervisor.survey and supervisor.nav_sent and v > .08 and not shifted:
                 shifted = supervisor.survey.started
                 y += .25  # A new route is needed, without cancelling the goal.
-            if turn and supervisor.nav_sent and supervisor.survey:
+            if (turn or turnaround) and supervisor.nav_sent and supervisor.survey:
                 peak_error = max(peak_error, abs(y))
             if g.key:
                 seen.add(g.owner)
@@ -205,7 +211,10 @@ def main():
                 floor.header.stamp = stamp
                 # Reveal a second opening, then finish the map. For the exit
                 # test, close a door behind the rover while following the path.
-                if partial:
+                if turnaround:
+                    # Only one frontier, almost straight behind the rover.
+                    floor.data = [-1 if x < .9 and i >= 116 else 0 for j in range(160) for i in range(160)]
+                elif partial:
                     # A single uncertain cell interrupts the straight path to
                     # the viewpoint at 1.475 m. Reveal the rest only once stopped.
                     if supervisor.survey and supervisor.survey.arrival and not supervisor.survey.leg:
@@ -244,6 +253,10 @@ def main():
                     end = 116 if x < .8 else 144 if x < 2. else 160
                     floor.data = [100 if block_exit and x >= .65 and i == 80 else -1 if i >= end else 0
                                   for j in range(160) for i in range(160)]
+                    if clipped:
+                        # The start is 30.6 cm from the obstacle. A corner
+                        # of its 5 cm cell is only 25.5 cm away.
+                        floor.data[86*160+77] = 100
                     if block_strip and recovery_stop:
                         # At rest the robot and the exit are clear, but a
                         # newly unknown cell is too close to the backup.
@@ -262,9 +275,12 @@ def main():
                 # Clear the temporary front obstacle when backup starts,
                 # even when the only command from the behaviour server is zero.
                 blocked = x >= (.76 if block_strip else .18) and 'drive/behavior' not in g.last_stamp
-                # A single beam can miss the local costmap's collision check.
-                for beam in range(170, 191) if explore_recovery else (180,):
-                    scan.ranges[beam] = .32 if blocked else 9.
+                # Keep the G test obstacle at x = .55 as the chassis
+                # approaches. A constant range moves it away with the rover.
+                # Leave the staged Explore recovery at its original range.
+                obstacle = .32 if explore_recovery else max(.21, .55-x)
+                for beam in range(170, 191):
+                    scan.ranges[beam] = obstacle if blocked else 9.
             scans.publish(scan)
             a, b = TransformStamped(), TransformStamped()
             a.header.stamp = b.header.stamp = stamp
@@ -329,6 +345,12 @@ def main():
                     print('PASS supervised exploration stopped:', status['reason'])
                     return
                 if state == 'completed':
+                    if turnaround:
+                        assert not g.armed and status['survey']['legs'] == 2 and x >= .9, status
+                        first = supervisor.survey.visited[0]
+                        assert first[0] > 0 and abs(first[1]) > .2 and peak_error > .2
+                        print('PASS 177 degree turn via a checked offset waypoint and forward arrival.')
+                        return
                     if drift:
                         assert shifted and new_paths and supervisor.survey.replans == 0
                         print('PASS Nav2 updated its plan after 25 cm of lateral slip.')
@@ -377,6 +399,10 @@ def main():
                     if turn:
                         assert peak_error > SETTINGS.path_deviation, peak_error
                         print(f'PASS 152 degree start, forward navigation with {peak_error*100:.1f} cm lateral excursion.')
+                    if clipped:
+                        view = bridge.mission.explorer.latest[1]
+                        assert view.linked_cell((0., 0.)) and not view.clear((0., 0.))
+                        print('PASS departure from a clipped starting cell with a checked exit.')
                     print('PASS two checked exploration legs and standstill after the last frontier.')
                     return
                 if lose_link and abs(x) > .15:
