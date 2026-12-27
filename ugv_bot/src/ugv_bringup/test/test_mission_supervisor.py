@@ -150,10 +150,9 @@ class Sequencing(unittest.TestCase):
         self.assertIsNone(self.s.survey)
         self.assertEqual(self.io.target, (.30,0.))
 
-    def off_course_stop(self):
-        # Start a real survey on a synthetic map, then drift while Nav2 is active.
+    def start_explore_leg(self):
         self.io.pose = (1.05, 1.05, 0.)
-        self.io.map_pose = lambda: self.io.pose
+        self.io.map_pose = lambda **kw: self.io.pose
         self.io.explore_inhibit = Mock(return_value='')
         self.io.explorer = SimpleNamespace(latest=None, current=True)
         self.io.plan_to = Mock(return_value=True)
@@ -172,6 +171,58 @@ class Sequencing(unittest.TestCase):
         self.io.result = None
         self.io.nav_busy, self.io.stationary = True, False
         self.io.target = (.2, 0.)
+
+    def test_explore_arrival_requires_continuous_rest_and_a_later_map(self):
+        self.start_explore_leg()
+        survey = self.s.survey
+        goal = survey.leg[-1]
+        self.io.pose = (goal[0]-.4, goal[1], 0.)
+        self.io.result = 'success'
+        self.tick()
+        self.assertEqual((self.s.state, self.s.after), ('stopping', 'next'))
+        self.assertEqual(self.io.target, (0., 0.))
+        self.assertFalse(self.s.nav_sent)
+        self.io.nav_busy = False
+        self.tick()
+        self.io.stationary = True
+        self.tick()
+        self.io.stationary = False
+        self.tick(.1)
+        self.io.stationary = True
+        self.tick()
+        self.io.pose = (*goal, 0.)
+        view = detect(self.floor, self.io.pose, automatic=True)
+        self.io.explorer.latest = (self.now, view)
+        self.tick(c.SETTLE_TIME/2)
+        self.assertEqual(self.s.state, 'stopping')
+        self.tick(c.SETTLE_TIME)
+        self.assertEqual(self.s.state, 'running')
+        self.tick()
+        self.assertFalse(self.s.nav_sent)
+        self.assertEqual((survey.legs, self.io.plan_to.call_count), (0, 1))
+        self.io.explorer.latest = (self.now, view)
+        self.tick()
+        self.assertEqual((survey.legs, survey.visited), (1, [goal]))
+        self.assertEqual(self.io.plan_to.call_count, 2)
+        self.assertEqual(self.io.follow.call_count, 1)
+
+    def test_interrupted_arrival_is_discarded_on_resume(self):
+        self.start_explore_leg()
+        self.io.pose = (*self.s.survey.leg[-1], 0.)
+        self.io.result = 'success'
+        self.tick()
+        self.assertTrue(self.s.survey.arrival)
+        self.s.lost(self.now)
+        self.io.nav_busy, self.io.stationary = False, True
+        self.tick()
+        self.assertEqual(self.s.state, 'paused')
+        self.s.request('resume', self.now)
+        self.assertFalse(self.s.survey.arrival)
+        self.assertEqual(self.s.survey.visited, [])
+        self.assertFalse(self.s.nav_sent)
+
+    def off_course_stop(self):
+        self.start_explore_leg()
         self.io.pose = (1.25, 1.26, 0.)
         self.tick()
         self.assertEqual((self.s.state, self.s.after), ('stopping', 'next'))

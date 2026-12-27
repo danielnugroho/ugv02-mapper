@@ -345,10 +345,10 @@ guarantee an exit or drive itself home.**
 3. **Monitor** opens when the Pi starts the run. Purple numbers are
    candidates. The **green target** and **Active leg** coordinates show
    where the current drive should end. The Pi compares up to three paths
-   while stopped. It tries forward paths first. Within each direction it
-   prefers new ground, then the gentlest initial turn.
-   If no forward path passes, it may follow a checked path backwards towards a
-   viewpoint. The strip shows **Reversing on checked path**. The default
+   while stopped. It prefers new destinations, then forward travel, then
+   the gentlest initial turn. **The rover can reverse towards new ground
+   even when a forward path to a familiar spot is clear.** Watch both ends
+   of the rover. The strip shows **Reversing on checked path**. The default
    reverse speed limit is 0.15 m/s. Each leg allows up to 90° of heading
    change and 1.50 m of travel. The rover stops and waits for a new map
    before choosing again. Expect a few seconds between drives. The bottom
@@ -380,6 +380,13 @@ an earlier stop. It can revisit familiar floor if needed. If the active
 route loses clearance **during** a drive, the rover brakes and pauses
 for your decision.
 
+**When does a leg count?** Once Nav2 reports success the rover brakes.
+During **Checking arrival on a fresh map** the Pi uses the settled SLAM
+position to check the green target. With the original profile and a 5 cm
+grid, the rover centre must be within 30 cm of that target and still pass
+the path checks. This arrival limit is separate from obstacle clearance.
+Explore can start the next leg automatically after verification.
+
 **How far can the rover stray from the path?** Explore allows 7 cm in
 tight spaces and up to 20 cm on open floor, in either direction. The Pi
 checks for extra mapped room around the rover and the nearest part of
@@ -401,6 +408,8 @@ your decision.
 | **No clear forward or reverse approach** | No candidate has a usable first leg. With the default profile the endpoint must be at least 60 cm away, with room to turn and continuous clearance along the leg. Inspect the map before repositioning. |
 | **Low clearance** | Check for obstacles or uncertain cells near the rover. Both directions require the same clearance. |
 | **Exploration path no longer clear** | Part of the planned leg has lost mapped clearance. Inspect the whole leg, including any newly unmapped area, before resuming. |
+| **Exploration leg ended short of its target** | The settled SLAM position is still outside the arrival limit. The leg did not count. Check scan alignment and the route before resuming. |
+| **Other velocity source** | Check that only the managed Nav2 controller is driving. Stop competing commands and verify standstill before resuming. |
 | **Off course by 8.2 cm (limit 7 cm)** | The first number is the distance from the path. The second is the current limit. Watch for **Replanning**. Use **Pause** before approaching the rover and verify standstill. |
 | **Replan limit reached** | Check map alignment, wheel slip and turning room. If necessary, face the rover towards a clearer approach before resuming. |
 | **Exploration turn limit reached** | Heading changed by more than 90° from the start of the leg. Check the pose and available turning room before resuming. |

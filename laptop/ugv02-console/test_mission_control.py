@@ -61,6 +61,7 @@ class LiveMission(unittest.TestCase):
         with patch.object(d, 'ask', return_value=False) as ask:
             d.buttons['explore'].click()
             self.assertIn('may reverse', ask.call_args.args[1])
+            self.assertIn('even when a familiar forward route is clear', ask.call_args.args[1])
             self.assertIn('replan and move again automatically', ask.call_args.args[1])
         self.assertNotIn('explore',[p['action'] for p in self.raw])
         with patch.object(d, 'ask', return_value=True):
@@ -91,6 +92,7 @@ class LiveMission(unittest.TestCase):
         with patch.object(d, 'ask', return_value=True) as ask:
             d.buttons['resume'].click()
             self.assertIn('may reverse', ask.call_args.args[1])
+            self.assertIn('even when a familiar forward route is clear', ask.call_args.args[1])
             self.assertIn('replan and move again automatically', ask.call_args.args[1])
         self.assertEqual(self.raw[-1]['action'], 'resume')
         running['survey']['detail'] = 'Reversing on checked path'

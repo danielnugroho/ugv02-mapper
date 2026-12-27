@@ -47,7 +47,8 @@ def main():
     block_front = '--explore-front' in sys.argv
     block_rear = '--explore-rear' in sys.argv
     interrupt = '--explore-takeover' in sys.argv
-    reverse = '--explore-reverse' in sys.argv
+    correction = '--explore-correction' in sys.argv
+    reverse = '--explore-reverse' in sys.argv or correction
     turn = '--explore-turn' in sys.argv
     partial = '--explore-partial' in sys.argv
     repeat_drift = '--explore-replan-limit' in sys.argv
@@ -115,6 +116,7 @@ def main():
     peer.send(json.dumps(dict(version=2, action='hello', owner='b'*32, resume=False)).encode())
     peer.setblocking(False)
     x = y = 0.
+    map_shift = 0.
     yaw = .25 if reverse else 0.  # Exercise steering during the initial reverse ramp.
     if turn:
         yaw = 1.25  # Open floor with a steep approach to the first path.
@@ -149,6 +151,10 @@ def main():
             yaw += w*dt
             supervisor = bridge.mission.supervisor
             g = bridge.gate
+            if correction and x < -.30:
+                # Keep wheel odometry continuous as SLAM moves the robot
+                # 12 cm farther from its original map target.
+                map_shift = .12
             if drift and supervisor.survey and supervisor.nav_sent:
                 run = supervisor.survey
                 if run.replans > replanned:
@@ -180,7 +186,7 @@ def main():
                 if partial:
                     # A single uncertain cell interrupts the straight path to
                     # the viewpoint at 1.475 m. Reveal the rest only once stopped.
-                    if supervisor.survey and supervisor.survey.legs:
+                    if supervisor.survey and supervisor.survey.arrival and not supervisor.survey.leg:
                         assert not g.armed and not v and not w and .3 < x < .85, (x, v, w)
                         revealed = True
                         floor.data = [0]*160**2
@@ -213,6 +219,7 @@ def main():
             a, b = TransformStamped(), TransformStamped()
             a.header.stamp = b.header.stamp = stamp
             a.header.frame_id, a.child_frame_id = 'map', 'odom'
+            a.transform.translation.x = map_shift
             b.header.frame_id, b.child_frame_id = 'odom', 'base_link'
             b.transform.translation.x, b.transform.translation.y = x, y
             b.transform.rotation = m.pose.pose.orientation
@@ -281,6 +288,11 @@ def main():
                     if reverse:
                         assert not block_rear and not g.armed and not v and not w and x < -.6, status
                         assert status['survey']['legs'] == 1 and seen == {'drive/nav2'}, status
+                        if correction:
+                            target, = supervisor.survey.visited
+                            error = math.dist((x+map_shift, y), target)
+                            assert map_shift and error <= HARDWARE.xy_goal_tolerance + floor.info.resolution, error
+                            print(f'PASS mid-leg SLAM correction, settled map error {error*100:.1f} cm.')
                         print('PASS checked reverse path, standstill and fresh map after the last frontier.')
                         return
                     assert not (lose_link or block_exit or block_front or block_rear or g.armed) and x >= 2.

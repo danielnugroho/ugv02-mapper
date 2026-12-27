@@ -524,3 +524,24 @@ no previous ROS setup).
   after one simulated slip and a pause after repeated slips. The
   clearance, tracking and pivot limits are unchanged. Physical testing
   of this change is pending.
+
+### 2026-12-27 — Explore route choice and SLAM arrival checks
+
+- Three supervised runs confirmed automatic replanning after a tracking
+  error. They also showed repeated trips between familiar stops and six
+  reverse legs where Nav2 reported success outside Explore's arrival limit.
+- [Explore](drive_controller.md#supervised-frontier-exploration) now ranks
+  new destinations ahead of revisits in both directions. Replaying the
+  46 recorded decisions independently changed seven selections from a
+  familiar forward route to a new checked reverse route.
+- Nav2 now uses the latest SLAM correction for the checked endpoint.
+  Explore verifies [arrival](drive_controller.md#arrival-in-the-slam-map)
+  after standstill. With the original recorded trajectories, three of the
+  six short finishes were inside the limit on the first settled map.
+  In an isolated Nav2 test, a 12 cm correction during reverse travel
+  reproduced the short finish with the old timestamp. The updated leg
+  finished within 24 cm of the same target.
+- A velocity conflict coincided with cancellation. The bridge now drops
+  a delayed pre-brake command from the expected controller while cancelling
+  an off-course leg. Tests verified that a second writer or motion sent
+  after braking still raises a conflict. Physical verification is pending.

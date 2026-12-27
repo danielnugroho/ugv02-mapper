@@ -657,7 +657,10 @@ In mapping sessions the Pi [detects frontiers](drive_controller.md#supervised-fr
 and publishes display hints on `/ugv/frontiers`. Manual driving remains
 operator-controlled. After explicit [Explore](operator_console.md#supervised-exploration)
 confirmation, the supervisor compares Nav2 paths and follows short sections
-with continued operator supervision. After a tracking error it can stop
+with continued operator supervision. It prefers a checked reverse path to
+new ground over a forward revisit. The Pi verifies each
+[arrival in the SLAM map](drive_controller.md#arrival-in-the-slam-map)
+after standstill. After a tracking error it can stop
 and replan up to three times on fresh maps. A lost link or a protective
 stop pauses exploration until the operator intervenes.
 

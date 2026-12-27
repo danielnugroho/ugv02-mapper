@@ -17,7 +17,7 @@ from rclpy.time import Time
 from rclpy.qos import qos_profile_action_status_default
 from tf2_ros import Buffer, TransformListener, TransformException
 
-from .drive_policy import NAV2_SERVERS, SENSORS
+from .drive_policy import LEASE, NAV2_SERVERS, SENSORS
 from .frontier_observer import FrontierObserver
 from .map_store import SELECTION
 from .mission_supervisor import Supervisor
@@ -96,13 +96,13 @@ class MissionRuntime:
         self.pose = (xy.x, xy.y, yaw_from_quaternion(q))
         self.odom_time = time.monotonic() - max(0., age)
 
-    def map_pose(self):
+    def map_pose(self, *, since=None):
         try:
             tr = self.tf.lookup_transform(c.FRAME_MAP, c.FRAME_BASE_LINK, Time())
         except TransformException:
             return None
         age = (self.node.get_clock().now().nanoseconds - Time.from_msg(tr.header.stamp).nanoseconds)/1e9
-        if -.2 <= age < 1.0:
+        if -.2 <= age < 1.0 and (since is None or time.monotonic()-max(age, 0.) >= since):
             yaw = yaw_from_quaternion(tr.transform.rotation)
             pose = tr.transform.translation.x, tr.transform.translation.y, yaw
             if all(map(math.isfinite, pose)):
@@ -189,21 +189,30 @@ class MissionRuntime:
             return
         s = self.supervisor
         pending_path = (s.survey and self.kind == 'follow_path' and self.sending and source == 'drive/nav2')
-        permitted = (s.mode == 'mission' and not s.switching and s.state == 'running' and s.nav_sent
-                     and (self.handle is not None or pending_path)
-                     and not self.cancelling and not self.nav_error and not self.foreign)
+        managed = s.mode == 'mission' and not s.switching and not self.nav_error and not self.foreign
+        permitted = (managed and s.state == 'running' and s.nav_sent
+                     and (self.handle is not None or pending_path) and not self.cancelling)
+        # A command published by this leg before braking can reach the
+        # executor while its cancellation is still pending. Only discard it.
+        in_flight = (managed and s.survey and s.state == 'stopping' and s.after == 'next'
+                     and self.kind == 'follow_path' and self.handle is not None
+                     and self.cancelling and self.cancel_sent and not self.gate.armed
+                     and source == 'drive/nav2' and 0 < stamp < self.gate.reset_stamp
+                     and 0 <= age < LEASE and now-age >= self.accepted_at and math.isfinite(msg.angular.z))
         valid = False
         if s.survey and s.active and s.mode == 'mission' and (msg.linear.x or msg.angular.z):
             if (source != 'drive/nav2' or self.kind != 'follow_path'
                     or not s.survey.permits_motion(msg.linear.x)):
                 self.gate.conflict(now)
                 return
-        if permitted and source in NAV2_SERVERS and writers == 1:
+        if (permitted or in_flight) and source in NAV2_SERVERS and writers == 1:
             endpoints = self.node.get_publishers_info_by_topic(source)
             valid = bool(endpoints) and all(
                 e.node_name == NAV2_SERVERS[source] and e.node_namespace == self.node.get_namespace()
                 for e in endpoints)
-        if not valid:
+            if in_flight and valid and len(endpoints) == 1:
+                return
+        if not permitted or not valid:
             if msg.linear.x or msg.angular.z:
                 self.gate.conflict(now)
             return
@@ -252,6 +261,9 @@ class MissionRuntime:
             nx, ny = points[j+1]
             yaw = math.atan2(ny-y, nx-x) + (math.pi if reverse else 0.)
             path.poses.append(self.waypoint(*point, yaw))
+        # Nav2 transforms the final pose into odom for its goal check.
+        # Time zero keeps the fixed map endpoint tied to the latest SLAM correction.
+        path.poses[-1].header.stamp = Time().to_msg()
         controller = 'ExploreReverse' if reverse else 'FollowPath'
         goal = FollowPath.Goal(path=path, controller_id=controller, goal_checker_id='goal_checker',
                                progress_checker_id='progress_checker')

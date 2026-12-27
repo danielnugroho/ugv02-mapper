@@ -114,7 +114,7 @@ class Survey:
         self.home = start[:2]
         self.legs = self.stalled = self.replans = 0
         self.area = None
-        self.check_gain = False
+        self.arrival = ()
         self.visited = []
         self.leg = ()
         self.reverse = False
@@ -123,13 +123,13 @@ class Survey:
 
     def begin(self, now, resume=False):
         if resume:
-            self.stalled, self.area, self.check_gain = 0, None, False
+            self.stalled, self.area, self.arrival = 0, None, ()
             self.replans = 0
         self.since = now
         self.leg, self.target = (), None
         self.reverse = False
         self.plans = []
-        self.detail = 'Waiting for a fresh map'
+        self.detail = 'Checking arrival on a fresh map' if self.arrival else 'Waiting for a fresh map'
 
     def status(self):
         prefix = f'Replan {self.replans}/{SETTINGS.max_replans} · ' if self.replans else ''
@@ -146,8 +146,10 @@ class Survey:
         """Return a stop transition or None. All motion stays under the usual gate."""
         if self.legs >= SETTINGS.max_legs:
             return 'completed', 'Exploration leg limit reached'
-        pose = io.map_pose()
+        pose = io.map_pose(since=self.since) if self.arrival else io.map_pose()
         if not pose:
+            if self.arrival and now-self.since < SETTINGS.map_timeout_s:
+                return
             return 'paused', 'Lost map position'
         latest = io.explorer.latest
         if not latest or latest[0] < self.since:
@@ -159,6 +161,12 @@ class Survey:
             return 'paused', 'Exploration map stale'
         if view.message or not view.clear(pose) or not view.clear(self.home):
             return 'paused', view.message or 'Clear route back to start lost'
+        leg = self.leg or self.arrival
+        if leg:
+            if not within_turn_limit(pose[2], self.heading, SETTINGS.max_turn_deg):
+                return 'paused', 'Exploration turn limit reached'
+            if not route_clear(view, leg[0], leg):
+                return 'paused', 'Exploration path no longer clear'
         if self.leg:
             return self.follow(io, pose, view, now)
         if now-self.since >= SETTINGS.leg_timeout_s:
@@ -167,6 +175,22 @@ class Survey:
             return
         if dist(pose[:2], view.pose[:2]) > SETTINGS.path_deviation:
             return 'paused', 'Position changed while planning'
+        if self.arrival:
+            # Only a settled SLAM pose can confirm the exact endpoint sent to
+            # FollowPath, even when the planned route extended much farther.
+            self.arrival = ()
+            if dist(pose[:2], leg[-1]) > HARDWARE.xy_goal_tolerance + view.geometry[2]:
+                return 'paused', 'Exploration leg ended short of its target'
+            deviation = self.check_tracking(pose, view, leg)
+            if deviation:
+                return deviation
+            self.replans = 0
+            self.legs += 1
+            self.visited.append(leg[-1])
+            if self.legs >= SETTINGS.max_legs:
+                return 'completed', 'Exploration leg limit reached'
+            self.stalled = self.stalled+1 if view.area-self.area < SETTINGS.min_gain_m2 else 0
+            self.area = view.area
         if self.target:
             if io.result is None:
                 return
@@ -175,10 +199,6 @@ class Survey:
             self.plans.append((self.target, io.planned if io.result == 'success' else ()))
             self.target = None
         if self.area is None:
-            self.area = view.area
-        elif self.legs and self.check_gain:
-            self.check_gain = False
-            self.stalled = self.stalled+1 if view.area-self.area < SETTINGS.min_gain_m2 else 0
             self.area = view.area
         if not view.edges:
             return 'completed', 'No reachable frontiers detected'
@@ -193,18 +213,18 @@ class Survey:
                 self.target = goal
                 self.detail = 'Checking a path'
                 return
-        # Recheck every candidate against the latest map and pose. Keep
-        # frontier rank as the tie-breaker and only try reverse if needed.
+        # Prefer new ground in either direction before revisiting a stop.
+        # Equal scores keep the original frontier rank.
+        options = []
         for reverse in (False, True):
-            options = []
             for target, path in self.plans:
                 leg = self.candidate(view, pose, target, path, reverse=reverse)
                 if leg:
                     familiar = self.near_previous(target) or self.near_previous(leg[-1])
-                    options.append((familiar, initial_turn(pose, leg, reverse), leg))
-            if options:
-                best = min(options, key=lambda option: option[:2])
-                return self.start_leg(io, pose, best[2], now, reverse=reverse)
+                    options.append((familiar, reverse, initial_turn(pose, leg, reverse), leg))
+        if options:
+            _, reverse, _, leg = min(options, key=lambda option: option[:3])
+            return self.start_leg(io, pose, leg, now, reverse=reverse)
         reason = 'No clear forward or reverse approach'
         if self.replans:
             return self.replan(reason)
@@ -234,31 +254,22 @@ class Survey:
         return -SETTINGS.reverse_limit(HARDWARE) <= linear < 0. if self.reverse else linear > 0.
 
     def follow(self, io, pose, view, now):
-        if not within_turn_limit(pose[2], self.heading, SETTINGS.max_turn_deg):
-            return 'paused', 'Exploration turn limit reached'
-        if not route_clear(view, self.leg[0], self.leg):
-            return 'paused', 'Exploration path no longer clear'
+        if io.result == 'success':
+            self.arrival = self.leg
+            return 'next', 'Stopping to check arrival'
         # A controller failure or a stalled drive must never trigger a retry.
-        remaining = dist(pose[:2], self.leg[-1])
-        if io.result and io.result != 'success':
+        if io.result:
             return 'paused', io.result + '. Check the area before resuming.'
+        remaining = dist(pose[:2], self.leg[-1])
         if remaining < self.best - view.geometry[2]:
             self.progress, self.best = now, remaining
-        if io.result == 'success':
-            if remaining > HARDWARE.xy_goal_tolerance + view.geometry[2]:
-                return 'paused', 'Exploration leg ended short of its target'
-        elif now-self.progress >= SETTINGS.progress_timeout_s or now-self.started >= SETTINGS.leg_timeout_s:
+        if now-self.progress >= SETTINGS.progress_timeout_s or now-self.started >= SETTINGS.leg_timeout_s:
             return 'paused', 'Exploration progress stopped or leg timed out'
-        nearest, error = closest_point(pose[:2], self.leg)
+        return self.check_tracking(pose, view, self.leg)
+
+    def check_tracking(self, pose, view, leg):
+        nearest, error = closest_point(pose[:2], leg)
         if error > SETTINGS.path_deviation:
             limit = tracking_limit(view, pose[:2], nearest)
             if error > limit + 1e-12:
                 return self.replan(f'Off course by {error*100:.1f} cm (limit {limit*100:g} cm)')
-        if io.result == 'success':
-            self.replans = 0
-            self.legs += 1
-            self.visited.append(self.leg[-1])
-            self.check_gain = True
-            if self.legs >= SETTINGS.max_legs:
-                return 'completed', 'Exploration leg limit reached'
-            return 'next', 'Checking the next map'

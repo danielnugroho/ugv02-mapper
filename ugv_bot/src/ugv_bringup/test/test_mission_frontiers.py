@@ -216,16 +216,19 @@ class SurveyTests(unittest.TestCase):
         self.io.map_pose.return_value = (*self.s.leg[-1], 0.)
         self.io.result = 'success'
         self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
+        self.assertEqual((self.s.legs, self.s.visited), (0, []))
         self.s.begin(13.)
         self.assertIsNone(self.s.tick(self.io, 13.1))
         self.io.still.return_value = False
         self.io.explorer.latest = (14., replace(self.view, pose=self.io.map_pose.return_value))
         self.assertIsNone(self.s.tick(self.io, 14.))
+        self.assertEqual(self.s.legs, 0)
         self.assertEqual(self.io.plan_to.call_count, 1)
         self.io.still.return_value = True
         self.assertIsNone(self.s.tick(self.io, 14.1))
         self.assertEqual(self.io.plan_to.call_count, 2)
         self.assertEqual(self.io.follow.call_count, 1)
+        self.assertEqual(self.s.visited, [(2.05, 1.05)])
 
     def start_leg(self):
         self.assertIsNone(self.s.tick(self.io, 11.))
@@ -343,6 +346,25 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(self.s.tick(self.io, 11.3)[0], 'paused')
         self.assertEqual(self.io.follow.call_count, 1)
 
+    def test_new_reverse_beats_familiar_forward_but_forward_wins_equal_history(self):
+        forward = (self.pose[:2], (1.8, 1.05))
+        rear = (self.pose[:2], (.4, 1.20))
+        for history, expected in (([], forward), ([forward[-1]], rear),
+                                  ([forward[-1], rear[-1]], forward)):
+            with self.subTest(history=history):
+                self.setUp()
+                self.s.visited = history
+                self.choose(rear, forward)
+                self.io.follow.assert_called_once_with(expected, reverse=expected == rear)
+
+    def test_new_reverse_must_still_be_clear_to_beat_familiar_forward(self):
+        self.plan_rear_first()
+        self.s.visited = [self.goal]
+        self.io.planned = self.path
+        self.io.explorer.latest = (11.2, replace(self.interrupted_view(1), goals=self.view.goals))
+        self.assertIsNone(self.s.tick(self.io, 11.2))
+        self.io.follow.assert_called_once_with(self.s.leg, reverse=False)
+
     def test_reverse_requires_checked_plan_then_standstill_and_fresh_map(self):
         rear = self.plan_rear_first()
         self.io.result = 'No path'
@@ -442,10 +464,11 @@ class SurveyTests(unittest.TestCase):
         self.s.tick(self.io, 14.1)
         self.io.map_pose.return_value = (*self.s.leg[-1], 0.)
         self.assertEqual(self.s.tick(self.io, 15.)[0], 'next')
-        self.assertEqual((self.s.legs, self.s.replans), (3, 0))
+        self.assertEqual((self.s.legs, self.s.replans), (2, 1))
         self.s.begin(16.)
         self.io.explorer.latest = (17., replace(self.view, pose=self.io.map_pose.return_value))
         self.assertIn('coverage', self.s.tick(self.io, 17.)[1])
+        self.assertEqual((self.s.legs, self.s.replans), (3, 0))
 
     def test_changed_route_reports_blockage_even_when_on_course(self):
         self.start_leg()
@@ -464,9 +487,8 @@ class SurveyTests(unittest.TestCase):
         with patch('ugv_bringup.exploration.SETTINGS', replace(SETTINGS, max_replans=0)):
             self.assertEqual(self.s.tick(self.io, 12.), ('paused', 'Off course by 21.0 cm (limit 20 cm)'))
         self.assertIn('progress', self.s.tick(self.io, 11.2+SETTINGS.progress_timeout_s)[1])
-        for result in ('success', 'Nav2 aborted'):
-            self.io.result = result
-            self.assertEqual(self.s.tick(self.io, 12.)[0], 'paused')
+        self.io.result = 'Nav2 aborted'
+        self.assertEqual(self.s.tick(self.io, 12.)[0], 'paused')
         self.assertEqual(self.s.replans, 0)
         self.assertEqual(self.io.follow.call_count, 1)
 
@@ -485,17 +507,81 @@ class SurveyTests(unittest.TestCase):
         self.io.map_pose.return_value = (*self.s.leg[-1], 0.)
         self.io.result = 'success'
         self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
-        self.assertTrue(self.s.near_previous(self.s.leg[-1]))
+        endpoint = self.s.leg[-1]
+        self.assertFalse(self.s.near_previous(endpoint))
         self.s.begin(13.)
         self.assertIsNone(self.s.tick(self.io, 13.))
         self.s.stalled = SETTINGS.no_gain_limit-1
         self.io.explorer.latest = (14., replace(self.view, pose=self.io.map_pose.return_value))
         self.assertIn('coverage', self.s.tick(self.io, 14.)[1])
+        self.assertTrue(self.s.near_previous(endpoint))
         self.assertEqual(self.io.plan_to.call_count, 1)
+
+    def test_reverse_arrival_uses_settled_slam_pose_and_same_30_cm_limit(self):
+        for at_success, settled in ((.33, .29), (.24, .31)):
+            with self.subTest(settled=settled):
+                self.setUp()
+                rear = self.plan_rear_first()
+                self.io.result = 'No path'
+                self.assertIsNone(self.s.tick(self.io, 11.2))
+                self.io.result = 'success'
+                x, y = rear[-1]
+                self.io.map_pose.return_value = (x+at_success, y, 0.)
+                self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
+                self.s.begin(13.)
+                self.assertFalse(self.s.permits_motion(-.1))
+                self.assertIn('Checking arrival', self.s.status()['detail'])
+                pose = (x+settled, y, 0.)
+                view = detect(sample(['.'*80+'?'*8]*42, .05), pose, automatic=True)
+                self.io.explorer.latest = (14., replace(view, edges=()))
+                self.io.map_pose.return_value = None
+                self.assertIsNone(self.s.tick(self.io, 14.))
+                self.io.map_pose.assert_called_with(since=13.)
+                self.assertEqual(self.s.legs, 0)
+                self.io.map_pose.return_value = pose
+                self.io.pose = (x+at_success, y, 0.)  # EKF disagrees in both cases.
+                state, reason = self.s.tick(self.io, 14.1)
+                if settled < .30:
+                    self.assertEqual((state, self.s.visited), ('completed', [rear[-1]]))
+                else:
+                    self.assertEqual((state, self.s.visited), ('paused', []))
+                    self.assertIn('ended short', reason)
+                self.assertEqual(self.io.follow.call_count, 1)
+                self.assertEqual(self.io.plan_to.call_count, 2)
+
+    def test_settled_pose_still_needs_clear_route_and_tracking(self):
+        for issue in ('blockage', 'tracking', 'heading'):
+            with self.subTest(issue=issue):
+                self.setUp()
+                self.start_leg()
+                x, y = self.s.leg[-1]
+                self.io.map_pose.return_value = (x, y, 0.)
+                self.io.result = 'success'
+                self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
+                self.s.begin(13.)
+                pose = (x, y+.21 if issue == 'tracking' else y, pi if issue == 'heading' else 0.)
+                view = self.interrupted_view(17) if issue == 'blockage' else self.view
+                self.io.map_pose.return_value = pose
+                self.io.explorer.latest = (14., replace(view, pose=pose))
+                state, reason = self.s.tick(self.io, 14.)
+                if issue == 'tracking':
+                    self.assertEqual(state, 'next')
+                    self.assertIn('Off course', reason)
+                    self.assertFalse(self.s.arrival)
+                else:
+                    self.assertEqual(state, 'paused')
+                    self.assertIn('turn limit' if issue == 'heading' else 'no longer clear', reason)
+                self.assertEqual((self.s.legs, self.s.visited), (0, []))
+                self.assertEqual(self.io.plan_to.call_count, 1)
 
     def test_run_limit_and_completion(self):
         self.start_leg()
         self.s.legs = SETTINGS.max_legs-1
         self.io.map_pose.return_value = (*self.s.leg[-1], 0.)
         self.io.result = 'success'
-        self.assertEqual(self.s.tick(self.io, 12.)[0], 'completed')
+        self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
+        self.s.begin(13.)
+        self.io.explorer.latest = (14., replace(self.view, pose=self.io.map_pose.return_value))
+        self.assertEqual(self.s.tick(self.io, 14.)[0], 'completed')
+        self.assertEqual(self.s.legs, SETTINGS.max_legs)
+        self.assertEqual(self.io.plan_to.call_count, 1)

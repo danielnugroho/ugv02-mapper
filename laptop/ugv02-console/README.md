@@ -74,10 +74,12 @@ Manual suggestions are advisory. In **New map** and **Continue mapping**,
 choose **Mission control → Explore** to start
 [supervised exploration](../../docs/operator_console.md#supervised-exploration).
 The Pi checks 30 cm of mapped floor on each side of the original rover's
-centre and allows turns up to 90° per leg. It checks forward paths first.
-Within each direction it favours new ground and gentle initial turns.
-If none passes, the strip can show **Reversing on checked path** as the
-rover follows a rearward route. Watch behind it throughout the run.
+centre and allows turns up to 90° per leg. It favours new ground, then
+forward travel, then gentler starts. **Reversing on checked path** can
+appear even when a forward route back to a familiar spot is clear. Watch
+behind the rover throughout the run. **Checking arrival on a fresh map**
+means the Pi is verifying the settled SLAM position before counting the
+leg and choosing another route.
 The raw scan overlay can still show close echoes that the Pi filters out
 of SLAM below 12 cm.
 The laptop supplies explicit start and resume requests and the existing

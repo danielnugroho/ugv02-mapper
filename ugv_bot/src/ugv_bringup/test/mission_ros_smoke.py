@@ -6,6 +6,7 @@ bridge timer, ROS messages, action client, drive checks and operator socket.
 import json
 import math
 import os
+from copy import copy
 from pathlib import Path
 import subprocess
 import sys
@@ -13,6 +14,56 @@ import threading
 import time
 from types import SimpleNamespace as NS
 from unittest.mock import patch
+
+
+def check_explore_cancellation(runtime):
+    """Replay DDS delivery either side of the brake with the test publisher."""
+    from geometry_msgs.msg import Twist
+    from ugv_bringup.drive_policy import Gate, LEASE
+    from ugv_bringup.exploration import Survey
+    from ugv_bringup.mission_supervisor import Supervisor
+    from ugv_bringup.utils import constants as c
+
+    io = copy(runtime)
+    io.gate = gate = Gate(c, 'ros')
+    io.supervisor = s = Supervisor(io)
+    s.survey = Survey((0., 0., 0.))
+    s.survey.leg = ((0., 0.), (1., 0.))
+    io.kind, io.handle = 'follow_path', NS(cancel_goal_async=lambda: None)
+    io.cancelling = io.cancel_sent = False
+    now = time.monotonic()
+    io.accepted_at = now-1.
+    s.stop('next', 'Off course', now)
+    assert io.cancel_sent and not gate.armed
+
+    def deliver(speed=.134, *, conflict=True, writers=1, source='drive/nav2', age=.054):
+        msg = Twist()
+        msg.linear.x = speed
+        # Delivery 47 ms after the brake, normally sent 7 ms before it.
+        stamp = gate.reset_stamp + round((.047-age)*1e9)
+        gate.conflict_until = 0.
+        io.velocity(source, msg, stamp, now+.047, age, writers)
+        assert (gate.conflict_until > now) == conflict, (speed, writers, source, age)
+        assert not gate.armed and not gate.until and not gate.last_stamp and not gate.motion_until
+        assert gate.velocity == (0., 0.) and gate.owner is None
+
+    deliver(conflict=False)
+    deliver(writers=2)
+    deliver(source='drive/behavior')
+    deliver(age=.01)  # Published after braking.
+    deliver(age=LEASE)
+    deliver(speed=-.1)
+    with patch.object(io.node, 'get_publishers_info_by_topic', return_value=[NS(node_name='other')]):
+        deliver()
+    io.foreign = {'spin'}
+    deliver()
+    io.foreign = set()
+    s.survey.reverse = True
+    deliver(-.10, conflict=False)
+    deliver(-.16)
+    io.handle = None
+    deliver(-.10)
+    print('PASS only in-flight commands from the cancelling Explore controller were discarded.')
 
 
 def main():
@@ -190,6 +241,7 @@ def main():
             assert status['plan']['radio']==radio
             send('abort')
             until(lambda: status['state']=='aborted')
+        check_explore_cancellation(runtime)
         print('PASS Jazzy · staged idle, Nav2 goal/velocity, takeover, terminal cancellation, manual drive, return, '
               'resume, EKF step, failed goal held, explicit abort, both relay reconnect modes, fake UART only')
     finally:
