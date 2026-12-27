@@ -32,7 +32,7 @@ class LocalControls(unittest.TestCase):
         self.link = self.w.mission_link
         self.obj.bytesToWrite.return_value = 0
         self.link.proc = self.obj
-        self.link.accept(dict(version=2, mode='manual', switching='', state='idle', plan=None,
+        self.link.accept(dict(version=3, mode='manual', switching='', state='idle', plan=None,
                               revision='unit', epoch=0, step=0, lap=1, reason='', inhibit='',
                               ticket=12, error='', last_failure='', drive=dict(ticket=12, ready=True,
                                                                              armed=False, paused=False)))

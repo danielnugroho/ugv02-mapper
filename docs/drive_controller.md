@@ -33,7 +33,7 @@ handles snapshots outside the motor timer.
 [Switching control](operator_console.md#switch-control-without-losing-the-map)
 requires no launch change. Park and [save your map](operator_console.md#save-and-finish)
 before stopping a launch to use terminal ROS or upgrade an older build.
-Protocol version 2 requires [updating both ends](operations.md#7-updating-the-rover-software).
+Protocol version 3 adds consent for automatic return to origin and requires [updating both ends](operations.md#7-updating-the-rover-software).
 Rebuild any packaged console too.
 
 ## Configuration and protection
@@ -272,194 +272,66 @@ secondary controllers and teleop off the mission graph.
 
 ### Supervised frontier exploration
 
-[Explore](operator_console.md#supervised-exploration) is a separate run
-in the shared supervisor. It is available in **New map** and **Continue mapping**.
-The request contains no plan, coordinates, speed or policy. Starting requires
-mission control, fresh operator confirmation, stationary wheels, healthy
-drive inputs, a map pose and available Nav2 servers. The Pi rejects an
-active mission. An accepted run replaces any staged plan. The existing
-supervised link deadline applies throughout, including between legs.
-Losing the connection or missing a heartbeat deadline cancels motion.
-Only the operator can resume a paused run.
+[Explore](operator_console.md#supervised-exploration) chooses one destination
+at a time in **New map** or **Continue mapping**. A single operator
+confirmation covers successive goals, recovery and return to **map origin
+`G 0 0`**. The operator may start away from the origin. Starting requires
+mission control, a fresh heartbeat, stationary wheels, healthy drive inputs,
+a map pose and Nav2. The request carries no plan or coordinates. It replaces
+a staged plan and cannot interrupt an active run.
 
-1. A [Pi worker](../ugv_bot/src/ugv_bringup/ugv_bringup/frontier_observer.py)
-   analyses the latest stamped `/map` off the drive timer. The
-   [detector](../ugv_bot/src/ugv_bringup/ugv_bringup/frontiers.py) groups
-   boundaries on connected free floor and ranks up to three viewpoints.
-   The worker checks radial clearance around each cell. Obstacles, uncertain
-   cells, unknown floor and map edges all count against clearance. Only the
-   worker and bridge use the connectivity grid. `/ugv/frontiers` carries
-   display hints. `/safety/drive_state` reports the mode and active endpoint.
-2. At rest, the [supervisor](../ugv_bot/src/ugv_bringup/ugv_bringup/exploration.py)
-   waits for a fresh grid and SLAM pose. It requires a continuous route
-   through clear cells to the original start. It requests up to three
-   `ComputePathToPose` plans. Planning grants no drive authority.
-3. The Pi checks both ends of each plan and walks the cells crossed by
-   each segment. It keeps the clear beginning of the path up to `max_leg`.
-   A checked path can start in any direction. Explore first favours paths
-   that avoid an almost complete U-turn, then new ground and smaller
-   initial turns. If every usable path starts at least 160° behind the
-   current heading, the Pi looks for an intermediate waypoint on either
-   side. It tries 120° then 150° at the minimum forward leg distance
-   (60 cm by default). The waypoint must bring the rover closer to the
-   selected endpoint, with both straight segments on clear connected
-   floor. This gives the controller a lateral steering target. If neither
-   side qualifies, the original checked endpoint remains available.
-   The rover stops and surveys again after an intermediate arrival. It can
-   shorten a leg to avoid an earlier stop or revisit familiar floor as
-   needed. If the plan cuts too close to an inside corner to leave a useful
-   first leg, Explore can choose a point directly ahead and level with
-   the viewpoint. Both perpendicular segments must be clear and long
-   enough. The rover drives only to the corner and surveys again.
-4. Explore sends the chosen endpoint to
-   [NavigateToPose](https://api.nav2.org/actions/jazzy/navigatetopose.html)
-   through the same code as a `G` step. The [shared behaviour tree](../ugv_bot/src/ugv_bringup/config/ugv02_nav_to_pose.xml)
-   recomputes the route at 1 Hz, follows it with Regulated Pure Pursuit
-   and retries planner or controller failures after clearing the relevant
-   costmap. Nav2 can change heading and steer around obstacles. The initial
-   approach is a way to select the goal. Its shape no longer limits steering.
-5. On each motor tick the bridge checks the current SLAM position, the
-   mapped way out and the target. It checks the floor immediately ahead
-   during forward travel, including ramp-down. Nav2 handles its own route
-   updates. Loss of clearance ahead or at the goal, or a detour beyond
-   the leg range plus the planner allowance, brakes the rover for a
-   fresh survey. A lost exit, low clearance at the rover, stale data,
-   sensor stop, lost supervision or failed action pauses the run.
-6. Each completed goal and each straight backup ends at rest. The bridge
-   waits for Nav2 and its child actions to finish, wheel standstill, the
-   settling interval, a new grid and a new SLAM pose before choosing again.
+1. At rest, the [Pi worker](../ugv_bot/src/ugv_bringup/ugv_bringup/frontier_observer.py)
+   analyses a new stamped occupancy grid. The [detector](../ugv_bot/src/ugv_bringup/ugv_bringup/frontiers.py)
+   groups boundaries between connected known floor and unknown space.
+   It selects viewpoints on the mapped side and ranks them by boundary size,
+   distance over connected floor and heading. The Pi considers all ranked
+   viewpoints. It publishes at most three suggestions on `/ugv/frontiers`
+   and the active destination on `/safety/drive_state`.
+2. The [survey](../ugv_bot/src/ugv_bringup/ugv_bringup/exploration.py) skips
+   reached and temporarily failed viewpoints. The [supervisor](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_supervisor.py)
+   runs the selected coordinates as an ordinary `G x y` with no explicit
+   bearing. Both types of goal share `NavigateToPose`, the profile's goal
+   checker, the individual goal timeout (120 s by default) and the
+   [Nav2 behaviour tree](../ugv_bot/src/ugv_bringup/config/ugv02_nav_to_pose.xml).
+   Nav2 owns the journey, including turns, replanning and
+   [recovery](#nav2-recovery-handover). It can request repeated 0.50 m
+   backups at 0.15 m/s. The drive gate retains sensor stops, one-sided
+   pivots, velocity ownership and command deadlines. Spin recovery stays off.
+3. Nav2 success counts one viewpoint. Aborted, rejected or timed-out
+   viewpoint goals are set aside. Before choosing again the supervisor
+   brakes, waits for terminal navigation and child actions, confirms
+   continuous wheel standstill through the settling interval, then requires
+   a newer map and pose. It can reconsider failed viewpoints after a
+   successful visit adds mapped area. There is no fixed count of goals.
+4. With no qualifying frontier, coverage is **complete**. If a boundary
+   remains but no eligible viewpoint remains, coverage is **incomplete**.
+   In either case the supervisor sends the same `G 0 0`. The run finishes
+   after successful return and standstill. The final status preserves the
+   coverage outcome. Returning home earns no viewpoint credit.
+5. A protective stop, loss of supervision, invalid map or pose during
+   selection, unexpected cancellation or unavailable navigation pauses the
+   run. The operator must resume explicitly. A paused return retries only
+   `G 0 0`. A failed return stays paused for retry, manual takeover or abort.
+
+**Clearance applies to viewpoint selection.** The detector excludes map
+edges, obstacles, uncertain cells and unknown floor when finding connected
+viewpoints. A clipped start needs a clear link to an adjacent clear cell
+centre. Once a goal is active, ordinary Nav2 costmaps and the shared
+drive protections apply. Explore does not independently enforce a 30 cm
+corridor along the driven route or continuously verify an exit. A route
+back to the origin can become unavailable.
 
 The defaults live in `ugv_serial_bridge.ros__parameters.exploration` in
 [rover_params.yaml](../ugv_bot/src/ugv_bringup/config/rover_params.yaml).
-Rebuild and restart the Pi package after changes. Motor, one-sided pivot,
-battery, sonar and LiDAR protections apply throughout.
 
-| Setting | Default | Effect |
+| Setting | Default | Use |
 |---|---:|---|
-| `frontier_min_length`, `frontier_min_distance` | 0.50 m, 0.60 m | Minimum boundary size and viewpoint separation. A forward goal must be at least the larger of 0.60 m and twice the profile's XY tolerance away. |
-| `frontier_clearance`, `travel_clearance` | 0.30 m each | Free floor around the centre for manual hints and supervised travel respectively |
-| `body_margin` | 0.05 m | Extra room beyond body radius and position allowance |
-| `max_leg` | 1.50 m | Maximum length of the checked path used to select a goal |
-| `backup_distance`, `reverse_speed` | 0.30 m, 0.15 m/s | Length of the checked rear strip including braking, limited to 0.50 m. The active reverse and Nav2 cruise speeds can lower the speed cap. |
-| `braking_margin` | 0.07 m | Reserve this distance at the end of a backup and add it to the forward lookahead. Must be positive and smaller than `backup_distance`. |
-| `max_backups` | 5 | Maximum checked backups between confirmed forward arrivals or explicit resumes. Accepts 1–5. |
-| `recovery_progress`, `recovery_turn_deg` | 0.10 m, 5° | Minimum position or heading change on the settled SLAM pose for a repeat |
-| `turnaround_deg` | 160° | Initial path angle at which Explore looks for an offset waypoint |
-| `path_deviation` | 0.07 m | Planner endpoint and stationary position allowance, base forward lookahead and backup alignment limit |
-| `max_replans` | 3 | Ordinary replans after clearance loss, a changed approach or excessive range. Use 0 to pause immediately. Checked backups and Nav2's internal route updates are counted separately. |
-| `map_timeout_s`, `leg_timeout_s` | 8 s, 20 s | Maximum map age and wait for a new map, then a separate limit on planning or a straight backup |
-| `max_legs` | 20 | Finish after this many confirmed forward arrivals |
-| `min_gain_m2`, `no_gain_limit` | 0.10 m², 3 | Pause after three consecutive arrivals with too little new mapped area |
-
-The Pi uses the larger of `travel_clearance` and the sum of body radius,
-`path_deviation` and `body_margin`. The original profile requires
-18 + 7 + 5 = 30 cm. A larger chassis can require more room. Frontier
-selection, route checks and stopping points use whole grid cells with
-the radius rounded up. Connectivity cannot guarantee turning room or
-an exit if the physical environment changes.
-
-The forward check looks along the actual heading for `path_deviation`
-plus `braking_margin` (14 cm by default). The same distance applies when
-rechecking the obstruction at rest. The extra length gives the rover
-room to stop without widening the 30 cm margin on either side.
-
-For the forward check and the straight backup,
-the Pi first checks those same cells. If a cell corner fails, it measures
-the minimum distance from the full line traced by the rover centre to
-the edges and corners of occupied, uncertain and unknown cells. The
-same 30 cm minimum applies along the line and at both ends. The strip
-must stay inside the map.
-
-If a corner of the starting cell fails, the Pi checks the actual SLAM
-position and a continuous line to a fully clear neighbouring cell centre
-within `path_deviation` (7 cm). Only the clear cell seeds the search. The
-original position stays fixed as the exit reference, even on Resume.
-The same test applies on each new grid and to manual preview.
-
-Nav2 can place its first path point just across a grid boundary even
-when the rover's own cell is clear. In that case the Pi checks the exact
-line to the snapped point. If either starting cell is clipped, the Pi
-joins the actual pose directly to the first reachable path point. This
-link must have full clearance. That point and all skipped starting points
-must be within 7 cm of the rover. The rest of the route still uses the
-ordinary whole-cell checks. A later blocked segment always ends the
-usable part of the plan.
-
-During forward travel a clipped corner still needs an exact link within
-7 cm to a connected clear centre or the last fully clear position.
-During reverse the Pi checks the line back to the approved backup start.
-Disconnected floor, unknown space or a loss of actual clearance still
-stops the rover.
-
-Forward motion uses Nav2's progress checker (30 cm in 10 s) and the same
-`protection.nav2_goal_timeout_s` as `G` (120 s). A normal route update
-does not consume a fresh survey. A confirmed arrival or operator resume
-resets the fresh survey count.
-
-#### Arrival in the SLAM map
-
-After Nav2 reports success, wheel feedback must confirm standstill through
-the profile's settling interval (0.25 s by default). The Pi waits for a
-subsequent grid and `map → base_link` pose. It compares that pose to the
-actual map endpoint sent to Nav2, including a shortened goal. The limit
-is the profile's XY goal tolerance plus one cell (25 cm + 5 cm by default).
-Fresh EKF odometry remains mandatory for driving. Only the settled SLAM
-position confirms arrival. A short finish pauses without counting the
-leg or marking the endpoint as visited.
-
-#### Straight backup during exploration
-
-Explore can request a straight backup in three situations.
-
-- Nav2 requests reverse during recovery. The bridge withholds the tree's
-  ordinary 50 cm backup command. It requires [recovery feedback](https://github.com/ros-navigation/navigation2/blob/jazzy/nav2_bt_navigator/src/navigators/navigate_to_pose.cpp)
-  from the accepted navigator, an active backup action and a fresh, straight reverse
-  request from the verified behaviour server. It brakes, cancels that goal
-  and waits for standstill and a new map before authorising any reverse.
-- At rest, Explore has a frontier viewpoint but no usable forward approach
-  after comparing plans. If the map has no qualifying edges the run ends.
-  If it has edges but no accessible viewpoint the rover pauses.
-- The first **Mapped clearance ahead lost** stop uses a normal replan.
-  Once a backup has occurred and another is available, **Rechecking
-  after backup** allows the first stop of the next pair to trigger a
-  fresh forward check even if all three ordinary replans were used.
-  After a second consecutive stop, Explore waits for cancellation,
-  standstill, settling and a fresh map and pose. If still blocked, the Pi
-  checks for a backup. If the floor cleared, a normal replan slot is
-  required. Other replan causes break the sequence and use the ordinary
-  limit. Setting `max_replans` below two disables this trigger. Sensor
-  stops always pause the run.
-
-For each request the Pi projects a straight segment behind the current SLAM
-pose. The entire strip must be mapped free with the same radial clearance
-and connection to the start. With the defaults the bridge checks 30 cm
-behind the rover and sends a 23 cm
-[BackUp](https://api.nav2.org/actions/jazzy/backup.html) action. Only
-straight negative velocity from the verified behaviour server can drive
-it. Both tracks receive equal commands throughout both ramps. Nav2 retains
-its local collision check. The bridge rechecks the original strip and the
-remaining distance along the measured heading, including the braking
-reserve. Drift beyond the allowance, a blocked strip or a protective stop
-pauses motion. The bridge brakes on Nav2 success or 23 cm of SLAM
-displacement, whichever comes first. The last 7 cm allow for travel as
-the chassis stops. Actual travel depends on the floor and chassis.
-Verify it at standstill before relying on a new calibration. Manual
-control and ordinary `G` recovery use their existing settings.
-
-The rover stops and reassesses. A backup earns no arrival, coverage or
-replan credit. Up to five backups are available per confirmed forward
-arrival or explicit resume. Each repeat requires a forward drive attempt.
-The settled SLAM pose must differ by at least 10 cm **or** 5° from the
-start of that attempt and from each earlier backup start. This prevents
-repeated shuttling between the same positions. Every backup requires a
-fresh strip check. A sixth request or lack of progress pauses the run.
-Explore never follows a frontier path in reverse.
-During cancellation the bridge discards a fresh command in the expected
-direction sent by the verified server before braking. It never queues
-a velocity for the next goal. The shared Nav2 navigator allows 250 ms
-for a [cancelled action to report its result](https://github.com/ros-navigation/navigation2/blob/jazzy/nav2_behavior_tree/include/nav2_behavior_tree/bt_action_node.hpp).
-The bridge brakes before making the cancellation request. This wait
-does not extend the motor command deadline.
+| `frontier_min_length` | 0.50 m | Minimum boundary size |
+| `frontier_min_distance` | 0.60 m | Minimum distance from the rover and separation from other, reached or failed viewpoints |
+| `frontier_clearance`, `travel_clearance` | 0.30 m each | Radial clearance for manual suggestions and automatic selection |
+| `body_margin`, `path_deviation` | 0.05 m, 0.07 m | Automatic selection reserves at least the body radius plus both allowances. The latter also bounds the link from a clipped start. |
+| `map_timeout_s` | 8 s | Maximum grid age and wait for a fresh survey |
+| `min_gain_m2` | 0.10 m² | Minimum increase in known area across a successful visit before retrying failed viewpoints |
 
 ### Nav2 recovery handover
 
@@ -525,25 +397,15 @@ python3 -B test/mission_nav2_smoke.py --recovery
 python3 -B test/mission_nav2_smoke.py --blocked-backup
 python3 -B test/mission_nav2_smoke.py
 python3 -B test/mission_nav2_smoke.py --explore
-python3 -B test/mission_nav2_smoke.py --explore-partial
+python3 -B test/mission_nav2_smoke.py --explore-incomplete
 python3 -B test/mission_nav2_smoke.py --explore-turn
-python3 -B test/mission_nav2_smoke.py --explore-turnaround
-python3 -B test/mission_nav2_smoke.py --explore-start
-python3 -B test/mission_nav2_smoke.py --explore-snapped
+python3 -B test/mission_nav2_smoke.py --explore-return
 python3 -B test/mission_nav2_smoke.py --explore-replan
 python3 -B test/mission_nav2_smoke.py --explore-corridor
-python3 -B test/mission_nav2_smoke.py --explore-bend
 python3 -B test/mission_nav2_smoke.py --explore-recovery
-python3 -B test/mission_nav2_smoke.py --explore-clearance
-python3 -B test/mission_nav2_smoke.py --explore-blocked-strip
-python3 -B test/mission_nav2_smoke.py --explore-reverse
-python3 -B test/mission_nav2_smoke.py --explore-correction
-python3 -B test/mission_nav2_smoke.py --explore-reverse --explore-rear
-python3 -B test/mission_nav2_smoke.py --explore-reverse --explore-link
 python3 -B test/mission_nav2_smoke.py --explore-front
 python3 -B test/mission_nav2_smoke.py --explore-rear
 python3 -B test/mission_nav2_smoke.py --explore-link
-python3 -B test/mission_nav2_smoke.py --explore-exit
 python3 -B test/mission_nav2_smoke.py --explore-takeover
 ```
 
@@ -555,8 +417,8 @@ grids at standstill in both mapping modes. The `--antenna` variant injects
 unobserved and that observing the same floor during travel leaves a clear
 route. Use a fresh disposable workspace for
 each run. The mission test uses a test action server and the real SSH relay over pipes.
-It also injects delayed velocities during Explore cancellation and checks
-that competing and post-brake commands still raise a conflict.
+It rejects two frontier attempts in sequence, checks incomplete coverage
+and forces a failed return followed by an explicit retry.
 The Nav2 checks exercise a manual takeover, automatic recovery and a
 separate obstacle detour. `--recovery` adds a temporary obstacle to the local
 scan and checks for a stop on both sides of the reverse manoeuvre, followed
@@ -565,31 +427,12 @@ adds a rear wall and checks that Nav2 can replan without reversing when
 the front clears. Drive checks record serial output in memory. They do not
 measure physical braking, tyre slip or the rover’s actual turning radius.
 
-Explore tests cover two goals, front and rear sensor stops, loss of
-supervision, a blocked exit and manual takeover with explicit resume.
-`--explore-partial` checks a shortened goal. `--explore-turn` starts 152°
-away from the first path on open floor and checks that Nav2 turns using
-forward wheel commands. `--explore-turnaround` starts 177° away and checks
-an offset waypoint followed by forward arrival. `--explore-start` tests
-departure and the exit check with 30.6 cm of actual clearance and a
-clipped starting cell. `--explore-snapped` starts the rover in a clear
-cell with Nav2's first point across the boundary in a clipped cell.
-`--explore-corridor` uses a diagonal 90 cm passage.
-`--explore-bend` checks two forward goals through a right-angle bend in a
-90 cm passage.
-`--explore-replan` injects 25 cm of lateral slip and checks that Nav2
-updates the path under the same goal. `--explore-correction` shifts
-`map → odom` by 12 cm and checks the settled target error.
-
-`--explore-clearance` checks two consecutive stops for low mapped clearance
-ahead, one straight backup past a grid corner and a forward arrival.
-`--explore-recovery` forces Nav2 recovery and checks for a fresh map
-before and after straight reverse. `--explore-blocked-strip` changes the
-map while stopped to veto the backup. In `--explore-reverse` an uncertain
-cell leaves too little clear path for a forward goal. The test verifies
-equal wheel speeds, the speed cap, the shorter commanded distance,
-standstill and zero arrival credit. The simulated chassis stops instantly.
-Add `--explore-rear` or `--explore-link` to interrupt the backup.
+The Explore simulations start away from map origin. They check full
+viewpoint coordinates, a new frontier appearing while driving, Nav2
+recovery within the same goal, manual takeover, front and rear sensor
+stops, loss of supervision, a 152° start, a turn on the return trip, lateral slip and a diagonal
+90 cm corridor. Both the two-viewpoint run and a run with an inaccessible
+frontier end with `G 0 0` and a check of the coverage outcome.
 
 A separate stress test started the synthetic obstacle run near x = 0.15 m,
 y = −0.001 m and yaw = 0.01 rad. The simulated rover circled and exceeded

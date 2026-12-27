@@ -19,51 +19,20 @@ class Settings:
     frontier_min_distance: float
     travel_clearance: float
     body_margin: float
-    max_leg: float
-    backup_distance: float
-    braking_margin: float
-    reverse_speed: float
-    max_backups: int
-    recovery_progress: float
-    recovery_turn_deg: float
-    turnaround_deg: float
     path_deviation: float
-    max_replans: int
     map_timeout_s: float
-    leg_timeout_s: float
-    max_legs: int
     min_gain_m2: float
-    no_gain_limit: int
 
     def __post_init__(self):
         for name, value in vars(self).items():
-            if name != 'max_replans':
-                positive(name, value)
-        if type(self.max_replans) is not int or not 0 <= self.max_replans <= 3:
-            raise ValueError('max_replans must be an integer from 0 to 3')
-        if type(self.max_backups) is not int or not 1 <= self.max_backups <= 5:
-            raise ValueError('max_backups must be an integer from 1 to 5')
-        if self.braking_margin >= self.backup_distance:
-            raise ValueError('braking_margin must be smaller than backup_distance')
-        if not 90 < self.turnaround_deg <= 180 or self.recovery_turn_deg > 180:
-            raise ValueError('Check exploration turn angles')
-        if (self.travel_clearance < self.frontier_clearance
-                or self.path_deviation >= self.travel_clearance or self.backup_distance > .50
-                or self.max_leg < self.frontier_min_distance
-                or type(self.max_legs) is not int or type(self.no_gain_limit) is not int):
-            raise ValueError('Check exploration clearance, leg, backup and retry limits')
+            positive(name, value)
+        if self.travel_clearance < self.frontier_clearance or self.path_deviation >= self.travel_clearance:
+            raise ValueError('Check exploration clearance')
 
     def for_radius(self, radius):
         """Reserve the footprint, base tracking error and body margin once."""
         required = radius + self.path_deviation + self.body_margin
         return replace(self, travel_clearance=max(self.travel_clearance, required))
-
-    def reverse_limit(self, profile):
-        return min(self.reverse_speed, profile.speed_reverse, profile.desired_linear_vel)
-
-    @property
-    def backup_command_distance(self):
-        return self.backup_distance - self.braking_margin
 
 
 SETTINGS = Settings(**BRIDGE['exploration'])
@@ -254,7 +223,7 @@ def viewpoints(group, cardinal, known, steps, radius):
 
 
 def detect(grid, pose, settings=SETTINGS, automatic=False):
-    """Return frontier cells and up to three suggested viewpoints in map metres."""
+    """Rank viewpoints on connected floor. Only the manual preview stops at three."""
     w, h, res, ox, oy, yaw, data = grid
     if (len(data) != w*h or res <= 0 or not all(map(isfinite, (*pose, res, ox, oy, yaw)))):
         return Preview(message='Check pose')
@@ -339,7 +308,7 @@ def detect(grid, pose, settings=SETTINGS, automatic=False):
     for _, gx, gy in sorted(candidates, reverse=True):
         if all(hypot(gx-x, gy-y) >= settings.frontier_min_distance for x, y in goals):
             goals.append((gx, gy))
-            if len(goals) == 3:
+            if not automatic and len(goals) == 3:
                 break
     result = Preview(edges, tuple(goals))
     if automatic:

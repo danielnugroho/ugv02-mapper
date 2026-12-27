@@ -67,9 +67,9 @@ Done when: `throttled=0x0` and 5 V rail ≥ 4.9 V through a 1 h Nav2 mission on 
 
 - Rewrite `mission_executor` cleanly (Feb 2026 plan).
 - Frontier exploration — [manual preview](operator_console.md#frontier-preview)
-  tested while driving. Milestone B adds [supervised exploration](operator_console.md#supervised-exploration)
-  on the Pi. Next, field-test Nav2 frontier goals in 90 cm corridors,
-  checked straight backups, loss of clearance and manual takeover.
+  tested while driving. [Supervised exploration](operator_console.md#supervised-exploration)
+  uses ordinary `G` goals. Next, field-test viewpoint selection, alternative
+  destinations, return to map origin and coverage reporting across layouts.
 - Better recovery in narrow corridors (arc-backup instead of straight backup).
 - [Onboard arbitration](drive_controller.md) stops on conflict and supports
   [manual takeover](operator_console.md#switch-control-without-losing-the-map) during missions and exploration.

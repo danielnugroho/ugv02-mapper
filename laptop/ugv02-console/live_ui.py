@@ -408,7 +408,7 @@ class LiveView(View):
         if self.explore_goal:
             gx, gy = self.explore_goal
             self.icon('target', x+145, y+15, 18, LIME)
-            self.label(x+163, y+15, f'Active leg   {gx:+.2f}, {gy:+.2f} m', 13, TEXT, 500, limit=240)
+            self.label(x+163, y+15, f'Active goal   {gx:+.2f}, {gy:+.2f} m', 13, TEXT, 500, limit=240)
         elif preview and preview.goals:
             gx, gy = preview.goals[0]
             detail = f'Suggested   {gx:+.2f}, {gy:+.2f} m'

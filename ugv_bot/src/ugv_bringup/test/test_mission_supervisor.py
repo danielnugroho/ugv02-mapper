@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from ugv_bringup.drive_policy import Gate
-from ugv_bringup.frontiers import SETTINGS, detect
+from ugv_bringup.frontiers import Preview, detect
 from ugv_bringup.manual_input import ManualInput
 from ugv_bringup.utils import constants as c
 from ugv_bringup.mission_supervisor import Supervisor, validate
@@ -97,7 +97,6 @@ class Sequencing(unittest.TestCase):
 
     def test_exploration_only_from_idle_mapping_with_fresh_consent(self):
         self.assertFalse(self.s.status(self.now)['can_explore'])
-        self.assertEqual(self.s.status(self.now)['max_backups'], SETTINGS.max_backups)
         with self.assertRaisesRegex(ValueError, 'heartbeat'):
             self.s.request('explore', self.now)
         self.tick()
@@ -117,7 +116,6 @@ class Sequencing(unittest.TestCase):
     def test_exploration_never_inherits_independent_or_skip_and_never_auto_resumes(self):
         self.s.stage(plan([['D',1.]], radio='independent', failure='skip'))
         self.io.explorer = SimpleNamespace(latest=None)
-        self.io.explore_inhibit = lambda: ''
         self.io.map_pose = lambda **kw: self.io.pose
         self.tick()
         self.s.request('explore', self.now)
@@ -138,7 +136,7 @@ class Sequencing(unittest.TestCase):
                 self.s.request(action, self.now)
         self.io.pose = (.2,.3,.4)
         self.s.request('resume', self.now)
-        self.assertEqual(self.s.survey.home, (0.,0.))
+        self.assertIsNone(self.s.survey.target)
         self.io.problem = 'Front blocked'
         self.tick()
         self.tick()
@@ -151,40 +149,59 @@ class Sequencing(unittest.TestCase):
         self.assertIsNone(self.s.survey)
         self.assertEqual(self.io.target, (.30,0.))
 
-    def start_explore_leg(self):
+    def start_explore(self, view):
         self.io.pose = (1.05, 1.05, 0.)
         self.io.map_pose = lambda **kw: self.io.pose
-        self.io.explore_inhibit = Mock(return_value='')
         self.io.explorer = SimpleNamespace(latest=None, current=True)
-        self.io.plan_to = Mock(return_value=True)
-        self.io.navigate = Mock(return_value=True)
-        self.io.moving_forward = True
-        self.io.back_up = Mock(return_value=True)
+        self.io.navigate = Mock(wraps=self.io.navigate)
         self.tick()
         self.s.request('explore', self.now)
-        grid = (44, 21, .1, 0., 0., 0., (bytes(40)+bytes([255])*4)*21)
-        self.floor = grid
-        view = detect(grid, self.io.pose, automatic=True)
+        self.fresh_map(view)
+
+    def fresh_map(self, view):
         self.io.explorer.latest = (self.now+.1, view)
         self.tick()
-        self.io.planned = tuple((1.05+i*.05, 1.05) for i in range(53))
-        self.io.result = 'success'
-        self.tick()
-        self.assertTrue(self.s.nav_sent)
-        self.io.result = None
-        self.io.nav_busy, self.io.stationary = True, False
-        self.io.target = (.2, 0.)
+        self.assertEqual(self.s.state, 'running')
+        self.assertTrue(self.s.nav_sent and self.io.nav_busy)
 
-    def test_explore_arrival_requires_continuous_rest_and_a_later_map(self):
-        self.start_explore_leg()
-        survey = self.s.survey
-        goal = survey.leg[-1]
-        self.io.pose = (goal[0]-.4, goal[1], 0.)
+    def finish_goal(self, result):
+        self.io.result, self.io.nav_busy = result, False
+        self.tick()
+        self.assertEqual(self.s.state, 'stopping')
+        self.assertFalse(self.s.nav_sent)
+        self.tick()
+        self.tick()
+
+    def test_exact_frontier_g_is_not_shortened_or_replaced_by_map_updates(self):
+        grid = (44, 21, .1, 0., 0., 0., (bytes(40)+bytes([255])*4)*21)
+        view = detect(grid, (1.05, 1.05, 0.), automatic=True)
+        self.start_explore(view)
+        goal = view.goals[0]
+        self.assertGreater(goal[0]-1.05, 1.5)
+        self.io.navigate.assert_called_once_with(*goal, None)
+        self.io.explorer.latest = (self.now, Preview())
+        self.tick(12.)
+        self.assertTrue(self.s.nav_sent)
+        self.assertFalse(self.io.cancelled)
+        self.io.navigate.assert_called_once_with(*goal, None)
+        self.finish_goal('success')
+        self.assertEqual(self.s.survey.visited, [goal])
+        self.assertFalse(self.s.nav_sent)
+        self.fresh_map(Preview())
+        self.assertEqual(self.io.goal, (0., 0., None))
+        self.finish_goal('success')
+        self.assertEqual(self.s.state, 'completed')
+        self.assertIn('Coverage complete', self.s.reason)
+        self.assertEqual(self.s.status(self.now)['survey']['legs'], 1)
+
+    def test_next_goal_requires_terminal_action_continuous_rest_and_a_later_map(self):
+        self.start_explore(Preview(goals=((4., 5.),)))
+        self.io.stationary = False
         self.io.result = 'success'
         self.tick()
         self.assertEqual((self.s.state, self.s.after), ('stopping', 'next'))
-        self.assertEqual(self.io.target, (0., 0.))
-        self.assertFalse(self.s.nav_sent)
+        self.tick()
+        self.assertEqual(self.s.state, 'stopping')
         self.io.nav_busy = False
         self.tick()
         self.io.stationary = True
@@ -193,8 +210,7 @@ class Sequencing(unittest.TestCase):
         self.tick(.1)
         self.io.stationary = True
         self.tick()
-        self.io.pose = (*goal, 0.)
-        view = detect(self.floor, self.io.pose, automatic=True)
+        view = Preview(goals=((6., 7.),))
         self.io.explorer.latest = (self.now, view)
         self.tick(c.SETTLE_TIME/2)
         self.assertEqual(self.s.state, 'stopping')
@@ -202,177 +218,127 @@ class Sequencing(unittest.TestCase):
         self.assertEqual(self.s.state, 'running')
         self.tick()
         self.assertFalse(self.s.nav_sent)
-        self.assertEqual((survey.legs, self.io.plan_to.call_count), (0, 1))
-        self.io.explorer.latest = (self.now, view)
-        self.tick()
-        self.assertEqual((survey.legs, survey.visited), (1, [goal]))
-        self.assertEqual(self.io.plan_to.call_count, 2)
-        self.io.navigate.assert_called_once_with(*goal, None)
+        self.assertEqual(self.io.navigate.call_count, 1)
+        self.fresh_map(view)
+        self.assertEqual(self.io.goal, (6., 7., None))
 
-    def test_interrupted_arrival_is_discarded_on_resume(self):
-        self.start_explore_leg()
-        self.io.pose = (*self.s.survey.leg[-1], 0.)
-        self.io.result = 'success'
+    def test_exhaust_all_alternatives_then_return_once_and_report_incomplete(self):
+        goals = ((1., 2.), (3., 4.), (5., 6.), (7., 8.))
+        view = Preview(edges=((0., 1.),), goals=goals)
+        self.start_explore(view)
+        for goal in goals:
+            self.assertEqual(self.io.goal, (*goal, None))
+            self.finish_goal('Nav2 aborted')
+            self.assertEqual(self.s.state, 'running')
+            self.fresh_map(view)
+        self.assertEqual(self.io.goal, (0., 0., None))
+        self.assertEqual(self.io.navigate.call_count, 5)
+        self.assertEqual(self.s.survey.coverage, 'incomplete')
+        self.finish_goal('success')
         self.tick()
-        self.assertTrue(self.s.survey.arrival)
-        self.s.lost(self.now)
-        self.io.nav_busy, self.io.stationary = False, True
+        self.assertEqual(self.s.state, 'completed')
+        self.assertIn('Coverage incomplete', self.s.reason)
+        self.assertEqual(self.io.navigate.call_count, 5)
+        self.assertEqual(self.s.status(self.now)['survey']['legs'], 0)
+
+    def test_alternative_can_finish_mapping_without_retrying_an_obsolete_frontier(self):
+        self.start_explore(Preview(edges=((0., 1.),), goals=((1., 2.), (3., 4.))))
+        self.finish_goal('Nav2 rejected the goal')
+        # SLAM replaced the second suggestion while the first G was active.
+        self.fresh_map(Preview(edges=((0., 1.),), goals=((1., 2.), (5., 6.))))
+        self.assertEqual(self.io.goal, (5., 6., None))
+        self.finish_goal('success')
+        self.fresh_map(Preview())
+        self.assertEqual(self.io.goal, (0., 0., None))
+        self.finish_goal('success')
+        self.assertEqual(self.s.state, 'completed')
+        self.assertEqual(self.s.survey.coverage, 'complete')
+        self.assertEqual(self.io.navigate.call_count, 3)
+
+    def test_navigation_unavailable_pauses_without_skipping_viewpoints(self):
+        self.start_explore(Preview(goals=((1., 2.),)))
+        self.finish_goal('success')
+        self.io.navigate = Mock(return_value=False)
+        self.io.explorer.latest = (self.now, Preview(goals=((3., 4.), (5., 6.))))
+        self.tick()
         self.tick()
         self.assertEqual(self.s.state, 'paused')
-        self.s.request('resume', self.now)
-        self.assertFalse(self.s.survey.arrival)
-        self.assertEqual(self.s.survey.visited, [])
-        self.assertFalse(self.s.nav_sent)
+        self.assertIn('Nav2 goal unavailable', self.s.reason)
+        self.assertEqual(self.s.survey.failed, [])
+        self.io.navigate.assert_called_once_with(3., 4., None)
 
-    def lost_clearance_stop(self):
-        self.start_explore_leg()
-        raw = bytearray(self.floor[-1])
-        raw[10*44+25] = 100
-        grid = (*self.floor[:-1], bytes(raw))
-        self.io.explorer.latest = (self.now, detect(grid, self.io.pose, automatic=True))
+    def test_failed_return_pauses_and_resume_retries_only_origin(self):
+        self.start_explore(Preview(edges=((1., 0.),)))
+        self.assertEqual(self.io.goal, (0., 0., None))
+        self.finish_goal('Nav2 aborted')
+        self.assertEqual(self.s.state, 'paused')
+        self.assertIn('Return to origin failed', self.s.reason)
         self.tick()
-        self.assertEqual((self.s.state, self.s.after), ('stopping', 'next'))
-        self.assertTrue(self.io.cancelled)
-        self.assertFalse(self.s.nav_sent)
-        self.assertEqual(self.io.target, (0., 0.))
-        self.assertIn('target no longer clear', self.s.reason)
-
-    def test_explore_replan_waits_for_terminal_cancel_stillness_and_a_new_map(self):
-        self.lost_clearance_stop()
-        self.tick()
-        self.assertEqual(self.s.state, 'stopping')
-        self.io.nav_busy, self.io.result = False, 'Nav2 cancelled'
-        self.tick()
-        self.assertEqual(self.s.state, 'stopping')
-        view = detect(self.floor, self.io.pose, automatic=True)
-        self.io.explorer.latest = (self.now, view)
-        self.io.stationary = True
-        self.tick()
-        self.assertEqual(self.s.state, 'stopping')
-        self.tick()
-        self.assertEqual(self.s.state, 'running')
-        self.tick()
-        self.assertEqual(self.io.plan_to.call_count, 1)
         self.assertEqual(self.io.navigate.call_count, 1)
-        self.io.explorer.latest = (self.now, view)
+        self.s.request('resume', self.now)
+        self.fresh_map(Preview(goals=((2., 3.),)))
+        self.assertEqual(self.io.goal, (0., 0., None))
+        self.finish_goal('success')
+        self.assertEqual(self.s.state, 'completed')
+        self.assertIn('Coverage incomplete', self.s.reason)
+
+    def test_g_timeout_waits_for_cancellation_before_alternative(self):
+        view = Preview(goals=((4., 5.), (2., 3.)))
+        self.start_explore(view)
+        self.tick(121.)
+        self.assertTrue(self.io.cancelled)
         self.tick()
-        self.assertEqual(self.io.plan_to.call_count, 2)
-        self.assertEqual(self.s.survey.home, (1.05, 1.05))
-        self.assertIn('Replan 1/3', self.s.status(self.now)['survey']['detail'])
+        self.assertEqual(self.s.state, 'stopping')
+        self.io.nav_busy = False
+        self.io.result = 'Nav2 cancelled'
+        self.tick()
+        self.tick()
+        self.fresh_map(view)
+        self.assertEqual(self.io.goal, (2., 3., None))
+        self.tick()
+        self.assertTrue(self.s.nav_sent)
+        self.assertLess(self.s.elapsed, 1.)
 
-    def test_recovery_rechecks_new_map_before_any_reverse(self):
-        for blocked in (True, False):
-            with self.subTest(blocked=blocked):
-                self.setUp()
-                self.start_explore_leg()
-                self.s.survey.backup_requested = True
-                self.tick()
-                self.assertTrue(self.io.cancelled)
-                self.assertFalse(self.s.nav_sent)
-                self.assertEqual(self.io.target, (0., 0.))
-                self.io.nav_busy, self.io.result = False, 'Nav2 cancelled'
-                self.tick()
-                self.io.stationary = True
-                self.tick()
-                self.tick()
-                self.tick()
-                self.io.back_up.assert_not_called()
-                raw = bytearray(self.floor[-1])
-                if blocked:
-                    raw[10*44+5] = 100
-                view = detect((*self.floor[:-1], bytes(raw)), self.io.pose, automatic=True)
-                self.io.explorer.latest = (self.now, view)
-                self.tick()
-                if blocked:
-                    self.io.back_up.assert_not_called()
-                    self.assertEqual(self.s.after, 'paused')
-                else:
-                    self.io.back_up.assert_called_once_with(SETTINGS.backup_command_distance, .15)
-                    self.assertTrue(self.s.nav_sent and self.s.survey.reverse)
-
-    def test_second_ahead_stop_rechecks_both_directions_after_cancellation(self):
-        for change in ('blocked ahead', 'clear ahead', 'unknown behind', 'Rear blocked', 'disconnect'):
-            with self.subTest(change=change):
-                self.setUp()
-                self.start_explore_leg()
-                # West-facing start, eastward path. The rover needs room
-                # to move west first. The obstacle leaves only 28 cm ahead.
-                self.io.pose = (1.05, 1.05, math.pi)
-                raw = bytearray(self.floor[-1])
-                raw[10*44+6] = 100
-                view = detect((*self.floor[:-1], bytes(raw)), self.io.pose, automatic=True)
-                for attempt in (1, 2):
-                    self.io.explorer.latest = (self.now, view)
-                    self.tick()
-                    self.assertIn('Mapped clearance ahead lost', self.s.reason)
-                    self.assertEqual((self.s.state, self.s.after), ('stopping', 'next'))
-                    self.assertEqual(self.s.survey.replans, 1)
-                    self.assertEqual(self.s.survey.ahead_stops, attempt)
-                    self.assertTrue(self.io.cancelled)
-                    self.io.nav_busy, self.io.result = False, 'Nav2 cancelled'
-                    self.tick()
-                    self.assertEqual(self.s.state, 'stopping')
-                    self.io.stationary = True
-                    self.tick()
-                    self.tick()
-                    self.tick()
-                    self.assertEqual(self.s.state, 'running')
-                    self.assertEqual(self.io.plan_to.call_count, attempt)
-                    self.io.back_up.assert_not_called()
-                    if attempt == 1:
-                        self.io.explorer.latest = (self.now, view)
-                        self.tick()
-                        self.io.result = 'success'
-                        self.tick()
-                        self.assertEqual(self.io.navigate.call_count, 2)
-                        self.io.nav_busy, self.io.stationary, self.io.result = True, False, None
-                        self.io.cancelled = False
-                if change == 'clear ahead':
-                    raw[10*44+6] = 0
-                elif change == 'unknown behind':
-                    raw[10*44+15] = 255
-                elif change == 'Rear blocked':
-                    self.io.explore_inhibit.return_value = change
-                elif change == 'disconnect':
-                    self.s.lost(self.now)
-                self.io.explorer.latest = (self.now, detect((*self.floor[:-1], bytes(raw)), self.io.pose, automatic=True))
-                self.tick()
-                if change == 'blocked ahead':
-                    self.assertEqual(self.s.survey.replans, 1)
-                    self.io.back_up.assert_called_once_with(SETTINGS.backup_command_distance, .15)
-                    self.assertTrue(self.s.survey.reverse)
-                else:
-                    self.io.back_up.assert_not_called()
-                    if change == 'clear ahead':
-                        self.assertEqual(self.s.survey.replans, 2)
-                        self.assertEqual(self.io.plan_to.call_count, 3)
+    def test_protective_stops_and_interruption_prevent_alternatives_and_return(self):
+        for view in (Preview(goals=((4., 5.), (2., 3.))), Preview()):
+            for cause in ('Front blocked', 'Rear blocked', 'Waiting for chassis', 'Lost pose',
+                          'disconnect', 'pause', 'manual', 'abort', 'Nav2 cancelled'):
+                with self.subTest(cause=cause, returning=not view.goals):
+                    self.setUp()
+                    self.start_explore(view)
+                    self.io.result = 'Nav2 aborted'
+                    if cause in ('pause', 'manual', 'abort'):
+                        self.s.request(cause, self.now)
+                    elif cause == 'disconnect':
+                        self.s.lost(self.now)
+                    elif cause == 'Nav2 cancelled':
+                        self.io.result = cause
                     else:
-                        self.assertEqual(self.s.after, 'paused')
+                        self.io.problem = cause
+                    self.tick()
+                    self.io.problem = ''
+                    self.io.nav_busy = False
+                    self.tick()
+                    self.tick()
+                    self.assertEqual(self.s.state, 'aborted' if cause == 'abort' else 'paused')
+                    self.assertFalse(self.s.survey.failed)
+                    self.assertEqual(self.io.navigate.call_count, 1)
 
-    def test_explore_replan_never_overrides_a_stop_during_cancellation(self):
-        for cause in ('Front blocked', 'Rear blocked', 'Nav2 aborted', 'Lost pose',
-                      'disconnect', 'pause', 'manual', 'abort'):
-            with self.subTest(cause=cause):
+    def test_stop_while_settling_after_failure_prevents_any_new_goal(self):
+        for fault in ('Other velocity source', 'Supervision lost', 'Waiting for chassis'):
+            with self.subTest(fault=fault):
                 self.setUp()
-                self.lost_clearance_stop()
-                if cause in ('pause', 'manual', 'abort'):
-                    self.s.request(cause, self.now)
-                elif cause == 'disconnect':
+                self.start_explore(Preview(goals=((4., 5.),)))
+                self.io.result, self.io.nav_busy = 'Nav2 aborted', False
+                self.tick()
+                if fault == 'Supervision lost':
                     self.s.lost(self.now)
-                elif cause == 'Nav2 aborted':
-                    self.io.result = cause
-                elif cause == 'Lost pose':
-                    self.io.problem = cause
                 else:
-                    self.io.explore_inhibit.return_value = cause
+                    self.io.problem = fault
                 self.tick()
                 self.io.problem = ''
-                self.io.explore_inhibit.return_value = ''
-                self.io.nav_busy, self.io.stationary = False, True
                 self.tick()
-                self.tick()
-                self.assertEqual(self.s.state, 'aborted' if cause == 'abort' else 'paused')
-                self.assertEqual(self.io.plan_to.call_count, 1)
+                self.assertEqual(self.s.state, 'paused')
                 self.assertEqual(self.io.navigate.call_count, 1)
 
     def test_resume_uses_remaining_distance(self):
@@ -491,7 +457,7 @@ class Sequencing(unittest.TestCase):
 
     def test_no_replayed_start_or_stale_heartbeat(self):
         ch = SimpleNamespace(supervisor=self.s, manual=SimpleNamespace(owner='unit'), tickets=deque([10000000]), error='')
-        msg = dict(version=2,ticket=10000000,revision=self.s.revision,epoch=self.s.epoch,
+        msg = dict(version=3,ticket=10000000,revision=self.s.revision,epoch=self.s.epoch,
                    action='stage',plan=plan([['D',1.]]))
         MissionSocket.receive(ch,msg,self.now)
         with self.assertRaises(ValueError):
@@ -715,10 +681,15 @@ class ConsoleOwnership(unittest.TestCase):
         if self.gate.manual and not self.s.switching:
             self.gate.status(self.now)
         self.sock.tickets.append(ticket)
-        self.packet = dict(version=2,ticket=ticket,revision=self.s.revision,epoch=self.s.epoch)
+        self.packet = dict(version=3,ticket=ticket,revision=self.s.revision,epoch=self.s.epoch)
 
     def send(self, action='drive', **kwargs):
         self.sock.receive(dict(self.packet, action=action, **kwargs), self.now)
+
+    def test_old_console_cannot_authorise_automatic_return(self):
+        with self.assertRaisesRegex(ValueError, 'protocol mismatch'):
+            self.send('explore', version=2)
+        self.assertIsNone(self.s.survey)
 
     def test_no_exploration_payload_or_authority_in_manual_mode(self):
         with self.assertRaisesRegex(ValueError, 'Mission control'):

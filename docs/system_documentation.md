@@ -388,9 +388,8 @@ in ForceSuccess** (so a blocked backup does not abort the recovery), and Wait
 For a managed `G` goal, the [drive controller](drive_controller.md#nav2-recovery-handover)
 waits for the outgoing Nav2 server to command zero and for the wheels to
 stop before the other server can move the rover. The same rule applies
-when returning to path following after backup. For a supervised frontier
-goal, the Pi intercepts a reverse request and checks a separate
-[short straight backup](drive_controller.md#straight-backup-during-exploration).
+when returning to path following after backup. [Explore](drive_controller.md#supervised-frontier-exploration)
+uses this same recovery sequence for each viewpoint and the return to origin.
 
 ### 7.2 Sending goals
 
@@ -658,25 +657,14 @@ and [ROS recovery](drive_controller.md#recover-from-a-stop).
 In mapping sessions the Pi [detects frontiers](drive_controller.md#supervised-frontier-exploration)
 and publishes display hints on `/ugv/frontiers`. Manual driving remains
 operator-controlled. After explicit [Explore](operator_console.md#supervised-exploration)
-confirmation, the supervisor checks short approaches, mapped clearance
-and a route to the original start. If the actual pose or Nav2's first
-point falls in a clipped grid cell, the Pi checks a connection to
-reachable floor within 7 cm. The Pi sends
-each forward destination to the same Nav2 navigator as a `G` goal.
-For a near U-turn it can select a checked waypoint to one side first.
-The Pi verifies each
-[arrival in the SLAM map](drive_controller.md#arrival-in-the-slam-map)
-after standstill. Nav2 recovery, lack of a usable approach or two
-consecutive stops for lost mapped clearance ahead can trigger a
-[checked straight backup](drive_controller.md#straight-backup-during-exploration),
-followed by a fresh survey. The default 7 cm braking allowance extends
-the forward check to 14 cm and shortens the reverse command to 23 cm
-within a checked 30 cm strip. The original 30 cm radial clearance
-still applies. Explore allows five backups per confirmed forward arrival
-or operator resume. A recovery can continue after three ordinary replans.
-Each repeat requires a forward attempt and measurable SLAM progress or
-heading change. A lost link or protective stop pauses exploration until
-the operator intervenes.
+confirmation, the Pi selects a viewpoint on connected, clear floor
+and runs an ordinary `G` step. Nav2 handles the route and recovery. At
+rest the Pi waits for a fresh map and selects again, setting aside
+failed viewpoints. With no qualifying frontier left it returns to the
+map origin with `G 0 0`. If frontiers remain but the Pi has exhausted the
+alternatives, it makes the same return and reports incomplete coverage.
+A lost link, protective stop or failed return pauses the run for the
+operator. The map stays open.
 
 ---
 

@@ -108,8 +108,8 @@
 #
 #   The shared tree retries each planner or controller once after clearing
 #   its costmap. G then alternates backup with backup, clear and wait (2 s)
-#   for up to four retries. Explore checks a separate short backup before
-#   choosing a new goal. Neither mode requests spin recovery.
+#   for up to four retries. Explore uses this same G behaviour tree.
+#   Neither mode requests spin recovery.
 # =============================================================================
 
 bt_navigator:
@@ -511,7 +511,7 @@ behavior_server:
     backup:
       plugin: "nav2_behaviors::BackUp"
       # Slow reverse to maintain odometry accuracy and avoid brownout.
-      # G requests 0.50 m at 0.15 m/s. Explore authorises its own shorter backup.
+      # G and Explore request 0.50 m at 0.15 m/s.
       time_allowance: 10.0
 
     wait:

@@ -488,7 +488,7 @@ no previous ROS setup).
 - During a live turn the path still passed its clearance check, but the
   rover centre moved over 7 cm from the path and Explore paused. The old
   message combined tracking error and a blocked route.
-- Added [adaptive tracking](drive_controller.md#adaptive-path-tracking)
+- Added [adaptive tracking](drive_controller.md#supervised-frontier-exploration)
   on forward and reverse legs. The Pi measures distance to path segments
   and allows 7–20 cm based on extra mapped space. The 30 cm clearance
   and one-sided pivot protection are unchanged. The console now reports
@@ -535,7 +535,7 @@ no previous ROS setup).
   46 recorded decisions independently changed seven selections from a
   familiar forward route to a new checked reverse route.
 - Nav2 now uses the latest SLAM correction for the checked endpoint.
-  Explore verifies [arrival](drive_controller.md#arrival-in-the-slam-map)
+  Explore verifies [arrival](drive_controller.md#supervised-frontier-exploration)
   after standstill. With the original recorded trajectories, three of the
   six short finishes were inside the limit on the first settled map.
   In an isolated Nav2 test, a 12 cm correction during reverse travel
@@ -556,7 +556,7 @@ no previous ROS setup).
   90 cm corridor. The new radial check keeps 30 cm around the original
   rover centre. A separate test showed a smoothed path cutting too close
   to an inside wall. Explore can now stop beside the turn and reassess.
-- A [straight backup](drive_controller.md#straight-backup-during-exploration)
+- A [straight backup](drive_controller.md#supervised-frontier-exploration)
   replaces reverse frontier following. The default is one 30 cm backup
   at up to 0.15 m/s after checking the whole strip. Nav2 can request it
   during recovery. Explore can also request it if no forward approach
@@ -586,7 +586,7 @@ no previous ROS setup).
   replay, a 5 cm grid square would have blocked the backup because one
   corner was 29.2 cm from an obstacle. The proposed centre line stayed
   34.3 cm from that obstacle and at least 33.2 cm from all obstacles.
-- [Explore](drive_controller.md#straight-backup-during-exploration) now
+- [Explore](drive_controller.md#supervised-frontier-exploration) now
   checks the actual line for the forward lookahead and straight backup.
   After two consecutive mapped stops ahead it can use the existing
   single backup if a fresh map still shows the blockage. The 30 cm
@@ -601,7 +601,7 @@ no previous ROS setup).
   a path starting almost 177° behind it led to forward travel with
   little steering, even after a backup. A separate `G` retry eventually
   turned around after four longer Nav2 backups.
-- [Explore](drive_controller.md#straight-backup-during-exploration)
+- [Explore](drive_controller.md#supervised-frontier-exploration)
   now allows up to three 30 cm backups between confirmed forward arrivals
   or explicit resumes. Each repeat needs a forward attempt and a change
   of 10 cm or 5° from that attempt's start and every earlier backup start.
@@ -623,7 +623,7 @@ no previous ROS setup).
   reconstructed first point had 36.06 cm. The Pi now checks this start
   precisely and can join the first reachable point within 7 cm. Both
   replayed paths passed with the original 30 cm margin.
-- [Supervised Explore](drive_controller.md#straight-backup-during-exploration)
+- [Supervised Explore](drive_controller.md#supervised-frontier-exploration)
   allows five checked backups per confirmed arrival or explicit resume.
   An ongoing recovery can recheck the forward approach after all three
   ordinary replans. Repeats still require a forward attempt, measured
@@ -633,3 +633,21 @@ no previous ROS setup).
   full 30 cm strip and looks 14 cm ahead during forward travel. Replay
   flagged both low-clearance stops earlier and left all 22 successful
   approaches clear. Verify actual stopping distances on the rover.
+
+### 2026-12-27 — Run Explore as successive G goals and return to map origin
+
+- [Explore](operator_console.md#supervised-exploration) now selects a full
+  frontier viewpoint on a fresh grid and runs the same `G` step as an
+  uploaded mission. Nav2 handles routing, arrival and recovery. Removed
+  the extra path checks, turn waypoints, short backups and leg limit.
+  The detector retains its clearance filter for viewpoint selection.
+- The Pi considers all ranked viewpoints beyond the three shown. It sets
+  failed destinations aside and tries alternatives. A successful visit
+  that adds mapped area can make a failed destination eligible again.
+- Both normal completion and exhaustion of usable viewpoints trigger
+  `G 0 0`. The latter reports incomplete coverage. A failed return pauses
+  for operator action. Console protocol 3 requires matching software so
+  an older confirmation cannot authorise automatic return.
+- Isolated Jazzy tests covered alternative selection, automatic return,
+  retry after a failed return, normal Nav2 recovery, protective stops,
+  loss of supervision and manual takeover. Physical validation is pending.

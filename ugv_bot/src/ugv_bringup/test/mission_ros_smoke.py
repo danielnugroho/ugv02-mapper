@@ -16,76 +16,43 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 
-def check_explore_cancellation(runtime):
-    """Replay DDS delivery either side of the brake with the test publisher."""
+def check_command_ownership(runtime):
+    """Explore must admit and revoke Nav2 motion exactly like an uploaded G."""
     from geometry_msgs.msg import Twist
-    from ugv_bringup.drive_policy import Gate, LEASE
+    from ugv_bringup.drive_policy import Gate
     from ugv_bringup.exploration import Survey
     from ugv_bringup.mission_supervisor import Supervisor
     from ugv_bringup.utils import constants as c
 
-    io = copy(runtime)
-    io.gate = gate = Gate(c, 'ros')
-    io.supervisor = s = Supervisor(io)
-    s.survey = Survey((0., 0., 0.))
-    s.survey.leg = ((0., 0.), (1., 0.))
-    io.kind, io.handle = 'navigate_to_pose', NS(cancel_goal_async=lambda: None)
-    io.cancelling = io.cancel_sent = False
-    now = time.monotonic()
-    io.accepted_at = now-1.
-    s.stop('next', 'Mapped clearance ahead lost', now)
-    assert io.cancel_sent and not gate.armed
-
-    def deliver(speed=.134, *, conflict=True, writers=1, source='drive/nav2', age=.054, yaw=0.):
-        msg = Twist()
-        msg.linear.x = speed
-        msg.angular.z = yaw
-        # Delivery 47 ms after the brake, normally sent 7 ms before it.
-        stamp = gate.reset_stamp + round((.047-age)*1e9)
-        gate.conflict_until = 0.
-        io.velocity(source, msg, stamp, now+.047, age, writers)
-        assert (gate.conflict_until > now) == conflict, (speed, writers, source, age)
-        assert not gate.armed and not gate.until and not gate.last_stamp and not gate.motion_until
-        assert gate.velocity == (0., 0.) and gate.owner is None
-
-    deliver(conflict=False)
-    deliver(writers=2)
-    deliver(source='drive/behavior')
-    deliver(age=.01)  # Published after braking.
-    deliver(age=LEASE)
-    deliver(speed=-.1)
-    with patch.object(io.node, 'get_publishers_info_by_topic', return_value=[NS(node_name='other')]):
-        deliver()
-    io.foreign = {'spin'}
-    deliver()
-    io.foreign = set()
-    s.survey.reverse = True
-    io.kind = 'backup'
-    deliver(-.10)
-    behavior = NS(node_name='behavior_server', node_namespace=io.node.get_namespace())
-    with patch.object(io.node, 'get_publishers_info_by_topic', return_value=[behavior]*3):
-        deliver(-.10, source='drive/behavior', conflict=False)
-        deliver(-.16, source='drive/behavior')
-        deliver(-.10, source='drive/behavior', yaw=.001)
-        deliver(.10, source='drive/behavior')
-        deliver(-.10, source='drive/behavior', writers=0)
-        io.handle = None
-        deliver(-.10, source='drive/behavior')
-    print('PASS only in-flight commands from the cancelling Explore controller were discarded.')
-
-    # A recovery Twist can request a stop but it cannot authorise reverse.
-    io.gate = gate = Gate(c, 'ros')
-    io.kind, io.handle = 'navigate_to_pose', NS()
-    io.cancelling = io.cancel_sent = False
-    s.state, s.nav_sent, s.survey.reverse = 'running', True, False
-    msg = Twist()
-    msg.linear.x = -.15000000596046448
-    with patch.object(io.node, 'get_publishers_info_by_topic', return_value=[behavior]*3):
-        for io.recoveries, io.motion_actions in [(0, set()), (1, set()), (0, {'backup'}), (1, {'backup'})]:
-            io.velocity('drive/behavior', msg, time.time_ns(), now, .01, 1)
-            assert s.survey.backup_requested == bool(io.recoveries and io.motion_actions)
-            assert not gate.armed and gate.velocity == (0., 0.) and not gate.last_stamp
-    print('PASS a verified Nav2 recovery request never powered the wheels directly.')
+    for survey in (None, Survey()):
+        for source, node, speed in [('drive/nav2', 'controller_server', .2),
+                                    ('drive/behavior', 'behavior_server', -.15)]:
+            io = copy(runtime)
+            io.gate = gate = Gate(c, 'ros')
+            io.supervisor = s = Supervisor(io)
+            s.survey, s.state, s.nav_sent = survey, 'running', True
+            io.handle = NS(cancel_goal_async=lambda: None)
+            io.cancelling = io.cancel_sent = False
+            now = time.monotonic()
+            io.accepted_at = now-.1
+            for k, v in dict(chassis=12., power=0, moving=False, laser_front=True, laser_rear=True,
+                             sonar_front=True, front=2., rear=2., left_sonar=2., right_sonar=2.).items():
+                gate.sample(k, v, now)
+            msg = Twist()
+            msg.linear.x = speed
+            server = NS(node_name=node, node_namespace=io.node.get_namespace())
+            with patch.object(io.node, 'get_publishers_info_by_topic', return_value=[server]):
+                io.velocity(source, msg, time.time_ns(), now, .2, 1)
+                assert not gate.armed  # Published before acceptance.
+                io.velocity(source, msg, time.time_ns(), now, .01, 1)
+                assert gate.armed and gate.velocity == (speed, 0.) and gate.owner == source
+                s.stop('paused', 'Operator pause', now)
+                assert io.cancel_sent and not gate.armed
+                for stamp in (gate.reset_stamp-1, gate.reset_stamp+1):
+                    io.velocity(source, msg, stamp, now+.03, .02, 1)
+                    assert not gate.armed and gate.velocity == (0., 0.) and not gate.motion_until
+                    assert gate.conflict_until > now
+    print('PASS G and Explore share controller, recovery and cancellation checks.')
 
 
 def main():
@@ -98,7 +65,8 @@ def main():
     from rclpy.node import Node
     from rclpy.task import Future
     from geometry_msgs.msg import Twist, TransformStamped
-    from nav_msgs.msg import Odometry
+    from nav_msgs.msg import OccupancyGrid, Odometry
+    from rclpy.qos import QoSProfile, DurabilityPolicy
     from nav2_msgs.action import NavigateToPose
     frames = []
     uart = NS(in_waiting=0, write=frames.append, close=lambda: None)
@@ -116,6 +84,16 @@ def main():
     odom = controller.create_publisher(Odometry, '/odometry/filtered', 1)
     velocity = controller.create_publisher(Twist, '/drive/nav2', 1)
     goals, pending, cancels = [], [], []
+    grid = controller.create_publisher(OccupancyGrid, '/map', QoSProfile(
+        depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    floor = OccupancyGrid()
+    floor.header.frame_id = 'map'
+    floor.info.resolution = .1
+    floor.info.width, floor.info.height = 61, 31
+    floor.info.origin.position.x, floor.info.origin.position.y = -3.05, -1.55
+    floor.info.origin.orientation.w = 1.
+    floor.data = ([-1]*4 + [0]*53 + [-1]*4)*31
+    last_grid = 0.
 
     async def execute(handle):
         goals.append(handle.request.pose)
@@ -142,7 +120,7 @@ def main():
     def attach():
         process = subprocess.Popen([sys.executable, '-Bu', '-m', 'ugv_bringup.mission_relay'],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        process.stdin.write(json.dumps(dict(version=2, action='hello', owner='a'*32, resume=False)).encode()+b"\n")
+        process.stdin.write(json.dumps(dict(version=3, action='hello', owner='a'*32, resume=False)).encode()+b"\n")
         process.stdin.flush()
         os.set_blocking(process.stdout.fileno(), False)
         return process
@@ -153,11 +131,12 @@ def main():
     publish = False
 
     def send(action, **fields):
-        peer.stdin.write(json.dumps(dict(action=action, version=2, ticket=status['ticket'],
+        peer.stdin.write(json.dumps(dict(action=action, version=3, ticket=status['ticket'],
                                   revision=status['revision'], epoch=status['epoch'], **fields)).encode()+b"\n")
         peer.stdin.flush()
 
     def until(check, timeout=5.):
+        nonlocal last_grid
         deadline = time.monotonic()+timeout
         while time.monotonic() < deadline:
             now = time.monotonic()
@@ -167,6 +146,10 @@ def main():
                              sonar_front=True, front=2., rear=2., left_sonar=2., right_sonar=2.).items():
                 g.sample(k, v, now)
             stamp = bridge.get_clock().now().to_msg()
+            if runtime.supervisor.survey and now-last_grid >= .25:
+                floor.header.stamp = stamp
+                grid.publish(floor)
+                last_grid = now
             m = Odometry()
             m.header.stamp = stamp
             m.pose.pose.position.x = position
@@ -263,7 +246,31 @@ def main():
             assert status['plan']['radio']==radio
             send('abort')
             until(lambda: status['state']=='aborted')
-        check_explore_cancellation(runtime)
+        # No ComputePathToPose or BackUp server exists here. A fresh map
+        # should yield two distinct G attempts, then a supervised G 0 0.
+        first = len(goals)
+        send('explore')
+        until(lambda: len(goals) == first+1)
+        assert goals[-1].pose.position.x > 2.
+        pending[-1].set_result('abort')
+        until(lambda: len(goals) == first+2)
+        assert goals[-1].pose.position.x < -2.
+        pending[-1].set_result('abort')
+        until(lambda: len(goals) == first+3)
+        assert goals[-1].pose.position.x == goals[-1].pose.position.y == 0.
+        pending[-1].set_result('abort')
+        until(lambda: status['state']=='paused')
+        assert 'Return to origin failed' in status['reason']
+        assert not bridge.gate.armed and status['survey']['coverage'] == 'incomplete'
+        send('resume')
+        until(lambda: len(goals) == first+4)
+        assert goals[-1].pose == goals[-2].pose
+        pending[-1].set_result('success')
+        until(lambda: status['state']=='completed')
+        assert 'Coverage incomplete' in status['reason'] and status['survey']['legs'] == 0
+        assert not bridge.gate.armed and runtime.can_save_map(time.monotonic())
+        print('PASS alternative viewpoint, incomplete coverage and explicit return retry.')
+        check_command_ownership(runtime)
         print('PASS Jazzy · staged idle, Nav2 goal/velocity, takeover, terminal cancellation, manual drive, return, '
               'resume, EKF step, failed goal held, explicit abort, both relay reconnect modes, fake UART only')
     finally:

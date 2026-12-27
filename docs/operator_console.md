@@ -53,7 +53,7 @@ offers three choices. The same choices appear with `ugvsession gui missions --li
 | **Localisation only** | Drive or run Nav2 missions against a finished map. | SLAM tracks the rover against the saved graph. Saving is disabled. |
 
 In either mapping mode, **Monitor** shows [frontiers and suggested viewpoints](#frontier-preview)
-while you drive. For the Pi to choose and follow short paths, start
+while you drive. For the Pi to choose and visit viewpoints, start
 [supervised exploration](#supervised-exploration) from **Mission control**.
 
 For either saved-map mode, select a name from the list, then set the starting pose.
@@ -318,147 +318,54 @@ now live on the Pi. Update the console and Pi package together.
 
 ### Supervised exploration
 
-**Explore** lets the rover choose successive viewpoints while you watch.
-**One confirmation authorises multiple short drives and straight backups.**
-The rover can replan while moving and start another drive after a stop.
-Use **Pause** to keep it stopped.
-Keep the rover and the area behind it in sight, with the power cutoff
-within reach. Use level, open floor with people and pets clear.
-Physically block stairs, drop-offs and areas to keep out.
-The map can miss obstacles and a doorway can close. **The rover cannot
-guarantee an exit or drive itself home.**
+**Explore** chooses one frontier viewpoint at a time and drives to it
+using an ordinary `G x y` goal. **One confirmation also authorises automatic
+recovery, alternative viewpoints and return to map origin (`G 0 0`).**
+The origin is the blue cross on the map. It can be different from where
+you pressed **Explore**, especially when continuing an existing map.
 
-1. [Update and rebuild the Pi package](operations.md#7-updating-the-rover-software)
-   and use the matching console. In `ugvsession drive`, choose **New map**
-   or **Continue mapping**. Check that the live scan lines up with the map.
-   In clear space, make a short manual pass so the scanner sees the floor
-   from more than one position. Stop and wait for the next grid update.
-   With the original chassis profile the Pi checks for **30 cm of mapped
-   free space from the rover centre** on each side of the route.
-   A grid corner can be too close even when the rover has room. The Pi
-   checks the actual SLAM position and a short connection to clear floor
-   within 7 cm. This also covers a first Nav2 point just across a grid
-   boundary. The full 30 cm and a route back to the start are required.
-   Park facing an open approach. The Pi remembers this position as the
-   start of the exploration run, even if it is away from the map origin.
-2. Choose **Mission control** and wait for standstill. Finish or abort any
-   active mission first. Select **Explore** and confirm. This replaces any
-   uploaded plan and keeps the laptop editor draft. No upload is needed.
-   Exploration always requires supervision, regardless of the draft's
-   radio and failure policies.
-3. **Monitor** opens when the Pi starts the run. Purple numbers are
-   candidates. The **green target** and **Active leg** coordinates show
-   the chosen endpoint. During a backup this marks the far end of the
-   checked strip, including room to brake. The Pi compares up to three paths
-   while stopped. It prefers new destinations and gentler starts.
-   **Navigating to frontier** uses the same Nav2 navigation as a `G` goal.
-   The rover can change its route or steer around a corner while moving.
-   The initial plan covers up to 1.50 m. The rover stops for a fresh map
-   after each goal or backup. Expect a few seconds between drives.
-   The strip counts confirmed forward arrivals. Hiding **Frontiers** or
-   changing tabs keeps exploration running.
-4. Use **Pause**, **Space** or **Esc** to pause. **Take manual control**
-   also cancels navigation and waits for standstill. To reposition,
-   wait for **Drive locked**, check the area and arm manually. Back in
-   **Mission control**, confirm **Resume exploration** to plan afresh
-   from here. The original start remains the reference for the exit check.
-   **Abort** ends the run and leaves SLAM running.
-5. On completion, verify standstill and inspect the map. Use
-   [Session → Save map](#save-and-finish) to keep the result. The rover
-   does not save automatically.
+1. [Update the console and Pi together](operations.md#7-updating-the-rover-software).
+   In `ugvsession drive`, choose **New map** or **Continue mapping**.
+   Verify the live scan against the walls and check the map origin. Make
+   a short manual pass in clear space so the scanner can see the floor
+   from more than one position. Park and wait for a grid update.
+2. Keep people and pets clear. Physically block stairs and drop-offs.
+   Keep the rover and the area behind it in sight, with the power cutoff
+   accessible. Nav2 can reverse repeatedly for recovery, requesting
+   **50 cm per backup**. Keep watching even when the rover stops.
+3. Choose **Mission control**. Finish or abort any active mission.
+   Select **Explore** and confirm. This replaces any uploaded plan.
+   The laptop editor retains your draft. Supervision is always required.
+4. **Monitor** shows up to three purple suggestions and the current
+   **Active goal** in green. The Pi can choose other ranked viewpoints.
+   Hiding **Frontiers** affects the display only. The strip counts
+   viewpoints Nav2 reached. The return trip does not count.
+5. Use **Pause**, **Space** or **Esc** to keep the rover stopped.
+   [Take manual control](#switch-control-without-losing-the-map) to
+   reposition. **Abort** ends the run without sending a return goal.
+   A lost connection pauses motion. Reconnecting never resumes it.
 
-![Simulated exploration with the green target on the approach to viewpoint 2](console-previews/exploration.png)
+The Pi uses 30 cm of mapped clearance around the original rover centre
+to select connected viewpoints. Nav2 then plans, steers, replans and
+recovers as for an uploaded `G`. The actual route can pass closer to walls.
+The ordinary drive protections remain active. The rover cannot guarantee
+a way back if an obstacle appears or the map changes.
 
-*In this simulated example, the Pi selected a short drive towards 2.
-The green target marks the end of the leg. The rover will stop there
-and inspect the next map before choosing again.*
-
-**Why is the green target short of the numbered viewpoint?** Explore can
-use the clear beginning of a longer forward approach. For example, if
-the first metre has enough room the Pi can send the end of that metre
-as a goal, then check a fresh map before proceeding. It can also shorten
-a drive to avoid finishing within 60 cm of an earlier stop. It can revisit
-familiar floor when needed.
-
-**Can Explore choose a goal behind the rover?** Yes. It prefers an
-approach that avoids a near U-turn, then new ground and gentler turns.
-If every approach starts at 160° or more, **Turning towards frontier**
-means the Pi found a clear intermediate goal off to one side. Nav2
-steers towards it, then the rover stops and surveys again. If there
-is no suitable offset, Nav2 can still try the original checked route.
-Allow room for the forward arc. One-sided pivot protection stays on.
-The goal's direction alone does not trigger a backup.
-
-**How does Explore handle a narrow corridor?** With the original chassis
-the Pi checks 30 cm from the rover centre in every direction, including
-in diagonal corridors. It checks for mapped floor back to the start.
-A centred rover in a straight 90 cm corridor has about 45 cm to each
-wall. Door frames, unknown cells, turning room and SLAM error still
-matter. Nav2 can change the route and heading during the drive. If the
-plan cuts a corner too closely, Explore can stop beside the turn first,
-check a fresh map and then approach the frontier.
-
-**When can the rover reverse?** Watch for **Backing up straight**.
-Explore can back up for Nav2 recovery, when no checked approach
-works, or after two consecutive **Mapped clearance ahead lost** stops.
-After the second stop it waits for standstill and a fresh map. If the
-floor ahead has cleared, it can use an available ordinary replan.
-
-By default the Pi checks 30 cm straight behind the rover before and
-during reverse. It commands 23 cm at up to 0.15 m/s, leaving 7 cm for
-braking. In forward motion it checks 14 cm ahead. The original rover
-still needs 30 cm of mapped free space on every side along each line.
-Actual stopping distance can vary. The Pi waits for wheel standstill
-and a fresh map before choosing again.
-A backup never counts as an arrival. A front or rear sensor stop always
-pauses Explore. Keep the area behind the rover clear.
-
-**What does Backing up straight 2/5 mean?** The rover is making its second
-of up to five backups before the next confirmed forward arrival. It must
-try driving forward between backups. The new stopped position must differ
-by at least 10 cm or 5° from both the start of that forward attempt and
-each previous backup start. The Pi measures this on the settled SLAM map.
-The confirmation shows the Pi's configured limit. **Resume exploration**
-also resets the allowance after a pause.
-
-**When does a leg count?** Once Nav2 reports success the rover brakes.
-During **Checking arrival on a fresh map** the Pi uses the settled SLAM
-position to check the green target. With the original profile and a 5 cm
-grid, the rover centre must be within 30 cm of that target and still pass
-the clearance and exit checks. This arrival limit is separate from
-obstacle clearance. Explore can start the next leg automatically.
-
-**What does Replan 1/3 mean?** Nav2 can adjust its route without stopping.
-If the target or floor immediately ahead loses mapped clearance, or a
-detour takes the rover too far from the start of the leg, Explore brakes
-and requests a fresh survey. It can do this up to three times before
-pausing. **Rechecking after backup** means the rover can make another
-forward check during a recovery even with all three replans spent.
-It still needs two consecutive mapped stops and measurable progress
-before a repeat backup for that reason. A backup does not replenish
-ordinary replans. A confirmed arrival or **Resume exploration** resets
-both counts.
-A **Paused** run always needs your decision.
-
-| What the strip reports | What to do |
+| What the strip reports | What happens next |
 |---|---|
-| **Unmapped nearby** | Inspect the area. If clear, use manual control to observe the missing patch from another position. If the original start is still unmapped, abort the paused run and start **Explore** again on known floor. SLAM keeps running. |
-| **No accessible frontier viewpoint** | Inspect the boundary and map. Try observing it from a different position under manual control. |
-| **No clear mapped space for a straight backup** | The strip lacks mapped clearance or the endpoint lacks a clear way out. Inspect the rear area before repositioning. |
-| **No forward approach after backup** | The new position still offers no usable forward approach. Check the area and consider manual control. |
-| **No progress after backup** | Explore did not gain enough distance or heading, or returned to an earlier blockage. Check the turning room before resuming. |
-| **Exploration backup limit reached** | The rover used its available backups. Inspect the area and consider repositioning manually. |
-| **Low clearance** | Check for obstacles or uncertain cells near the rover. Both directions require the same clearance. |
-| **Straight backup no longer clear or on course** | Inspect the rear area and check map alignment. The rover stopped during the backup. |
-| **Exploration leg ended short of its target** | The settled SLAM position is still outside the arrival limit. The leg did not count. Check scan alignment and the route before resuming. |
-| **Other velocity source** | Check that only the managed Nav2 controller is driving. Stop competing commands and verify standstill before resuming. |
-| **Replan limit reached** | Check map alignment, wheel slip and turning room. If necessary, face the rover towards a clearer approach before resuming. |
-| **Clear route back to start lost** | Stop and inspect the route behind the rover. Check for an obstruction or map shift. Clear the exit before considering another run. |
-| **Supervision lost**, stale map or a protective stop | Verify physical standstill. Restore the link, check pose and sensors, then decide whether to resume. Reconnecting alone never resumes exploration. |
-| Little new coverage, no progress or a Nav2 failure | Inspect the area and map. The rover pauses for a decision. It does not back away from a sensor stop or retry a failed Nav2 action automatically. |
-| **Completed** | The Pi found no qualifying reachable boundaries or reached its 20-leg limit. Unmapped areas can remain. |
+| **Waiting for a fresh map** | The rover waits at rest for the next SLAM grid and pose. It can move again automatically. |
+| **Navigating to frontier** | Nav2 drives to the selected viewpoint. A new suggestion on the map does not replace an active goal. |
+| **Trying another viewpoint** | A previous goal failed. The Pi can try another destination and reconsider a failed one after a successful visit reveals new space. |
+| **Returning to origin** | Nav2 is driving to `G 0 0`. Supervision and ordinary recovery remain active. |
+| **Coverage complete · Returned to origin** | No qualifying frontiers remained on connected floor. Unknown patches can remain behind walls, in small gaps or outside the mapped area. |
+| **Coverage incomplete · Returned to origin** | Frontiers remained but the Pi ran out of eligible viewpoints. Check the map for missing areas. You can reposition manually and start a new run. |
+| **Return to origin failed** | The run pauses. Inspect the route, then use **Retry return**, **Take manual control** or **Abort**. |
+| **Unmapped nearby**, **Low clearance** or a missing map or pose | Check the live scan and map. If needed, observe the floor from another position under manual control. |
+| **Supervision lost** or a protective stop | Confirm standstill and resolve the cause. Only the operator may resume. |
 
-See the [onboard path checks and limits](drive_controller.md#supervised-frontier-exploration).
+After the run, inspect the map and use **Session → Save map** to
+[keep a snapshot](#save-and-finish). The map stays open. See the
+[onboard selection rules](drive_controller.md#supervised-frontier-exploration).
 
 ### SLAM performance
 
@@ -621,7 +528,7 @@ Reconnecting never repeats the handover, arms the drive or resumes a mission.
 
 | Interrupted step | How to continue |
 |---|---|
-| Exploration | **Resume exploration** checks a new map and chooses a new path. The previous leg is discarded. |
+| Exploration | **Resume exploration** selects a viewpoint from a fresh map. If the return was interrupted, **Retry return** sends `G 0 0` again. |
 | `G` | **Retry goal** asks Nav2 for a new path to the same map coordinates. Use a known clear route. The current planner excludes unknown space. |
 | `D` or `T` | **Finish remaining** uses the displayed distance or angle from the new pose. Manual travel does not count. **Repeat step** runs the full original distance or angle. |
 | `P` or `W` | **Resume** continues the remaining time. An indefinite `W:0` still needs **Continue**. |

@@ -52,7 +52,7 @@ class MissionDock(QWidget):
             (top if action in ('manual','mission') else strip).addWidget(b)
         self.buttons['manual'].setToolTip('Stop the mission, cancel navigation and open Monitor with drive locked.')
         self.buttons['mission'].setToolTip('Stop manual driving and open Missions. Motion requires confirmation.')
-        self.buttons['explore'].setToolTip('Start supervised frontier exploration. The Pi selects short paths.')
+        self.buttons['explore'].setToolTip('Start supervised frontier exploration. The Pi chooses Nav2 goals and returns to map origin.')
         self.setCursor(Qt.CursorShape.ArrowCursor)
         QApplication.instance().installEventFilter(self)
         self.refresh()
@@ -115,20 +115,21 @@ class MissionDock(QWidget):
                     (action == 'resume' and s['state'] != 'paused')):
                 return
             editor.pause()
-            prompt = ('Start a new survey' if action == 'explore' else 'Resume from this position')
-            limit = s.get('max_backups')
-            allowance = (f'The backup limit is {limit} per arrival or resume. '
-                         if type(limit) is int else 'The rover may back up more than once. ')
+            if action == 'resume' and s['survey'].get('coverage'):
+                prompt = (f'Retry the return to map origin (G 0 0) on {self.ui.host}? '
+                          'Coverage is '+s['survey']['coverage']+'. This retries only the return trip.')
+            else:
+                prompt = (f'Start supervised exploration on {self.ui.host}? '
+                          'This replaces any uploaded plan. Your editor draft stays on the laptop.'
+                          if action == 'explore' else f'Resume exploration from here on {self.ui.host}?')
+                prompt += ('\n\nThe rover drives to one viewpoint at a time using ordinary G goals. '
+                           'It can try other viewpoints automatically, then return to map origin '
+                           '(G 0 0) even with incomplete coverage. The origin can differ from this position.')
             if not self.ask('Allow supervised exploration?',
-                            f'{prompt} on {self.ui.host}? Nav2 can change route as it drives to each viewpoint. '
-                            'The rover may reverse a short distance in a straight line for Nav2 recovery, '
-                            'when no approach works or after two stops for low mapped clearance ahead. '
-                            f'{allowance}'
-                            'Each repeat requires progress or a turn. Keep the area behind it clear.\n\n'
-                            'After stopping, the rover may replan and move again automatically. '
-                            'Use Pause to keep it stopped.\n\n'
-                            'This replaces any uploaded plan. Your editor draft stays on the laptop. '
-                            'Loss of supervision pauses motion. There is no automatic return.\n\n'
+                            prompt+'\n\n'
+                            'Nav2 may reverse repeatedly for recovery, up to 50 cm per request. '
+                            'Keep the area behind the rover clear. Use Pause to keep it stopped. '
+                            'Loss of supervision pauses motion.\n\n'
                             'Use a clear, level area with stairs and drop-offs physically blocked. '
                             'Watch the rover and keep the power cutoff accessible.'):
                 return
@@ -211,13 +212,16 @@ class MissionDock(QWidget):
             title += '    /    EXPLORATION PAUSED' if survey else '    /    MISSION PAUSED'
         if switching:
             title = 'SWITCHING TO '+switching.upper()
+        incomplete = mission and survey and survey.get('coverage') == 'incomplete'
+        if incomplete and state == 'completed':
+            title = 'EXPLORE    /    INCOMPLETE COVERAGE'
         self.title.setText(title if online else 'LINK UNCONFIRMED')
         self.title.setStyleSheet('font-size:14px; font-weight:700; color:'+(
-            RED if not online else AMBER if state in ('paused','stopping','waiting') else MINT))
+            RED if not online else AMBER if incomplete or state in ('paused','stopping','waiting') else MINT))
         detail = ''
         if survey:
             legs = survey['legs']
-            detail = f"Supervised    /    {legs} {'leg' if legs == 1 else 'legs'} completed"
+            detail = f"Supervised    /    {legs} {'viewpoint' if legs == 1 else 'viewpoints'} reached"
             if state == 'running':
                 detail += '    /    '+survey['detail']
                 if s.get('remaining') is not None:
@@ -268,7 +272,7 @@ class MissionDock(QWidget):
         self.note.setStyleSheet('color:'+(AMBER if link.error or not online or s.get('inhibit') else '#dae4eb'))
         resume = 'Resume'
         if paused and survey:
-            resume = 'Resume exploration'
+            resume = 'Retry return' if survey.get('coverage') else 'Resume exploration'
         elif paused:
             if s.get('deferred'):
                 resume = 'Advance'

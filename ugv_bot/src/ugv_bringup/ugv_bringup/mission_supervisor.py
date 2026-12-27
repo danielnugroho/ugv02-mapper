@@ -9,7 +9,6 @@ import secrets
 
 from . import mission_motion
 from .exploration import Survey
-from .frontiers import SETTINGS
 from .hardware_profile import valid_mission_speed
 from .utils import constants as c
 from .rover_config import PROTECTION
@@ -157,20 +156,19 @@ class Supervisor:
                 raise ValueError('Exploration only supports pause, resume and abort')
             if not getattr(self.io, 'explorer', None):
                 raise ValueError('Exploration requires New map or Continue mapping')
-            why = self.io.ready(True, now) or self.io.explore_inhibit()
+            why = self.io.ready(True, now)
             if why:
                 raise ValueError(why)
             if action == 'explore':
-                pose = self.io.map_pose()
-                if not pose:
+                if not self.io.map_pose():
                     raise ValueError('Waiting for map position')
-                self.survey = Survey(pose)
+                self.survey = Survey()
                 self.plan = self.deferred = None
                 self.revision = secrets.token_hex(12)
                 self.index = self.skipped = 0
                 self.lap, self.last_failure = 1, ''
-                self.reset_step()
-            self.survey.begin(now, resume=action == 'resume')
+            self.reset_step()
+            self.survey.begin(now)
             self.transition('running')
             return
         if self.state == 'waiting' and action == 'continue':
@@ -231,7 +229,7 @@ class Supervisor:
             self.io.brake()
         self.io.cancel()
         self.nav_sent = False
-        # Each fresh survey, including recovery, starts after measured rest.
+        # Take the next grid only after the previous G has settled.
         self.settle = None if after == 'next' and self.survey else now + c.SETTLE_TIME
 
     def fail(self, reason, now):
@@ -273,12 +271,7 @@ class Supervisor:
             return
         if self.state == 'stopping':
             if self.after in ('next','skip'):
-                # Keep the full exploration interlocks active during cancellation.
                 fault = self.io.fault(self.survey is not None, now)
-                if self.survey:
-                    fault = fault or self.io.explore_inhibit()
-                    if self.survey.leg and self.io.result not in (None, 'success', 'Nav2 cancelled'):
-                        fault = fault or self.io.result
                 if fault:
                     self.stop('paused', fault, now)
                     return
@@ -293,6 +286,7 @@ class Supervisor:
                 return
             if self.after in ('next','skip'):
                 if self.survey:
+                    self.reset_step()
                     self.survey.begin(now)
                     self.transition('running')
                 else:
@@ -302,23 +296,21 @@ class Supervisor:
             return
         if self.state not in ('running','waiting'):
             return
-        if self.survey:
-            fault = self.io.fault(True, now) or self.io.explore_inhibit()
-            if fault:
-                self.stop('paused', fault, now)
-                return
-            result = self.survey.tick(self.io, now)
-            self.nav_sent = bool(self.survey.leg)
-            if result:
-                self.stop(*result, now)
-            return
-        op, v, *extra = self.row
+        op = 'G' if self.survey else self.row[0]
         fault = self.io.fault(op == 'G', now)
         if fault:
             # A protective stop always overrides a permissive failure policy.
             self.stop('paused', fault, now)
             return
-        if now < self.settle:
+        if self.survey:
+            if not self.nav_sent:
+                reason = self.survey.select(self.io, now)
+                if reason:
+                    self.stop('paused', reason, now)
+                    return
+                if self.survey.target is None:
+                    return
+        elif now < self.settle:
             self.last_tick = now
             return
         if self.origin is None:
@@ -329,18 +321,23 @@ class Supervisor:
             self.elapsed += now-self.last_tick
         self.last_tick = now
         if op == 'G':
+            # Uploaded goals, frontier viewpoints and the return to origin
+            # share dispatch, timing, navigation feedback and cancellation.
             if not self.nav_sent:
-                if not self.io.navigate(v, extra[0], extra[1] if len(extra)>1 else None):
-                    self.fail('Nav2 goal unavailable', now)
-                    return
-                self.nav_sent = True
-            if self.io.result == 'success':
-                self.stop('next', '', now)
-            elif self.io.result:
-                self.fail(self.io.result, now)
-            elif self.elapsed >= NAV_TIMEOUT:
-                self.fail('Nav2 timeout', now)
+                x, y, *bearing = self.survey.target if self.survey else self.row[1:]
+                self.nav_sent = self.io.navigate(x, y, bearing[0] if bearing else None)
+            result = self.io.result if self.nav_sent else 'Nav2 goal unavailable'
+            if not result and self.elapsed >= NAV_TIMEOUT:
+                result = 'Nav2 timeout'
+            if result:
+                if self.survey:
+                    self.stop(*self.survey.finish(result), now)
+                elif result == 'success':
+                    self.stop('next', '', now)
+                else:
+                    self.fail(result, now)
             return
+        v = self.row[1]
         if op == 'S':
             self.speed = v
         elif op in ('P', 'W'):
@@ -369,7 +366,6 @@ class Supervisor:
                     and self.row[0] in ('D','T') else None)
         return dict(mode=self.mode, switching=self.switching, relative=relative,
                     can_explore=bool(getattr(self.io, 'explorer', None)),
-                    max_backups=SETTINGS.max_backups,
                     survey=self.survey.status() if self.survey else None,
                     state=self.state, reason=self.reason, revision=self.revision,
                     epoch=self.epoch, step=self.index+1 if plan else 0, lap=self.lap,

@@ -528,7 +528,7 @@ class UGVSerialBridge(Node):
         if not g.armed or g.paused:
             self.stop_wheels()
         survey = self.mission.supervisor.survey if self.mission and self.mission.supervisor.nav_sent else None
-        self._write_target(reverse_leg=bool(survey and survey.reverse))
+        self._write_target()
         g.track_ramp(self.ramped_linear, self.ramped_angular)
         self.pub_f.publish(Bool(data=self.front_clear))
         self.pub_r.publish(Bool(data=self.rear_clear))
@@ -542,7 +542,7 @@ class UGVSerialBridge(Node):
             'source': 'console' if g.manual else g.owner,
             'slam': self.mission.slam if self.mission else None,
             'frontiers': mode,
-            'explore_goal': survey.leg[-1] if survey and survey.leg else None,
+            'explore_goal': survey.target if survey else None,
             'can_save_map': bool(self.mission and self.mission.can_save_map(now)),
             'armed': g.armed, 'paused': g.paused, 'reason': reason,
             'stop_distances': vars(g.stops), 'protection': vars(PROTECTION),
@@ -563,7 +563,7 @@ class UGVSerialBridge(Node):
             if self.mission:
                 self.mission.close()
 
-    def _write_target(self, *, reverse_leg=False):
+    def _write_target(self):
         # Final direction check, before the original rate limiter and mixer.
         lin = self.target_linear
         ang = self.target_angular
@@ -627,10 +627,6 @@ class UGVSerialBridge(Node):
         if abs(lin) >= self.heading_min_speed and abs(ang) < BRIDGE['heading_angular_deadband']:
             correction = self.compute_heading_correction(ang)
             ang += correction
-
-        # Explore backs up straight, including both ramps and any EKF correction.
-        if reverse_leg:
-            ang = self.ramped_angular = 0.
 
         # =====================================================================
         # STEP 3.5: BROWNOUT PROTECTION (ONE-SIDED PIVOT)

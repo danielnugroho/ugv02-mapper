@@ -72,23 +72,11 @@ ugv_serial_bridge:
       frontier_min_length: 0.50
       frontier_clearance: 0.30       # manual preview
       frontier_min_distance: 0.60
-      travel_clearance: 0.30         # from base_link, for both the approach and the way out
-      body_margin: 0.05              # additional space beyond body radius and tracking error
-      max_leg: 1.50                  # stop and survey again after each short section
-      backup_distance: 0.30          # full checked reverse strip including braking, at most 0.50 m
-      braking_margin: 0.07           # stop reverse this much early and look this much farther ahead
-      reverse_speed: 0.15            # m/s ceiling for a supervised backup
-      max_backups: 5                 # per confirmed forward arrival or explicit resume, 1 to 5
-      recovery_progress: 0.10        # minimum net SLAM displacement for a repeat (m)
-      recovery_turn_deg: 5.0         # or a change in heading during the forward attempt
-      turnaround_deg: 160.0          # prefer an offset approach from this initial angle
-      path_deviation: 0.07           # planner tolerance and backup tracking allowance inside the margin
-      max_replans: 3                 # ordinary replans, separate from checked backups (0 disables)
+      travel_clearance: 0.30         # connected floor for viewpoint selection
+      body_margin: 0.05              # extra room beyond body radius and position allowance
+      path_deviation: 0.07           # position allowance and link to a clear starting cell
       map_timeout_s: 8.0
-      leg_timeout_s: 20.0            # planning and straight backup. Forward goals use nav2_goal_timeout_s.
-      max_legs: 20
-      min_gain_m2: 0.10
-      no_gain_limit: 3
+      min_gain_m2: 0.10              # new mapped area after arrival to reconsider failed viewpoints
 
     # Shared startup settings. The bridge reports the effective limits on
     # /safety/drive_state. Hardware profiles cannot change these protections.

@@ -66,7 +66,7 @@ class FrontierObserver:
                     # neither upload a viewpoint nor approve a path.
                     data = dict(stamp=stamp, mode=mode, message=result.message,
                                 edges=[[round(x, 3), round(y, 3)] for x,y in result.edges],
-                                goals=result.goals)
+                                goals=result.goals[:3])
                     self.publisher.publish(String(data=json.dumps(data, separators=(',', ':'), allow_nan=False)))
             if self.source is self.grid:
                 return

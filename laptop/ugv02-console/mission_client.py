@@ -12,7 +12,7 @@ from rover_config import PROTECTION, positive
 from mission import FAILURES, POLICIES, parse
 
 ACTIVE = ('running', 'waiting', 'paused', 'stopping')
-VERSION = 2
+VERSION = 3
 
 
 class MissionLink(QObject):
@@ -164,6 +164,7 @@ class MissionLink(QObject):
         survey = packet.get('survey')
         if survey is not None and (plan is not None or not isinstance(survey, dict)
                 or type(survey['legs']) is not int or survey['legs'] < 0 or not isinstance(survey['detail'], str)
+                or survey.get('coverage') not in (None, 'complete', 'incomplete')
                 or packet['state'] in ('ready', 'waiting')):
             raise ValueError('Invalid exploration status')
         if ((packet['state']=='idle') != (plan is None and survey is None)
@@ -182,7 +183,7 @@ class MissionLink(QObject):
         if (not self.last or packet['epoch'] != self.status['epoch']
                 or packet['last_failure'] != self.status.get('last_failure')):
             if survey:
-                self.ui.live.log('Explore', f"{packet['state']} · completed legs {survey['legs']}  "
+                self.ui.live.log('Explore', f"{packet['state']} · viewpoints reached {survey['legs']}  "
                                  + (packet['reason'] or survey['detail']))
             else:
                 self.ui.live.log('Mission', f"{packet['state']} · step {packet['step']}  "

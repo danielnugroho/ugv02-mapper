@@ -73,31 +73,17 @@ ranks viewpoints by boundary size, distance over known floor and heading.
 Manual suggestions are advisory. In **New map** and **Continue mapping**,
 choose **Mission control → Explore** to start
 [supervised exploration](../../docs/operator_console.md#supervised-exploration).
-The Pi checks for 30 cm of mapped clearance around the original rover's
-centre and a way out. A clipped starting cell at either the SLAM pose or
-Nav2's first point requires a checked link to clear floor within 7 cm.
-**Turning towards frontier** signals an
-offset waypoint for a near U-turn. Nav2 can
-replan as it drives to each viewpoint, as for a `G` goal. **Backing up
-straight** means a short recovery. By default the Pi checks the full
-30 cm strip and requests 23 cm at up to 0.15 m/s. The 7 cm braking
-allowance also extends the forward check to 14 cm.
-After two consecutive stops for lost mapped clearance ahead, the Pi can
-also request this backup if the next map still shows the approach blocked.
-**Backing up straight 2/5** is the second of up to five backups between
-confirmed forward arrivals or explicit resumes. The confirmation shows
-the limit set on the Pi. A recovery can continue after three ordinary
-replans. A repeat requires a forward attempt and at least 10 cm of
-movement or 5° of heading change on the settled SLAM map. Watch behind
-the rover throughout the run. After a backup the rover stops and chooses
-again. **Checking arrival on a fresh map** means the Pi
-is verifying the settled SLAM position before counting a forward leg.
-The raw scan overlay can still show close echoes filtered out of SLAM
-below 12 cm.
+The Pi ranks all eligible viewpoints and shows up to three on the map.
+The green marker shows the active goal. Nav2 handles ordinary `G` goals,
+including automatic replanning and repeated recovery backups of up to
+50 cm per request. After stopping, the Pi checks a fresh map. It can
+try other viewpoints when a goal fails.
 
-The laptop supplies explicit start and resume requests and the existing
-supervision heartbeat. A confirmation covers successive goals, automatic
-replanning and recovery. Use **Pause** to keep the rover stopped.
+A single confirmation also covers the automatic return to map origin
+(`G 0 0`) when no eligible viewpoints remain. The strip distinguishes
+complete and incomplete coverage. A failed return pauses for **Retry
+return** or manual intervention. The laptop supplies the supervision
+heartbeat. Use **Pause** to keep the rover stopped.
 
 See [onboard settings and tests](../../docs/drive_controller.md#supervised-frontier-exploration)
 for tuning in [rover_params.yaml](../../ugv_bot/src/ugv_bringup/config/rover_params.yaml).

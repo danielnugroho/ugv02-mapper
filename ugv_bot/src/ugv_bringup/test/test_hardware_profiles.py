@@ -86,10 +86,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual(nav['robot_radius'],'0.26')
         self.assertEqual(nav['desired_linear_vel'],'0.21')
         from ugv_bringup.frontiers import SETTINGS
-        self.assertEqual(SETTINGS.reverse_limit(self.p), .15)
-        for profile in (self.p._replace(speed_reverse=.08),
-                        self.p._replace(desired_linear_vel=.08, min_approach_linear_velocity=.08)):
-            self.assertEqual(SETTINGS.reverse_limit(profile), .08)
+        self.assertAlmostEqual(SETTINGS.for_radius(self.p.robot_radius).travel_clearance, .38)
         self.assertEqual(validate(json.loads(env[SNAPSHOT])), self.p)
         code = """
 from ugv_bringup import mission_motion as motion

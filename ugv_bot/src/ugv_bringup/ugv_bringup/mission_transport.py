@@ -12,7 +12,7 @@ from .utils.constants import HARDWARE, CONTROL_RATE_HZ
 
 SOCKET = ROOT / 'mission.sock'
 MAX_PACKET = 65536
-VERSION = 2
+VERSION = 3
 
 
 class MissionSocket:

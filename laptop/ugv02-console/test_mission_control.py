@@ -38,7 +38,7 @@ class LiveMission(unittest.TestCase):
 
     def status(self, state, **extras):
         self.ticket += 1
-        packet = dict(ticket=self.ticket, epoch=self.ticket, revision='empty' if state=='idle' else 'rev', version=2, mode='mission', switching='',
+        packet = dict(ticket=self.ticket, epoch=self.ticket, revision='empty' if state=='idle' else 'rev', version=3, mode='mission', switching='',
                       error='', state=state, step=1, lap=1, reason='', last_failure='', inhibit='')
         packet.update(extras)
         self.link.accept(packet)
@@ -57,32 +57,31 @@ class LiveMission(unittest.TestCase):
         e.load('G:1,2', 'independent', failure='skip')
         draft = e.document
         self.assertTrue(d.buttons['explore'].isHidden())
-        self.status('idle', plan=None, can_explore=True, max_backups=5)
+        self.status('idle', plan=None, can_explore=True)
         with patch.object(d, 'ask', return_value=False) as ask:
             d.buttons['explore'].click()
             self.assertIn('may reverse', ask.call_args.args[1])
-            self.assertIn('two stops', ask.call_args.args[1])
-            self.assertIn('backup limit is 5', ask.call_args.args[1])
-            self.assertIn('progress or a turn', ask.call_args.args[1])
-            self.assertIn('a short distance in a straight line', ask.call_args.args[1])
-            self.assertIn('replan and move again automatically', ask.call_args.args[1])
+            self.assertIn('50 cm', ask.call_args.args[1])
+            self.assertIn('G 0 0', ask.call_args.args[1])
+            self.assertIn('incomplete coverage', ask.call_args.args[1])
+            self.assertIn('other viewpoints', ask.call_args.args[1])
         self.assertNotIn('explore',[p['action'] for p in self.raw])
         with patch.object(d, 'ask', return_value=True):
             d.buttons['explore'].click()
         self.assertEqual(self.raw[-1]['action'], 'explore')
         self.assertNotIn('plan', self.raw[-1])
         running = dict(plan=None, step=0, revision='survey', can_explore=True,
-                       survey=dict(legs=1, detail='Checking a path', target=None))
+                       survey=dict(legs=1, detail='Navigating to frontier', target=None))
         self.status('running', **running)
         self.assertEqual(self.w.live_view, 'Monitor')
         self.assertIn('Supervised', d.detail.text())
-        self.status('stopping', cancelling=True, reason='Mapped clearance ahead lost. Replanning 1/3', **running)
-        self.assertIn('Replanning 1/3', d.detail.text())
+        self.status('stopping', cancelling=True, reason='Nav2 timeout · Checking alternative viewpoints', **running)
+        self.assertIn('Checking alternative viewpoints', d.detail.text())
         self.assertIn('cancellation', d.note.text())
         self.assertTrue(d.buttons['pause'].isEnabled())
-        running['survey']['detail'] = 'Replan 1/3 · Waiting for a fresh map'
+        running['survey']['detail'] = 'Waiting for a fresh map'
         self.status('running', **running)
-        self.assertIn('Replan 1/3', d.detail.text())
+        self.assertIn('Waiting for a fresh map', d.detail.text())
         self.assertTrue(d.buttons['stage'].isHidden())
         QTest.keyClick(self.w, Qt.Key.Key_Space)
         self.assertEqual(self.raw[-1]['action'], 'pause')
@@ -95,17 +94,33 @@ class LiveMission(unittest.TestCase):
         with patch.object(d, 'ask', return_value=True) as ask:
             d.buttons['resume'].click()
             self.assertIn('may reverse', ask.call_args.args[1])
-            self.assertIn('a short distance in a straight line', ask.call_args.args[1])
-            self.assertIn('replan and move again automatically', ask.call_args.args[1])
+            self.assertIn('G 0 0', ask.call_args.args[1])
         self.assertEqual(self.raw[-1]['action'], 'resume')
-        running['survey']['detail'] = 'Backing up straight 4/5'
+        running['survey'].update(detail='Returning to origin · Coverage incomplete', coverage='incomplete')
         self.status('running', **running)
-        self.assertIn('Backing up straight 4/5', d.detail.text())
+        self.assertIn('Returning to origin', d.detail.text())
         d.buttons['abort'].click()
         self.assertEqual(self.raw[-1]['action'], 'abort')
         self.status('aborted', **running)
         self.assertEqual(e.document,draft)
         self.assertFalse(e.work.isHidden())
+
+    def test_return_failure_and_incomplete_coverage_are_distinct_from_success(self):
+        d = self.dock
+        run = dict(plan=None, step=0, revision='survey', can_explore=True,
+                   survey=dict(legs=2, detail='Returning to origin', coverage='incomplete'))
+        self.status('paused', reason='Return to origin failed', **run)
+        self.assertEqual(d.buttons['resume'].text(), 'Retry return')
+        with patch.object(d, 'ask', return_value=False) as ask:
+            d.buttons['resume'].click()
+            self.assertIn('Retry the return', ask.call_args.args[1])
+        self.status('completed', reason='Coverage incomplete · Returned to origin', **run)
+        self.assertIn('INCOMPLETE COVERAGE', d.title.text())
+        self.assertIn('Returned to origin', d.note.text())
+        self.assertIn('2 viewpoints reached', d.detail.text())
+        run['survey']['coverage'] = 'complete'
+        self.status('completed', reason='Coverage complete · Returned to origin', **run)
+        self.assertIn('COMPLETED', d.title.text())
 
     def test_policy_persistence_and_new_defaults(self):
         for setting in FAILURES:
@@ -343,6 +358,7 @@ class LiveMission(unittest.TestCase):
         self.assertFalse(any(p['action']=='mission' for p in self.raw))
 
     def test_old_protocol_cannot_unlock_drive(self):
-        with self.assertRaises(ValueError):
-            self.status('idle',version=1,plan=None)
+        for version in (1, 2):
+            with self.assertRaises(ValueError):
+                self.status('idle', version=version, plan=None)
         self.assertIsNone(self.w.controller)

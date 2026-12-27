@@ -153,19 +153,21 @@ class StockParity(unittest.TestCase):
                     for _ in range(35):
                         self.tick('IDLE')
 
-    def test_exploration_backup_is_straight_even_through_both_ramps(self):
-        for steering in (-.18, -.04, .04, .18):
-            b = motor(self.mod, 'ros')
-            for b.target_linear, b.target_angular in ((-.15, steering), (0., 0.)):
+    def test_explore_and_ordinary_g_write_the_same_wheel_commands(self):
+        # Recovery, steering and ramp-down use the same motor mixer.
+        ordinary, explore = motor(self.mod, 'ros'), motor(self.mod, 'ros')
+        for bridge, survey in ((ordinary, None), (explore, NS(target=(0., 0.)))):
+            bridge.mission = NS(supervisor=NS(survey=survey, nav_sent=True),
+                                update=lambda now: None, explorer=None, slam={},
+                                can_save_map=lambda now: False)
+            bridge.gate.armed = True
+            bridge.gate.front_ok = bridge.gate.rear_ok = True
+            for command in ((.22, .03), (0., 0.), (-.15, -.01), (0., 0.)):
+                bridge.gate.check = lambda now: command
                 for _ in range(16):
-                    b._write_target(reverse_leg=True)
-                    cmd = json.loads(b.frames[-1])
-                    self.assertEqual(cmd['L'], cmd['R'])
-                    self.assertLessEqual(cmd['L'], 0.)
-                if b.target_linear:
-                    self.assertLess(min(cmd['L'], cmd['R']), 0.)
-                else:
-                    self.assertEqual((cmd['L'], cmd['R']), (0., 0.))
+                    bridge.send_motor_command()
+        self.assertEqual(ordinary.frames, explore.frames)
+        self.assertTrue(any(json.loads(frame)['L'] < 0 for frame in explore.frames))
 
     def test_nav2_only_steering_at_the_motor_writer(self):
         # Same inputs, different units. Check actual serial frames, including
