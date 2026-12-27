@@ -5,7 +5,8 @@ from .frontiers import SETTINGS
 
 
 class Survey:
-    def __init__(self):
+    def __init__(self, radio='supervised'):
+        self.radio = radio
         self.visited = []
         self.failed = []
         self.arrival_area = None
@@ -20,7 +21,7 @@ class Survey:
         self.detail = 'Waiting for a fresh map'
 
     def status(self):
-        return dict(legs=len(self.visited), detail=self.detail, target=self.target,
+        return dict(radio=self.radio, legs=len(self.visited), detail=self.detail, target=self.target,
                     coverage=self.coverage)
 
     def select(self, io, now):

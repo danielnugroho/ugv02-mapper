@@ -125,13 +125,15 @@ and check the connection log for success before stopping the launch.
 
 Both mapping modes provide [frontier hints](operator_console.md#frontier-preview)
 in manual control. With the matching Pi and console installed, use
-**Mission control → Explore** for [supervised exploration](operator_console.md#supervised-exploration).
+**Mission control → Explore** for [frontier exploration](operator_console.md#frontier-exploration).
 One confirmation covers successive ordinary `G` goals, alternative
 viewpoints and an automatic return to the map origin (`G 0 0`), even
 with incomplete coverage. Confirm where the origin lies before starting.
 Nav2 recovery can request repeated 50 cm backups. Keep the rover and
-the area behind it in sight even between goals. Use **Pause** to keep
-it stopped. Loss of supervision pauses motion. If the return fails,
+the area behind it in sight even between goals. **Supervised** (default)
+pauses on link loss. **Independent** can continue mapping and returning
+with the console disconnected. You can only send **Pause** or **Abort**
+while connected. Rejoin with `ugvsession drive`. If the return fails,
 inspect the route before choosing **Retry return** or manual control.
 The map stays open for inspection and saving.
 

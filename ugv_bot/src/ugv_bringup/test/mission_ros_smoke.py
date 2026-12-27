@@ -68,6 +68,7 @@ def main():
     from nav_msgs.msg import OccupancyGrid, Odometry
     from rclpy.qos import QoSProfile, DurabilityPolicy
     from nav2_msgs.action import NavigateToPose
+    from ugv_bringup.mission_transport import VERSION
     frames = []
     uart = NS(in_waiting=0, write=frames.append, close=lambda: None)
     with patch.dict(sys.modules, serial=NS(Serial=lambda *a, **kw: uart, SerialException=OSError)):
@@ -120,7 +121,7 @@ def main():
     def attach():
         process = subprocess.Popen([sys.executable, '-Bu', '-m', 'ugv_bringup.mission_relay'],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        process.stdin.write(json.dumps(dict(version=3, action='hello', owner='a'*32, resume=False)).encode()+b"\n")
+        process.stdin.write(json.dumps(dict(version=VERSION, action='hello', owner='a'*32, resume=False)).encode()+b"\n")
         process.stdin.flush()
         os.set_blocking(process.stdout.fileno(), False)
         return process
@@ -131,7 +132,7 @@ def main():
     publish = False
 
     def send(action, **fields):
-        peer.stdin.write(json.dumps(dict(action=action, version=3, ticket=status['ticket'],
+        peer.stdin.write(json.dumps(dict(action=action, version=VERSION, ticket=status['ticket'],
                                   revision=status['revision'], epoch=status['epoch'], **fields)).encode()+b"\n")
         peer.stdin.flush()
 
@@ -249,7 +250,7 @@ def main():
         # No ComputePathToPose or BackUp server exists here. A fresh map
         # should yield two distinct G attempts, then a supervised G 0 0.
         first = len(goals)
-        send('explore')
+        send('explore', radio='supervised')
         until(lambda: len(goals) == first+1)
         assert goals[-1].pose.position.x > 2.
         pending[-1].set_result('abort')
@@ -270,6 +271,31 @@ def main():
         assert 'Coverage incomplete' in status['reason'] and status['survey']['legs'] == 0
         assert not bridge.gate.armed and runtime.can_save_map(time.monotonic())
         print('PASS alternative viewpoint, incomplete coverage and explicit return retry.')
+        # A disconnect during the first goal must allow the next viewpoint
+        # and the entire return, including the final stop, without a relay.
+        first = len(goals)
+        send('explore', radio='independent')
+        until(lambda: len(goals) == first+1 and status['state'] == 'running')
+        revision = status['revision']
+        peer.stdin.close()
+        peer.wait(timeout=2)
+        peer = None
+        until(lambda: runtime.transport.peer is None)
+        pending[-1].set_result('abort')
+        until(lambda: len(goals) == first+2)
+        assert goals[-1].pose.position.x < -2.
+        pending[-1].set_result('success')
+        until(lambda: len(goals) == first+3)
+        assert goals[-1].pose.position.x == goals[-1].pose.position.y == 0.
+        pending[-1].set_result('success')
+        until(lambda: runtime.supervisor.state == 'completed')
+        assert not bridge.gate.armed
+        peer = attach()
+        until(lambda: status['state'] == 'completed')
+        assert status['revision'] == revision and status['survey']['radio'] == 'independent'
+        assert status['survey']['legs'] == 1 and status['survey']['coverage'] == 'incomplete'
+        assert 'Returned to origin' in status['reason'] and len(goals) == first+3
+        print('PASS Independent Explore completed with the relay closed and reported on reconnect.')
         check_command_ownership(runtime)
         print('PASS Jazzy · staged idle, Nav2 goal/velocity, takeover, terminal cancellation, manual drive, return, '
               'resume, EKF step, failed goal held, explicit abort, both relay reconnect modes, fake UART only')

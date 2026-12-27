@@ -388,7 +388,7 @@ in ForceSuccess** (so a blocked backup does not abort the recovery), and Wait
 For a managed `G` goal, the [drive controller](drive_controller.md#nav2-recovery-handover)
 waits for the outgoing Nav2 server to command zero and for the wheels to
 stop before the other server can move the rover. The same rule applies
-when returning to path following after backup. [Explore](drive_controller.md#supervised-frontier-exploration)
+when returning to path following after backup. [Explore](drive_controller.md#frontier-exploration)
 uses this same recovery sequence for each viewpoint and the return to origin.
 
 ### 7.2 Sending goals
@@ -654,17 +654,20 @@ throttling warnings are advisory. The terminal's 0.6 s key repeat timeout is
 independent. See [manual recovery](operator_console.md#recover-from-a-pause)
 and [ROS recovery](drive_controller.md#recover-from-a-stop).
 
-In mapping sessions the Pi [detects frontiers](drive_controller.md#supervised-frontier-exploration)
+In mapping sessions the Pi [detects frontiers](drive_controller.md#frontier-exploration)
 and publishes display hints on `/ugv/frontiers`. Manual driving remains
-operator-controlled. After explicit [Explore](operator_console.md#supervised-exploration)
+operator-controlled. After explicit [Explore](operator_console.md#frontier-exploration)
 confirmation, the Pi selects a viewpoint on connected, clear floor
 and runs an ordinary `G` step. Nav2 handles the route and recovery. At
 rest the Pi waits for a fresh map and selects again, setting aside
 failed viewpoints. With no qualifying frontier left it returns to the
 map origin with `G 0 0`. If frontiers remain but the Pi has exhausted the
 alternatives, it makes the same return and reports incomplete coverage.
-A lost link, protective stop or failed return pauses the run for the
-operator. The map stays open.
+The operator selects a radio policy for each run. **Supervised** (default)
+pauses on link loss. **Independent** continues exploration and the return
+without the laptop. Both pause for protective stops or a failed return.
+The Pi reports the current run when the laptop reconnects. The map stays
+open for manual saving.
 
 ---
 

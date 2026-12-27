@@ -30,7 +30,7 @@ def main():
     from nav2_common.launch import RewrittenYaml
     from sensor_msgs.msg import LaserScan
     from tf2_ros import TransformBroadcaster
-    from ugv_bringup.mission_transport import SOCKET
+    from ugv_bringup.mission_transport import SOCKET, VERSION
     from ugv_bringup.profile_store import launch_settings
     from ugv_bringup.utils.constants import HARDWARE
     from ugv_bringup.utils.math_helpers import euler_to_quaternion
@@ -41,6 +41,7 @@ def main():
         from ugv_bringup import serial_bridge
     handover = '--handover' in sys.argv
     lose_link = '--explore-link' in sys.argv
+    radio = 'independent' if '--explore-independent' in sys.argv else 'supervised'
     block_front = '--explore-front' in sys.argv
     block_rear = '--explore-rear' in sys.argv
     interrupt = '--explore-takeover' in sys.argv
@@ -107,10 +108,15 @@ def main():
         if name == 'lifecycle_manager':
             args += ['-r', '__node:=lifecycle_manager_navigation']
         processes.append(subprocess.Popen(args))
-    peer = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-    peer.connect(str(SOCKET))
-    peer.send(json.dumps(dict(version=3, action='hello', owner='b'*32, resume=False)).encode())
-    peer.setblocking(False)
+
+    def attach():
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        connection.connect(str(SOCKET))
+        connection.send(json.dumps(dict(version=VERSION, action='hello', owner='b'*32, resume=False)).encode())
+        connection.setblocking(False)
+        return connection
+
+    peer = attach()
     # Start away from map origin so a return to the Explore start would fail.
     x, y, yaw = 0., 0., 0.
     if survey:
@@ -238,6 +244,11 @@ def main():
                     new_paths += 1
                 for pose in paths.pop().poses:
                     path_offset = max(path_offset, abs(pose.pose.position.y))
+            if peer is None:
+                # No relay, status reads or heartbeats until the Pi stops.
+                if supervisor.state not in ('paused', 'aborted', 'completed'):
+                    continue
+                peer = attach()
             try:
                 status = json.loads(peer.recv(65536))
             except BlockingIOError:
@@ -248,7 +259,7 @@ def main():
             if previous != message or int(now-start) != int(now-start-.11):
                 print(message, 'at', round(x, 2), round(y, 2), round(yaw,2), 'planned detour', round(path_offset, 2))
                 previous = message
-            request = dict(action='heartbeat', version=3, ticket=status['ticket'],
+            request = dict(action='heartbeat', version=VERSION, ticket=status['ticket'],
                            revision=status['revision'], epoch=status['epoch'])
             if status['switching']:
                 assert not g.armed and not g.ramp_direction
@@ -257,7 +268,19 @@ def main():
                         and bridge.mission.client.server_is_ready()):
                     assert status['can_explore']
                     requested_explore = True
-                    request.update(action='explore')
+                    request.update(action='explore', radio=radio)
+                if status['survey']:
+                    assert status['survey']['radio'] == radio
+                    # In the recovery case the tracks slip before any travel.
+                    # Disconnect before the first backup, while driving forward.
+                    if radio == 'independent' and not lost and v > 0.:
+                        assert state == 'running' and len(goals) == 1 and backup_start is None
+                        lost = now
+                        peer.close()
+                        peer = None
+                        continue
+                    if radio == 'independent' and state in ('completed', 'paused'):
+                        assert lost, 'Test must disconnect during the first goal'
                 if interrupt and state == 'running' and x-start_x > .20 and takeover_x is None:
                     takeover_x = x
                     request.update(action='manual')
@@ -272,7 +295,7 @@ def main():
                             (block_rear and backup_start and 'Rear blocked' in status['reason']) or
                             (lose_link and 'Supervision lost' in status['reason'])), status
                     assert len(goals) == 1, goals
-                    print('PASS supervised exploration stopped:', status['reason'])
+                    print('PASS', radio, 'exploration stopped:', status['reason'])
                     return
                 if state == 'completed':
                     assert not (lose_link or block_front or block_rear or g.armed or v or w)
@@ -293,7 +316,7 @@ def main():
                         assert directions[:6] == [0, 1, 0, -1, 0, 1], directions
                         assert backup_start and math.dist(backup_start, backup_end) > .4
                         assert seen == {'drive/nav2','drive/behavior'}, seen
-                    print('PASS supervised G goals and return to origin:', goals, expected)
+                    print('PASS', radio, 'G goals and return to origin:', goals, expected)
                     return
                 if lose_link and x-start_x > .15:
                     lost = lost or now
@@ -363,7 +386,8 @@ def main():
     finally:
         for process in processes:
             process.terminate()
-        peer.close()
+        if peer is not None:
+            peer.close()
         executor.shutdown()
         bridge.shutdown()
         bridge.destroy_node()

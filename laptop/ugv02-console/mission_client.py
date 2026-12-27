@@ -12,7 +12,7 @@ from rover_config import PROTECTION, positive
 from mission import FAILURES, POLICIES, parse
 
 ACTIVE = ('running', 'waiting', 'paused', 'stopping')
-VERSION = 3
+VERSION = 4
 
 
 class MissionLink(QObject):
@@ -23,6 +23,7 @@ class MissionLink(QObject):
         self.owner = uuid.uuid4().hex
         self.drive = DriveLink(window, self)
         self.requested = ''
+        self.pending_explore = None
         self._reconnect_view = None
         self.proc = self.plan = None
         self.status = {}
@@ -36,6 +37,13 @@ class MissionLink(QObject):
     @property
     def active(self):
         return self.status.get('state') in ACTIVE
+
+    @property
+    def independent(self):
+        # The link can drop after consent but before the first running status.
+        run = self.status.get('survey') or self.plan
+        radio = self.pending_explore or (run and run['radio'])
+        return radio == 'independent'
 
     @property
     def online(self):
@@ -163,6 +171,7 @@ class MissionLink(QObject):
                     raise ValueError('Invalid mission steps')
         survey = packet.get('survey')
         if survey is not None and (plan is not None or not isinstance(survey, dict)
+                or survey.get('radio') not in POLICIES
                 or type(survey['legs']) is not int or survey['legs'] < 0 or not isinstance(survey['detail'], str)
                 or survey.get('coverage') not in (None, 'complete', 'incomplete')
                 or packet['state'] in ('ready', 'waiting')):
@@ -178,12 +187,16 @@ class MissionLink(QObject):
         elif not self.last:
             self.ui.set_profile(None)
         show_survey = (survey and packet['state'] == 'running' and
-                       (not self.status.get('survey') or self.status.get('state') == 'paused'))
+                       (packet['revision'] != self.status.get('revision') or self.status.get('state') == 'paused'))
+        if (not self.last or packet['error'] or packet['revision'] != self.status['revision']
+                or packet['epoch'] != self.status['epoch']):
+            self.pending_explore = None
         self.plan = plan
         if (not self.last or packet['epoch'] != self.status['epoch']
                 or packet['last_failure'] != self.status.get('last_failure')):
             if survey:
-                self.ui.live.log('Explore', f"{packet['state']} · viewpoints reached {survey['legs']}  "
+                self.ui.live.log('Explore', f"{survey['radio'].title()} · {packet['state']} · "
+                                 f"viewpoints reached {survey['legs']}  "
                                  + (packet['reason'] or survey['detail']))
             else:
                 self.ui.live.log('Mission', f"{packet['state']} · step {packet['step']}  "
@@ -217,12 +230,16 @@ class MissionLink(QObject):
             self.send('heartbeat')
             self.last_echo = self.last
 
-    def send(self, action, plan=None, intent=None):
+    def send(self, action, plan=None, intent=None, *, radio=None):
         if not self.online:
             return False
         s = self.status
         msg = dict(version=VERSION, ticket=s['ticket'], revision=s['revision'],
                    epoch=s['epoch'], action=action)
+        if action == 'explore':
+            if radio not in POLICIES:
+                return False
+            msg['radio'] = radio
         if plan is not None:
             msg['plan'] = plan
         if intent is not None:
@@ -235,4 +252,8 @@ class MissionLink(QObject):
             return False
         if action in ('manual', 'mission'):
             self.requested = action
+        elif action == 'explore':
+            self.pending_explore = radio
+        elif action == 'resume' and s.get('survey'):
+            self.pending_explore = s['survey']['radio']
         return True

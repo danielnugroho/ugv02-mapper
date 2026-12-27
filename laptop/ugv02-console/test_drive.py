@@ -9,7 +9,7 @@ from PyQt6.QtCore import QEvent, Qt, QPointF
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtTest import QTest
 from model import PROFILES
-from mission_client import MissionLink
+from mission_client import MissionLink, VERSION
 from console import Console
 
 APP = QApplication.instance() or QApplication([])
@@ -32,7 +32,7 @@ class LocalControls(unittest.TestCase):
         self.link = self.w.mission_link
         self.obj.bytesToWrite.return_value = 0
         self.link.proc = self.obj
-        self.link.accept(dict(version=3, mode='manual', switching='', state='idle', plan=None,
+        self.link.accept(dict(version=VERSION, mode='manual', switching='', state='idle', plan=None,
                               revision='unit', epoch=0, step=0, lap=1, reason='', inhibit='',
                               ticket=12, error='', last_failure='', drive=dict(ticket=12, ready=True,
                                                                              armed=False, paused=False)))
@@ -84,6 +84,8 @@ class LocalControls(unittest.TestCase):
         w.live.accept('ros', dict(sent=time.time(), grid=grid(HALL), drive_state=MANUAL, pose=POSE))
         self.arm()
         with patch('live.Reader.tick'), patch.object(self.link, 'send') as mission:
+            # The test stops the GUI timer. Exclude window setup from this control interval.
+            w.last_tick = time.monotonic()
             QTest.keyPress(w, Qt.Key.Key_W)
             w.tick()
             w.repaint()

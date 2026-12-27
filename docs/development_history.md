@@ -651,3 +651,17 @@ no previous ROS setup).
 - Isolated Jazzy tests covered alternative selection, automatic return,
   retry after a failed return, normal Nav2 recovery, protective stops,
   loss of supervision and manual takeover. Physical validation is pending.
+
+### 2026-12-27 — Independent Explore
+
+- [Explore](operator_console.md#frontier-exploration) now offers a radio
+  policy per run. Supervised remains the default. Independent continues
+  selecting viewpoints and returning to `G 0 0` without a console connection.
+  Protective stops and failed returns still require operator intervention.
+- Protocol 4 reports the Pi's policy on every survey update. The console
+  warns about continued motion on disconnect. Rejoining never starts a run.
+  Map saving remains manual.
+- [Isolated Jazzy simulations](drive_controller.md#managed-mission-tests)
+  verified disconnected exploration, recovery, both coverage outcomes,
+  return to origin and a protective stop. Physical testing of Independent
+  Explore is pending.

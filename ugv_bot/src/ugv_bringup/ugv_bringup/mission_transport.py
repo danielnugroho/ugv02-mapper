@@ -12,7 +12,7 @@ from .utils.constants import HARDWARE, CONTROL_RATE_HZ
 
 SOCKET = ROOT / 'mission.sock'
 MAX_PACKET = 65536
-VERSION = 3
+VERSION = 4
 
 
 class MissionSocket:
@@ -101,8 +101,12 @@ class MissionSocket:
             raise ValueError('State changed. Review the current step.')
         if action == 'stage':
             s.stage(msg.get('plan'))
-        elif action == 'explore' and set(msg) != {'action','version','revision','epoch','ticket'}:
-            raise ValueError('Exploration accepts no plan, destination or radio policy')
+        elif action == 'explore':
+            if set(msg) != {'action','version','revision','epoch','ticket','radio'}:
+                raise ValueError('Explore requires a radio policy and accepts no plan or destination')
+            s.request(action, now, radio=msg['radio'])
+        elif 'radio' in msg:
+            raise ValueError('Cannot change the radio policy during a run')
         else:
             s.request(action, now)
         self.error = ''

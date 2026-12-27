@@ -66,7 +66,7 @@ ugv_serial_bridge:
     serial_read_timeout_s: 0.05
     serial_write_timeout_s: 0.08
 
-    # Onboard frontier preview and supervised exploration (metres, seconds).
+    # Onboard frontier preview and exploration (metres, seconds).
     # These margins add to the selection criteria, never relax drive limits.
     exploration:
       frontier_min_length: 0.50

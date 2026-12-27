@@ -226,7 +226,9 @@ class MissionEditor(QWidget):
                 self.work.hide()
             if self.run:
                 self.run.hide()
-            self.survey.setText('Supervised exploration   /   '+link.status['state'].title()+
+            policy = link.status['survey']['radio'].title()
+            state = link.status['state'].title() if link.online else 'Link unconfirmed'
+            self.survey.setText(policy+' exploration   /   '+state+
                                 '\n\nOpen Monitor for the live map and camera. Your draft is preserved.')
             self.survey.show()
             return

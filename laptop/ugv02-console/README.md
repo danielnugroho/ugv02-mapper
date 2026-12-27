@@ -71,8 +71,12 @@ the layer is local to the window.
 The [onboard detector](../../ugv_bot/src/ugv_bringup/ugv_bringup/frontiers.py)
 ranks viewpoints by boundary size, distance over known floor and heading.
 Manual suggestions are advisory. In **New map** and **Continue mapping**,
-choose **Mission control → Explore** to start
-[supervised exploration](../../docs/operator_console.md#supervised-exploration).
+choose **Mission control → Explore** for
+[frontier exploration](../../docs/operator_console.md#frontier-exploration).
+Select **Supervised** (default, pause on link loss) or **Independent**
+(continue mapping and returning without the console) for this run.
+The choice is separate from the mission editor. Console protocol 4
+requires matching laptop and Pi software.
 The Pi ranks all eligible viewpoints and shows up to three on the map.
 The green marker shows the active goal. Nav2 handles ordinary `G` goals,
 including automatic replanning and repeated recovery backups of up to
@@ -82,10 +86,12 @@ try other viewpoints when a goal fails.
 A single confirmation also covers the automatic return to map origin
 (`G 0 0`) when no eligible viewpoints remain. The strip distinguishes
 complete and incomplete coverage. A failed return pauses for **Retry
-return** or manual intervention. The laptop supplies the supervision
-heartbeat. Use **Pause** to keep the rover stopped.
+return** or manual intervention. The selected policy remains in effect
+on resume and during the return. While disconnected you cannot send
+**Pause** or **Abort**. Rejoin with `ugvsession drive` to see the latest
+status, then save the map manually once stopped.
 
-See [onboard settings and tests](../../docs/drive_controller.md#supervised-frontier-exploration)
+See [onboard settings and tests](../../docs/drive_controller.md#frontier-exploration)
 for tuning in [rover_params.yaml](../../ugv_bot/src/ugv_bringup/config/rover_params.yaml).
 Run `QT_QPA_PLATFORM=offscreen python3 -B -m unittest test_frontiers test_mission_control`
 from this directory to check the GUI without the rover.

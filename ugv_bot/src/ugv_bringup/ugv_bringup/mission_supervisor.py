@@ -16,13 +16,14 @@ from .rover_config import PROTECTION
 RADIO_TIMEOUT = PROTECTION.radio_timeout_s
 NAV_TIMEOUT = PROTECTION.nav2_goal_timeout_s
 ACTIVE = ('running', 'waiting', 'stopping', 'paused')
+RADIO_POLICIES = ('supervised', 'independent')
 FAILURES = ('pause', 'abort', 'skip')
 
 
 def validate(plan):
     if not isinstance(plan, dict) or set(plan) != {'radio', 'failure', 'steps'}:
         raise ValueError('Expected a mission with both policies')
-    if plan['radio'] not in ('supervised', 'independent') or plan['failure'] not in FAILURES:
+    if plan['radio'] not in RADIO_POLICIES or plan['failure'] not in FAILURES:
         raise ValueError('Invalid mission policy')
     steps = plan['steps']
     if not isinstance(steps, list) or not 1 <= len(steps) <= 512:
@@ -97,9 +98,11 @@ class Supervisor:
         self.check_link(now)
 
     def check_link(self, now):
-        if (self.active and (self.survey or self.plan['radio'] == 'supervised') and now >= self.link_until
-                and (self.state in ('running','waiting') or
-                     (self.state == 'stopping' and self.after in ('next','skip')))):
+        if not self.active or now < self.link_until:
+            return
+        radio = self.survey.radio if self.survey else self.plan['radio']
+        if radio != 'independent' and (self.state in ('running','waiting') or
+                                      (self.state == 'stopping' and self.after in ('next','skip'))):
             self.stop('paused', 'Supervision lost. Reconnect and resume.', now)
 
     def distance_left(self):
@@ -134,7 +137,7 @@ class Supervisor:
             self.settle = now + c.SETTLE_TIME
             self.epoch += 1
 
-    def request(self, action, now):
+    def request(self, action, now, *, radio='supervised'):
         if action in ('manual', 'mission'):
             self.handover(action, now)
             return
@@ -160,9 +163,11 @@ class Supervisor:
             if why:
                 raise ValueError(why)
             if action == 'explore':
+                if radio not in RADIO_POLICIES:
+                    raise ValueError('Invalid exploration radio policy')
                 if not self.io.map_pose():
                     raise ValueError('Waiting for map position')
-                self.survey = Survey()
+                self.survey = Survey(radio)
                 self.plan = self.deferred = None
                 self.revision = secrets.token_hex(12)
                 self.index = self.skipped = 0

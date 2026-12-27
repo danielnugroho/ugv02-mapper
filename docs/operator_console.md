@@ -54,7 +54,7 @@ offers three choices. The same choices appear with `ugvsession gui missions --li
 
 In either mapping mode, **Monitor** shows [frontiers and suggested viewpoints](#frontier-preview)
 while you drive. For the Pi to choose and visit viewpoints, start
-[supervised exploration](#supervised-exploration) from **Mission control**.
+[Explore](#frontier-exploration) from **Mission control**.
 
 For either saved-map mode, select a name from the list, then set the starting pose.
 
@@ -316,7 +316,9 @@ a difficult turn or be blocked by a new obstacle. Check the camera and live
 scan before driving. [Preview settings](../laptop/ugv02-console/README.md#frontier-preview)
 now live on the Pi. Update the console and Pi package together.
 
-### Supervised exploration
+<a id="supervised-exploration"></a>
+
+### Frontier exploration
 
 **Explore** chooses one frontier viewpoint at a time and drives to it
 using an ordinary `G x y` goal. **One confirmation also authorises automatic
@@ -334,16 +336,30 @@ you pressed **Explore**, especially when continuing an existing map.
    accessible. Nav2 can reverse repeatedly for recovery, requesting
    **50 cm per backup**. Keep watching even when the rover stops.
 3. Choose **Mission control**. Finish or abort any active mission.
-   Select **Explore** and confirm. This replaces any uploaded plan.
-   The laptop editor retains your draft. Supervision is always required.
+   Select **Explore**, choose the radio loss policy below and press
+   **Start Explore**. This replaces any uploaded plan. The laptop editor
+   retains your draft. Each new run defaults to **Supervised**, regardless
+   of your last run or the radio policy in the editor.
 4. **Monitor** shows up to three purple suggestions and the current
    **Active goal** in green. The Pi can choose other ranked viewpoints.
-   Hiding **Frontiers** affects the display only. The strip counts
-   viewpoints Nav2 reached. The return trip does not count.
-5. Use **Pause**, **Space** or **Esc** to keep the rover stopped.
+   Hiding **Frontiers** affects the display only. The strip shows the
+   policy and counts viewpoints Nav2 reached. The return trip does not count.
+5. While connected, use **Pause**, **Space** or **Esc** to keep the rover stopped.
    [Take manual control](#switch-control-without-losing-the-map) to
    reposition. **Abort** ends the run without sending a return goal.
-   A lost connection pauses motion. Reconnecting never resumes it.
+
+| Radio loss | If Wi-Fi drops or you close the console |
+|---|---|
+| **Supervised** (default) | The Pi pauses on disconnect or after one second without a fresh round trip at the default settings. Reconnect and explicitly resume. |
+| **Independent** | The Pi continues the current goal, selects new viewpoints, tries alternatives and returns to `G 0 0` when it runs out of eligible viewpoints. Losing the link does not trigger an early return. |
+
+**A disconnected laptop cannot stop the rover.** If contact drops just
+after you confirm Independent Explore, assume the rover may be moving.
+Keep the shared launch running. Reopen `ugvsession drive` to check progress,
+coverage and the return result. Reconnecting never starts or resumes motion.
+Both modes pause for protective stops and failed returns. Resolve the cause
+and explicitly resume or retry with the original radio policy. To change it,
+abort the run and start a new one.
 
 The Pi uses 30 cm of mapped clearance around the original rover centre
 to select connected viewpoints. Nav2 then plans, steers, replans and
@@ -356,7 +372,7 @@ a way back if an obstacle appears or the map changes.
 | **Waiting for a fresh map** | The rover waits at rest for the next SLAM grid and pose. It can move again automatically. |
 | **Navigating to frontier** | Nav2 drives to the selected viewpoint. A new suggestion on the map does not replace an active goal. |
 | **Trying another viewpoint** | A previous goal failed. The Pi can try another destination and reconsider a failed one after a successful visit reveals new space. |
-| **Returning to origin** | Nav2 is driving to `G 0 0`. Supervision and ordinary recovery remain active. |
+| **Returning to origin** | Nav2 is driving to `G 0 0`. The selected radio policy and ordinary recovery still apply. |
 | **Coverage complete · Returned to origin** | No qualifying frontiers remained on connected floor. Unknown patches can remain behind walls, in small gaps or outside the mapped area. |
 | **Coverage incomplete · Returned to origin** | Frontiers remained but the Pi ran out of eligible viewpoints. Check the map for missing areas. You can reposition manually and start a new run. |
 | **Return to origin failed** | The run pauses. Inspect the route, then use **Retry return**, **Take manual control** or **Abort**. |
@@ -365,7 +381,7 @@ a way back if an obstacle appears or the map changes.
 
 After the run, inspect the map and use **Session → Save map** to
 [keep a snapshot](#save-and-finish). The map stays open. See the
-[onboard selection rules](drive_controller.md#supervised-frontier-exploration).
+[onboard selection rules](drive_controller.md#frontier-exploration).
 
 ### SLAM performance
 
@@ -628,7 +644,7 @@ requires intervention.
 
 ## Save and finish
 
-1. Park and verify standstill. For manual driving, release the control and press **Space**. For a mission, use **Abort** or wait for **Completed**. Closing the window can leave an independent mission running.
+1. Park and verify standstill. For manual driving, release the control and press **Space**. For a mission or Explore, use **Abort** or wait for completion. Closing the window can leave an Independent run moving.
 2. In either mapping mode, wait for [SLAM to catch up](#slam-performance).
    Open **Session → Save map** while the launch is running. Use a new name
    such as `Ground floor 1`. Use up to 48 English letters, digits, spaces,

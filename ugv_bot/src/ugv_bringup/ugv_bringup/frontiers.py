@@ -1,4 +1,4 @@
-"""Pure occupancy-grid analysis for the Pi's manual preview and supervised survey."""
+"""Pure occupancy-grid analysis for the Pi's manual preview and Explore."""
 from array import array
 from collections import deque
 from dataclasses import dataclass, replace

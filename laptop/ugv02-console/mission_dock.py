@@ -1,10 +1,59 @@
 """Persistent live controls, visually separate from the offline simulator."""
 from PyQt6.QtCore import Qt, QEvent
-from PyQt6.QtWidgets import (QApplication, QMessageBox, QHBoxLayout, QVBoxLayout,
-                             QWidget, QSizePolicy)
-from mission_ui import STYLE, label, button
+from PyQt6.QtWidgets import (QApplication, QDialog, QMessageBox, QHBoxLayout, QVBoxLayout,
+                             QRadioButton, QWidget, QSizePolicy)
+from mission_ui import STYLE, label, button, row
 from mission import COMMANDS
 from paint import AMBER, MINT, RED
+
+
+EXPLORE_ROUTE = ('The rover uses G goals and can try other viewpoints. It returns to map origin '
+                 '(G 0 0) even with incomplete coverage. The origin can differ from this position.')
+EXPLORE_SAFETY = ('Nav2 may reverse repeatedly, up to 50 cm per request. Keep the area behind the '
+                  'rover clear. Use level ground and block stairs and drop-offs. Watch the rover '
+                  'and keep the physical power cutoff accessible.')
+
+
+class ExploreDialog(QDialog):
+    """One confirmation for this run only, independent of the mission editor."""
+    def __init__(self, parent, host):
+        super().__init__(parent)
+        self.setWindowTitle('Start exploration')
+        self.setStyleSheet('''
+            QRadioButton {spacing:9px;}
+            QRadioButton:checked {color:#c0fa72; font-weight:600;}
+            QRadioButton::indicator {width:12px; height:12px; border:2px solid #798897; border-radius:8px;}
+            QRadioButton::indicator:checked {background:#c0fa72; border-color:#4a6140;}
+        ''')
+        self.setFixedWidth(520)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(22, 20, 22, 20)
+        box.setSpacing(12)
+        box.addWidget(label(f'Explore on {host}', 'title'))
+
+        def paragraph(text):
+            line = label(text)
+            line.setWordWrap(True)
+            box.addWidget(line)
+
+        paragraph('This replaces any uploaded plan. Your editor draft stays on the laptop. '
+                  + EXPLORE_ROUTE)
+        box.addWidget(label('RADIO LOSS', 'caption'))
+        supervised = QRadioButton('Supervised   /   Pause if the console disconnects')
+        self.independent = QRadioButton('Independent   /   Continue mapping and return without the console')
+        box.addWidget(supervised)
+        box.addWidget(self.independent)
+        supervised.setChecked(True)
+        warning = label('While disconnected you cannot pause or abort from the laptop.')
+        warning.setWordWrap(True)
+        warning.setStyleSheet('color:'+AMBER)
+        box.addWidget(warning)
+        paragraph(EXPLORE_SAFETY)
+        cancel = button('Cancel', self.reject)
+        start = button('Start Explore', self.accept, 'primary')
+        start.setAutoDefault(False)
+        cancel.setDefault(True)
+        row(box, None, cancel, start)
 
 
 class MissionDock(QWidget):
@@ -52,7 +101,7 @@ class MissionDock(QWidget):
             (top if action in ('manual','mission') else strip).addWidget(b)
         self.buttons['manual'].setToolTip('Stop the mission, cancel navigation and open Monitor with drive locked.')
         self.buttons['mission'].setToolTip('Stop manual driving and open Missions. Motion requires confirmation.')
-        self.buttons['explore'].setToolTip('Start supervised frontier exploration. The Pi chooses Nav2 goals and returns to map origin.')
+        self.buttons['explore'].setToolTip('Choose Supervised or Independent exploration. The Pi selects goals and returns to map origin.')
         self.setCursor(Qt.CursorShape.ArrowCursor)
         QApplication.instance().installEventFilter(self)
         self.refresh()
@@ -79,11 +128,12 @@ class MissionDock(QWidget):
     def confirm_exit(self):
         if self.ui.controller:
             self.ui.controller.stop('Disconnecting')
-        if not self.link.active or self.link.status.get('state') == 'paused':
+        if not self.link.pending_explore and (not self.link.active or self.link.status.get('state') == 'paused'):
             return True
-        independent = self.link.plan and self.link.plan['radio'] == 'independent'
-        msg = ('The rover can keep driving without the console.' if independent else
+        msg = ('The rover can keep driving without the console.' if self.link.independent else
                'The rover will pause when supervision expires.')
+        if self.link.pending_explore or self.link.status.get('survey'):
+            return self.ask('Disconnect from Explore?', msg+'\nDisconnecting does not abort the run.')
         return self.ask('Disconnect from mission?', msg+'\nTo end the mission, choose No, then Abort.')
 
     def ask(self, title, message):
@@ -110,32 +160,36 @@ class MissionDock(QWidget):
         if s.get('mode') != 'mission':
             return
         if action == 'explore' or (action == 'resume' and s.get('survey')):
-            if (not s.get('can_explore') or s.get('inhibit') or
+            if (link.pending_explore or not s.get('can_explore') or s.get('inhibit') or
                     (action == 'explore' and link.active) or
                     (action == 'resume' and s['state'] != 'paused')):
                 return
             editor.pause()
-            if action == 'resume' and s['survey'].get('coverage'):
-                prompt = (f'Retry the return to map origin (G 0 0) on {self.ui.host}? '
-                          'Coverage is '+s['survey']['coverage']+'. This retries only the return trip.')
+            radio = None
+            if action == 'explore':
+                dialog = ExploreDialog(self, self.ui.host)
+                accepted = dialog.exec()
+                radio = 'independent' if dialog.independent.isChecked() else 'supervised'
+                dialog.deleteLater()
+                # Restore the window that handles Space and Esc after the modal.
+                self.ui.activateWindow()
+                if not accepted:
+                    return
             else:
-                prompt = (f'Start supervised exploration on {self.ui.host}? '
-                          'This replaces any uploaded plan. Your editor draft stays on the laptop.'
-                          if action == 'explore' else f'Resume exploration from here on {self.ui.host}?')
-                prompt += ('\n\nThe rover drives to one viewpoint at a time using ordinary G goals. '
-                           'It can try other viewpoints automatically, then return to map origin '
-                           '(G 0 0) even with incomplete coverage. The origin can differ from this position.')
-            if not self.ask('Allow supervised exploration?',
-                            prompt+'\n\n'
-                            'Nav2 may reverse repeatedly for recovery, up to 50 cm per request. '
-                            'Keep the area behind the rover clear. Use Pause to keep it stopped. '
-                            'Loss of supervision pauses motion.\n\n'
-                            'Use a clear, level area with stairs and drop-offs physically blocked. '
-                            'Watch the rover and keep the power cutoff accessible.'):
-                return
+                survey = s['survey']
+                if survey.get('coverage'):
+                    prompt = (f'Retry the return to map origin (G 0 0) on {self.ui.host}? '
+                              f"Coverage is {survey['coverage']}. This retries only the return trip.")
+                else:
+                    prompt = f'Resume exploration from here on {self.ui.host}?\n\n'+EXPLORE_ROUTE
+                warning = ('Independent mode can keep driving without the console. '
+                           'You cannot pause or abort while disconnected.' if link.independent else
+                           'Supervised mode pauses motion if the console disconnects.')
+                if not self.ask('Allow exploration?', '\n\n'.join((prompt, warning, EXPLORE_SAFETY))):
+                    return
             if (s['revision'], s['epoch']) != (link.status.get('revision'), link.status.get('epoch')):
                 return
-            if not link.send(action):
+            if not link.send(action, radio=radio):
                 self.note.setText('Request not sent. Check the rover connection.')
             return
         if s.get('survey') and link.active and action not in ('abort', 'pause'):
@@ -207,7 +261,7 @@ class MissionDock(QWidget):
         draft = editor.payload() if self.ui.editing else None
         title = 'MANUAL' if manual else 'MISSION    /    '+state.upper()
         if survey and not manual:
-            title = 'EXPLORE    /    '+state.upper()
+            title = 'EXPLORE  /  '+state.upper()
         if manual and link.active:
             title += '    /    EXPLORATION PAUSED' if survey else '    /    MISSION PAUSED'
         if switching:
@@ -221,11 +275,9 @@ class MissionDock(QWidget):
         detail = ''
         if survey:
             legs = survey['legs']
-            detail = f"Supervised    /    {legs} {'viewpoint' if legs == 1 else 'viewpoints'} reached"
+            detail = f"{survey['radio'].title()} · {legs} {'viewpoint' if legs == 1 else 'viewpoints'} reached"
             if state == 'running':
-                detail += '    /    '+survey['detail']
-                if s.get('remaining') is not None:
-                    detail += f"    /    {s['remaining']:.2f} m left"
+                detail += ' · '+survey['detail']
             elif s.get('cancelling') and s.get('reason'):
                 # The lower strip is reserved for the cancellation warning.
                 detail += '    /    '+s['reason']
@@ -242,17 +294,23 @@ class MissionDock(QWidget):
                           f"    /    Pass {s['lap']}    /    {plan['radio'].title()}")
         self.detail.setText(detail)
         self.detail.setToolTip(detail)
-        idle = ('Explore under supervision or upload a plan in Missions.' if s.get('can_explore')
+        idle = ('Choose Explore or upload a plan in Missions.' if s.get('can_explore')
                 else 'Upload a plan in Missions. Upload does not start motion.')
         note = (link.error or s.get('inhibit') or s.get('reason') or s.get('last_failure')
                 or ('Review the uploaded plan.' if plan else idle))
         if not online:
             note = (link.error or 'Connecting to the onboard supervisor…')
-            if manual or switching:
+            if link.independent and (link.pending_explore or (survey and link.active and state != 'paused')):
+                note = 'Motion unconfirmed. Independent Explore may continue without the console.'
+            elif manual or switching:
                 note = 'Control unconfirmed. Check the rover before continuing.'
+            elif link.active and state == 'paused':
+                note = 'Last reported state was paused. Check the rover before continuing.'
             elif link.active:
-                note = 'Motion unconfirmed. '+('Independent mission may continue.' if plan and plan['radio']=='independent'
+                note = 'Motion unconfirmed. '+('Independent mission may continue.' if link.independent
                                                else 'Awaiting supervised stop status.')
+        elif link.pending_explore:
+            note = f'Waiting for the rover to confirm {link.pending_explore.title()} Explore.'
         elif s.get('cancelling'):
             note = 'Motion inhibited. Waiting for Nav2 to confirm cancellation.'
         elif switching:
@@ -267,6 +325,8 @@ class MissionDock(QWidget):
             note = 'Draft differs from rover.  '+note
         elif state == 'running' and not s.get('last_failure'):
             note = 'Space or Esc pauses the rover. Monitor shows live video and SLAM.'
+            if survey and s.get('remaining') is not None:
+                note = f"{s['remaining']:.2f} m left  ·  Space or Esc pauses the rover."
         self.note.setText(note)
         self.note.setToolTip(note + ('\n'+s['last_failure'] if s.get('last_failure') else ''))
         self.note.setStyleSheet('color:'+(AMBER if link.error or not online or s.get('inhibit') else '#dae4eb'))
@@ -282,10 +342,10 @@ class MissionDock(QWidget):
                 resume = 'Retry goal'
         self.buttons['resume'].setText(resume)
         enabled = dict(manual=mission, mission=manual, stage=bool(draft) and not link.active,
-                       explore=ready and not link.active and s.get('can_explore'),
+                       explore=ready and not link.active and not link.pending_explore and s.get('can_explore'),
                        start=ready and state == 'ready' and draft == plan and bool(draft),
                        pause=state in ('running','waiting','stopping'),
-                       resume=ready and paused, skip=ready and paused and not s.get('deferred'),
+                       resume=ready and paused and not link.pending_explore, skip=ready and paused and not s.get('deferred'),
                        retry=ready and relative, restart=ready and paused,
                        abort=link.active, **{'continue':state == 'waiting'})
         visible = {'mission'} if manual else {'manual'}

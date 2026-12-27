@@ -14,7 +14,7 @@ the order you will usually need them.
 | Drive with the Python GUI, recover from a pause or distinguish the 500 ms command and 1,000 ms video deadlines | [operator_console.md](operator_console.md) |
 | Rename or delete a saved SLAM map | [Manage maps before starting a session](operator_console.md#rename-or-delete-a-saved-map) |
 | See unexplored boundaries and suggested viewpoints while driving | [Frontier preview](operator_console.md#frontier-preview) |
-| Let the Pi choose Nav2 goals while you supervise | [Supervised exploration](operator_console.md#supervised-exploration) · [Path checks and limits](drive_controller.md#supervised-frontier-exploration) |
+| Let the Pi explore and choose what happens on radio loss | [Frontier exploration](operator_console.md#frontier-exploration) · [Selection and limits](drive_controller.md#frontier-exploration) |
 | Investigate **Command timed out** bursts or change the rover's access point | [Laptop and Pi timing log](operator_console.md#manual-control-timing) · [Pi Wi-Fi setup, verification and rollback](operations.md#pi-wi-fi-and-command-timeouts) |
 | Check video lag, compare UDP and TCP or apply the Pi camera settings | [Camera indicators and stationary test](operator_console.md#camera-and-map) · [MediaMTX configuration](operations.md#camera-server-settings) |
 | Diagnose drifting LiDAR points and slow position corrections on long drives | [SLAM performance and logs](operator_console.md#slam-performance) · [Mapping parameters](system_documentation.md#6-slam) |

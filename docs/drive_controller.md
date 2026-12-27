@@ -12,7 +12,7 @@ session always requires fresh input from the connected console.
 |---|---|---|
 | Manual | `ugvsession drive` includes pre-flight | One console over SSH. Starts locked. ROS drive traffic pauses motion. |
 | ROS | `ugvsession` for keyboard driving or `ugvsession --no-teleop` for missions and Nav2 | One active ROS velocity source. No manual console socket. |
-| Mission | `ugvsession drive`, then **Mission control** | One uploaded mission or a supervised exploration run. The Pi owns navigation. |
+| Mission | `ugvsession drive`, then **Mission control** | One uploaded mission or exploration run. The Pi owns navigation. |
 | Monitor | `ugvsession live` | Read-only viewer of an existing launch. |
 
 The [installed SSH relay](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_relay.py)
@@ -33,7 +33,9 @@ handles snapshots outside the motor timer.
 [Switching control](operator_console.md#switch-control-without-losing-the-map)
 requires no launch change. Park and [save your map](operator_console.md#save-and-finish)
 before stopping a launch to use terminal ROS or upgrade an older build.
-Protocol version 3 adds consent for automatic return to origin and requires [updating both ends](operations.md#7-updating-the-rover-software).
+Protocol version 4 carries the Explore radio policy on start and in every
+survey status. [Update both ends](operations.md#7-updating-the-rover-software)
+so an older console cannot label an Independent run as Supervised.
 Rebuild any packaged console too.
 
 ## Configuration and protection
@@ -270,15 +272,24 @@ The ROS network is trusted. Publisher names and action status checks are
 operational interlocks. They do not authenticate publishers. Keep unrelated goal clients,
 secondary controllers and teleop off the mission graph.
 
-### Supervised frontier exploration
+<a id="supervised-frontier-exploration"></a>
 
-[Explore](operator_console.md#supervised-exploration) chooses one destination
+### Frontier exploration
+
+[Explore](operator_console.md#frontier-exploration) chooses one destination
 at a time in **New map** or **Continue mapping**. A single operator
 confirmation covers successive goals, recovery and return to **map origin
 `G 0 0`**. The operator may start away from the origin. Starting requires
 mission control, a fresh heartbeat, stationary wheels, healthy drive inputs,
-a map pose and Nav2. The request carries no plan or coordinates. It replaces
-a staged plan and cannot interrupt an active run.
+a map pose and Nav2. The only Explore parameter is the radio loss policy.
+Starting replaces a staged plan and cannot interrupt an active run.
+
+The console starts each selection at **Supervised**. The Pi stores the
+confirmed policy for the run, including manual takeover, resume and return
+retries. Supervised pauses on relay loss or heartbeat expiry. **Independent**
+allows the same onboard loop to continue through either event, including
+between goals and during the return. Neither mode changes the motor command
+deadline or sensor checks. Starting and resuming always require a fresh link.
 
 1. At rest, the [Pi worker](../ugv_bot/src/ugv_bringup/ugv_bringup/frontier_observer.py)
    analyses a new stamped occupancy grid. The [detector](../ugv_bot/src/ugv_bringup/ugv_bringup/frontiers.py)
@@ -308,7 +319,7 @@ a staged plan and cannot interrupt an active run.
    In either case the supervisor sends the same `G 0 0`. The run finishes
    after successful return and standstill. The final status preserves the
    coverage outcome. Returning home earns no viewpoint credit.
-5. A protective stop, loss of supervision, invalid map or pose during
+5. In either mode a protective stop, invalid map or pose during
    selection, unexpected cancellation or unavailable navigation pauses the
    run. The operator must resume explicitly. A paused return retries only
    `G 0 0`. A failed return stays paused for retry, manual takeover or abort.
@@ -406,6 +417,11 @@ python3 -B test/mission_nav2_smoke.py --explore-recovery
 python3 -B test/mission_nav2_smoke.py --explore-front
 python3 -B test/mission_nav2_smoke.py --explore-rear
 python3 -B test/mission_nav2_smoke.py --explore-link
+python3 -B test/mission_nav2_smoke.py --explore-independent
+python3 -B test/mission_nav2_smoke.py --explore-independent --explore-incomplete
+python3 -B test/mission_nav2_smoke.py --explore-independent --explore-front
+python3 -B test/mission_nav2_smoke.py --explore-independent --explore-rear
+python3 -B test/mission_nav2_smoke.py --explore-independent --explore-recovery
 python3 -B test/mission_nav2_smoke.py --explore-takeover
 ```
 
@@ -418,7 +434,8 @@ unobserved and that observing the same floor during travel leaves a clear
 route. Use a fresh disposable workspace for
 each run. The mission test uses a test action server and the real SSH relay over pipes.
 It rejects two frontier attempts in sequence, checks incomplete coverage
-and forces a failed return followed by an explicit retry.
+and forces a failed return followed by an explicit retry. It also disconnects
+the relay during an Independent run and checks the result on reconnect.
 The Nav2 checks exercise a manual takeover, automatic recovery and a
 separate obstacle detour. `--recovery` adds a temporary obstacle to the local
 scan and checks for a stop on both sides of the reverse manoeuvre, followed
@@ -433,6 +450,8 @@ recovery within the same goal, manual takeover, front and rear sensor
 stops, loss of supervision, a 152° start, a turn on the return trip, lateral slip and a diagonal
 90 cm corridor. Both the two-viewpoint run and a run with an inaccessible
 frontier end with `G 0 0` and a check of the coverage outcome.
+The Independent variants close the control socket during motion and
+reconnect only after completion or a protective stop.
 
 A separate stress test started the synthetic obstacle run near x = 0.15 m,
 y = −0.001 m and yaw = 0.01 rad. The simulated rover circled and exceeded

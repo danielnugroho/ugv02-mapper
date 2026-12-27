@@ -11,7 +11,7 @@ from ugv_bringup.frontiers import Preview, detect
 from ugv_bringup.manual_input import ManualInput
 from ugv_bringup.utils import constants as c
 from ugv_bringup.mission_supervisor import Supervisor, validate
-from ugv_bringup.mission_transport import MissionSocket
+from ugv_bringup.mission_transport import MissionSocket, VERSION
 
 
 class FakeIO:
@@ -61,10 +61,11 @@ class Sequencing(unittest.TestCase):
         self.io = FakeIO()
         self.s = Supervisor(self.io)
         self.now = 10.
+        self.connected = True
 
     def tick(self, dt=.3, heart=True):
         self.now += dt
-        if heart:
+        if heart and self.connected:
             self.s.heartbeat(self.now)
         self.s.tick(self.now)
 
@@ -120,6 +121,7 @@ class Sequencing(unittest.TestCase):
         self.tick()
         self.s.request('explore', self.now)
         self.assertIsNone(self.s.plan)
+        self.assertEqual(self.s.status(self.now)['survey']['radio'], 'supervised')
         self.io.nav_busy = True
         self.tick(1.1, False)
         self.assertTrue(self.io.cancelled)
@@ -149,13 +151,13 @@ class Sequencing(unittest.TestCase):
         self.assertIsNone(self.s.survey)
         self.assertEqual(self.io.target, (.30,0.))
 
-    def start_explore(self, view):
+    def start_explore(self, view, radio='supervised'):
         self.io.pose = (1.05, 1.05, 0.)
         self.io.map_pose = lambda **kw: self.io.pose
         self.io.explorer = SimpleNamespace(latest=None, current=True)
         self.io.navigate = Mock(wraps=self.io.navigate)
         self.tick()
-        self.s.request('explore', self.now)
+        self.s.request('explore', self.now, radio=radio)
         self.fresh_map(view)
 
     def fresh_map(self, view):
@@ -171,6 +173,107 @@ class Sequencing(unittest.TestCase):
         self.assertFalse(self.s.nav_sent)
         self.tick()
         self.tick()
+
+    def test_independent_explore_continues_after_timeout_and_disconnect(self):
+        view = Preview(edges=((0., 1.),), goals=((2., 3.), (4., 5.)))
+        self.start_explore(view, 'independent')
+        self.connected = False
+        self.tick(1.1)
+        self.assertFalse(self.io.cancelled)
+        self.finish_goal('Nav2 aborted')
+        self.s.lost(self.now)
+        self.fresh_map(view)
+        self.assertEqual(self.io.goal, (4., 5., None))
+        self.finish_goal('success')
+        self.fresh_map(Preview())
+        self.assertEqual(self.io.goal, (0., 0., None))
+        self.connected = True
+        self.tick()
+        self.s.lost(self.now)
+        self.connected = False
+        self.tick(2.)
+        self.assertFalse(self.io.cancelled)
+        self.finish_goal('success')
+        self.assertEqual(self.s.state, 'completed')
+        self.assertEqual(self.io.navigate.call_count, 3)
+        survey = self.s.status(self.now)['survey']
+        self.assertEqual((survey['radio'], survey['legs'], survey['coverage']), ('independent', 1, 'complete'))
+        with self.assertRaisesRegex(ValueError, 'heartbeat'):
+            self.s.request('explore', self.now, radio='independent')
+        self.connected = True
+        self.tick()
+        self.s.request('explore', self.now)
+        self.assertEqual(self.s.survey.radio, 'supervised')
+
+    def test_independent_explore_faults_require_fresh_operator_consent(self):
+        for view in (Preview(goals=((4., 5.),)), Preview(edges=((1., 0.),))):
+            for fault in ('Front blocked', 'Rear blocked', 'Waiting for chassis', 'Lost pose'):
+                with self.subTest(fault=fault, returning=not view.goals):
+                    self.setUp()
+                    self.start_explore(view, 'independent')
+                    self.connected = False
+                    self.s.lost(self.now)
+                    self.io.problem = fault
+                    self.tick()
+                    self.assertTrue(self.io.cancelled)
+                    self.io.problem, self.io.nav_busy = '', False
+                    self.tick()
+                    self.assertEqual((self.s.state, self.s.reason), ('paused', fault))
+                    with self.assertRaisesRegex(ValueError, 'heartbeat'):
+                        self.s.request('resume', self.now)
+                    self.connected = True
+                    self.tick()
+                    self.assertEqual(self.s.state, 'paused')
+                    self.assertEqual(self.io.navigate.call_count, 1)
+                    self.s.request('resume', self.now)
+                    self.assertEqual(self.s.survey.radio, 'independent')
+                    self.fresh_map(Preview(goals=((3., 2.),)))
+                    expected = (3., 2.) if view.goals else (0., 0.)
+                    self.assertEqual(self.io.goal, (*expected, None))
+
+    def test_independent_return_failure_offline_stays_paused_after_reconnect(self):
+        self.start_explore(Preview(edges=((1., 0.),)), 'independent')
+        self.connected = False
+        self.s.lost(self.now)
+        self.finish_goal('Nav2 aborted')
+        self.connected = True
+        self.tick()
+        self.assertEqual(self.s.state, 'paused')
+        self.assertIn('Return to origin failed', self.s.reason)
+        self.assertEqual(self.io.navigate.call_count, 1)
+        self.s.request('resume', self.now)
+        self.fresh_map(Preview(goals=((4., 5.),)))
+        self.assertEqual(self.io.goal, (0., 0., None))
+        self.s.lost(self.now)
+        self.connected = False
+        self.finish_goal('success')
+        self.assertEqual(self.s.state, 'completed')
+        self.assertIn('Coverage incomplete', self.s.reason)
+
+    def test_independent_takeover_while_settling_requires_resume_and_preserves_policy(self):
+        self.start_explore(Preview(goals=((4., 5.),)), 'independent')
+        self.io.result, self.io.nav_busy = 'success', False
+        self.tick()
+        self.assertEqual((self.s.state, self.s.after), ('stopping', 'next'))
+        self.s.lost(self.now)
+        self.tick(1.2, False)
+        self.assertEqual(self.s.after, 'next')
+        self.s.heartbeat(self.now)
+        self.s.request('manual', self.now)
+        self.s.lost(self.now)
+        self.tick(.3, False)
+        self.assertEqual((self.s.mode, self.s.state), ('manual', 'paused'))
+        self.tick()
+        self.switch('mission')
+        self.assertEqual(self.s.state, 'paused')
+        self.assertEqual(self.io.navigate.call_count, 1)
+        self.s.request('resume', self.now)
+        self.assertEqual(self.s.survey.radio, 'independent')
+        self.fresh_map(Preview())
+        self.s.request('abort', self.now)
+        self.io.nav_busy = False
+        self.tick()
+        self.assertEqual(self.s.state, 'aborted')
 
     def test_exact_frontier_g_is_not_shortened_or_replaced_by_map_updates(self):
         grid = (44, 21, .1, 0., 0., 0., (bytes(40)+bytes([255])*4)*21)
@@ -457,7 +560,7 @@ class Sequencing(unittest.TestCase):
 
     def test_no_replayed_start_or_stale_heartbeat(self):
         ch = SimpleNamespace(supervisor=self.s, manual=SimpleNamespace(owner='unit'), tickets=deque([10000000]), error='')
-        msg = dict(version=3,ticket=10000000,revision=self.s.revision,epoch=self.s.epoch,
+        msg = dict(version=VERSION,ticket=10000000,revision=self.s.revision,epoch=self.s.epoch,
                    action='stage',plan=plan([['D',1.]]))
         MissionSocket.receive(ch,msg,self.now)
         with self.assertRaises(ValueError):
@@ -681,25 +784,40 @@ class ConsoleOwnership(unittest.TestCase):
         if self.gate.manual and not self.s.switching:
             self.gate.status(self.now)
         self.sock.tickets.append(ticket)
-        self.packet = dict(version=3,ticket=ticket,revision=self.s.revision,epoch=self.s.epoch)
+        self.packet = dict(version=VERSION,ticket=ticket,revision=self.s.revision,epoch=self.s.epoch)
 
     def send(self, action='drive', **kwargs):
         self.sock.receive(dict(self.packet, action=action, **kwargs), self.now)
 
-    def test_old_console_cannot_authorise_automatic_return(self):
-        with self.assertRaisesRegex(ValueError, 'protocol mismatch'):
-            self.send('explore', version=2)
+    def test_old_console_cannot_authorise_exploration(self):
+        for version in (2, 3):
+            with self.assertRaisesRegex(ValueError, 'protocol mismatch'):
+                self.send('explore', version=version, radio='independent')
         self.assertIsNone(self.s.survey)
 
-    def test_no_exploration_payload_or_authority_in_manual_mode(self):
+    def test_explore_accepts_only_explicit_radio_policy_at_start_in_mission_mode(self):
         with self.assertRaisesRegex(ValueError, 'Mission control'):
-            self.send('explore')
+            self.send('explore', radio='independent')
         self.send('mission')
         self.tick(.3)
-        for extra in (dict(plan=plan([['D',1.]])), dict(goal=[1,2]), dict(radio='independent')):
+        self.io.explorer = SimpleNamespace(latest=None)
+        self.io.map_pose = lambda **kw: self.io.pose
+        for extra in (dict(plan=plan([['D',1.]])), dict(goal=[1,2]), dict(failure='skip')):
             with self.assertRaisesRegex(ValueError, 'no plan'):
+                self.send('explore', radio='independent', **extra)
+        for extra in ({}, dict(radio=None), dict(radio='auto'), dict(radio=True)):
+            with self.assertRaisesRegex(ValueError, 'radio policy'):
                 self.send('explore', **extra)
         self.assertIsNone(self.s.survey)
+        self.send('explore', radio='independent')
+        self.tick()
+        self.send('pause')
+        self.tick(.3)
+        with self.assertRaisesRegex(ValueError, 'Cannot change'):
+            self.send('resume', radio='supervised')
+        self.assertEqual(self.s.state, 'paused')
+        self.send('resume')
+        self.assertEqual(self.s.survey.radio, 'independent')
 
     def test_manual_age_reports_oldest_request_without_extending_lease(self):
         self.send(intent='ARM')

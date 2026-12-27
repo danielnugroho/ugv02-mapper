@@ -6,13 +6,13 @@ import unittest
 from unittest.mock import patch, Mock
 
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QPointF, Qt, QTimer
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QRadioButton
 
 from console import Console
 from mission import pack, unpack, FAILURES
-from mission_client import MissionLink
+from mission_client import MissionLink, VERSION
 
 APP = QApplication.instance() or QApplication([])
 
@@ -38,7 +38,7 @@ class LiveMission(unittest.TestCase):
 
     def status(self, state, **extras):
         self.ticket += 1
-        packet = dict(ticket=self.ticket, epoch=self.ticket, revision='empty' if state=='idle' else 'rev', version=3, mode='mission', switching='',
+        packet = dict(ticket=self.ticket, epoch=self.ticket, revision='empty' if state=='idle' else 'rev', version=VERSION, mode='mission', switching='',
                       error='', state=state, step=1, lap=1, reason='', last_failure='', inhibit='')
         packet.update(extras)
         self.link.accept(packet)
@@ -48,30 +48,50 @@ class LiveMission(unittest.TestCase):
     def tearDown(self):
         self.link.proc = None
         self.link.status = {}
+        self.link.pending_explore = None
         self.e.saved = self.e.document
         self.w.close()
         APP.processEvents()
 
-    def test_exploration_is_supervised_requires_confirmation_and_preserves_draft(self):
+    def choose_explore(self, independent=False, confirm=True, change=None):
+        result = {}
+
+        def choose():
+            dialog = APP.activeModalWidget()
+            buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+            result['text'] = ' '.join(w.text() for w in dialog.findChildren(QLabel))
+            result['default'] = [b.text() for b in dialog.findChildren(QRadioButton) if b.isChecked()]
+            result['cancel'] = buttons['Cancel'].isDefault()
+            if independent:
+                dialog.independent.click()
+            if change:
+                change()
+            buttons['Start Explore' if confirm else 'Cancel'].click()
+
+        QTimer.singleShot(0, choose)
+        self.dock.buttons['explore'].click()
+        self.assertEqual(len(result['default']), 1)
+        self.assertIn('Supervised', result['default'][0])
+        self.assertTrue(result['cancel'])
+        return result['text']
+
+    def test_exploration_defaults_to_supervised_requires_confirmation_and_preserves_draft(self):
         e, d = self.e, self.dock
         e.load('G:1,2', 'independent', failure='skip')
         draft = e.document
         self.assertTrue(d.buttons['explore'].isHidden())
         self.status('idle', plan=None, can_explore=True)
-        with patch.object(d, 'ask', return_value=False) as ask:
-            d.buttons['explore'].click()
-            self.assertIn('may reverse', ask.call_args.args[1])
-            self.assertIn('50 cm', ask.call_args.args[1])
-            self.assertIn('G 0 0', ask.call_args.args[1])
-            self.assertIn('incomplete coverage', ask.call_args.args[1])
-            self.assertIn('other viewpoints', ask.call_args.args[1])
+        prompt = self.choose_explore(independent=True, confirm=False)
+        for text in ('may reverse', '50 cm', 'G 0 0', 'incomplete coverage',
+                     'other viewpoints', 'cannot pause or abort'):
+            self.assertIn(text, prompt)
         self.assertNotIn('explore',[p['action'] for p in self.raw])
-        with patch.object(d, 'ask', return_value=True):
-            d.buttons['explore'].click()
+        self.choose_explore()
         self.assertEqual(self.raw[-1]['action'], 'explore')
+        self.assertEqual(self.raw[-1]['radio'], 'supervised')
         self.assertNotIn('plan', self.raw[-1])
         running = dict(plan=None, step=0, revision='survey', can_explore=True,
-                       survey=dict(legs=1, detail='Navigating to frontier', target=None))
+                       survey=dict(radio='supervised', legs=1, detail='Navigating to frontier', target=None))
         self.status('running', **running)
         self.assertEqual(self.w.live_view, 'Monitor')
         self.assertIn('Supervised', d.detail.text())
@@ -95,6 +115,7 @@ class LiveMission(unittest.TestCase):
             d.buttons['resume'].click()
             self.assertIn('may reverse', ask.call_args.args[1])
             self.assertIn('G 0 0', ask.call_args.args[1])
+            self.assertIn('Supervised mode pauses', ask.call_args.args[1])
         self.assertEqual(self.raw[-1]['action'], 'resume')
         running['survey'].update(detail='Returning to origin · Coverage incomplete', coverage='incomplete')
         self.status('running', **running)
@@ -105,10 +126,60 @@ class LiveMission(unittest.TestCase):
         self.assertEqual(e.document,draft)
         self.assertFalse(e.work.isHidden())
 
+    def test_independent_explore_warns_before_ack_and_rejoins_without_resuming(self):
+        d, link = self.dock, self.link
+        self.status('idle', plan=None, can_explore=True)
+        self.choose_explore(independent=True)
+        self.assertEqual(self.raw[-1]['action'], 'explore')
+        self.assertEqual(self.raw[-1]['radio'], 'independent')
+        self.assertNotIn('plan', self.raw[-1])
+        self.assertNotIn('failure', self.raw[-1])
+        run = dict(plan=None, step=0, revision='survey', can_explore=True,
+                   survey=dict(radio='independent', legs=2, detail='Returning to origin', coverage='incomplete'))
+        for before_ack in (True, False):
+            with self.subTest(before_ack=before_ack):
+                link.last = 0.
+                d.refresh()
+                self.assertIn('Independent Explore may continue', d.note.text())
+                with patch.object(d, 'ask', return_value=False) as ask:
+                    self.assertFalse(d.confirm_exit())
+                    self.assertIn('keep driving', ask.call_args.args[1])
+                count = len(self.raw)
+                self.status('running', remaining=1.3, **run)
+                self.assertEqual([msg['action'] for msg in self.raw[count:]], ['heartbeat'])
+                self.assertIsNone(link.pending_explore)
+                self.assertIn('Independent', d.detail.text())
+                self.assertIn('1.30 m left', d.note.text())
+                self.assertIn('Independent exploration', self.e.survey.text())
+        QTest.keyClick(self.w, Qt.Key.Key_Escape)
+        self.assertEqual(self.raw[-1]['action'], 'pause')
+        self.status('paused', reason='Return to origin failed', **run)
+        with patch.object(d, 'ask', return_value=True) as ask:
+            d.buttons['resume'].click()
+            self.assertIn('Independent mode', ask.call_args.args[1])
+            self.assertIn('Retry the return', ask.call_args.args[1])
+        self.assertEqual(self.raw[-1]['action'], 'resume')
+        self.assertNotIn('radio', self.raw[-1])
+        self.status('completed', reason='Coverage incomplete · Returned to origin', **run)
+        self.assertTrue(d.confirm_exit())
+        self.assertIn('Independent', d.detail.text())
+        self.choose_explore()
+        self.assertEqual(self.raw[-1]['radio'], 'supervised')
+
+    def test_explore_confirmation_expires_on_state_change(self):
+        self.status('idle', plan=None, can_explore=True)
+        self.choose_explore(independent=True, change=lambda: self.status('idle', plan=None, can_explore=True))
+        self.assertTrue(all(msg['action'] == 'heartbeat' for msg in self.raw))
+
+    def test_explore_requires_a_valid_radio_policy_in_status(self):
+        for value in (None, True, 'auto', 'Independent'):
+            with self.assertRaises(ValueError):
+                self.status('running', plan=None, survey=dict(radio=value, legs=1, detail=''))
+
     def test_return_failure_and_incomplete_coverage_are_distinct_from_success(self):
         d = self.dock
         run = dict(plan=None, step=0, revision='survey', can_explore=True,
-                   survey=dict(legs=2, detail='Returning to origin', coverage='incomplete'))
+                   survey=dict(radio='supervised', legs=2, detail='Returning to origin', coverage='incomplete'))
         self.status('paused', reason='Return to origin failed', **run)
         self.assertEqual(d.buttons['resume'].text(), 'Retry return')
         with patch.object(d, 'ask', return_value=False) as ask:
@@ -358,7 +429,7 @@ class LiveMission(unittest.TestCase):
         self.assertFalse(any(p['action']=='mission' for p in self.raw))
 
     def test_old_protocol_cannot_unlock_drive(self):
-        for version in (1, 2):
+        for version in (1, 2, 3):
             with self.assertRaises(ValueError):
                 self.status('idle', version=version, plan=None)
         self.assertIsNone(self.w.controller)
