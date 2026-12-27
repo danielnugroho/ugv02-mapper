@@ -69,7 +69,14 @@ def route_clear(view, start, path):
     return len(clear_prefix(view, start, path)) == len(path)
 
 
-def checked_leg(view, pose, path, target, limits=SETTINGS, *, reverse=False):
+def initial_turn(pose, leg, reverse):
+    """Compare the first steering demand at the controller's minimum lookahead."""
+    x, y = next((p for p in leg if dist(pose[:2], p) >= HARDWARE.min_lookahead_dist), leg[-1])
+    heading = pose[2] + pi if reverse else pose[2]
+    return abs(remainder(atan2(y-pose[1], x-pose[0]) - heading, tau))
+
+
+def checked_leg(view, pose, path, target, limits=SETTINGS, *, reverse=False, near_previous=None):
     """Validate the plan, then select one clear leg in a single direction."""
     xy = pose[:2]
     if not path or not all(isfinite(x) and isfinite(y) for x, y in path):
@@ -77,8 +84,16 @@ def checked_leg(view, pose, path, target, limits=SETTINGS, *, reverse=False):
     if not (dist(path[0], xy) <= limits.path_deviation and dist(path[-1], target) <= limits.path_deviation):
         return ()
     leg = clear_prefix(view, xy, path, limits.max_leg)
-    if len(leg) < 2 or dist(leg[-1], pose[:2]) < max(limits.frontier_min_distance, 2*HARDWARE.xy_goal_tolerance):
+    minimum = max(limits.frontier_min_distance, 2*HARDWARE.xy_goal_tolerance)
+    if len(leg) < 2 or dist(leg[-1], xy) < minimum:
         return ()
+    # Prefer the longest useful section ending away from earlier stops.
+    # If all endpoints are familiar, keep the original as a fallback.
+    if near_previous and near_previous(leg[-1]):
+        for i in range(len(leg)-2, 0, -1):
+            if dist(leg[i], xy) >= minimum and not near_previous(leg[i]):
+                leg = leg[:i+1]
+                break
     # Average out cell stair-steps. Reject large initial turns and switchbacks.
     initial = pose[2] + pi if reverse else pose[2]
     base, previous = pose[:2], initial
@@ -97,7 +112,7 @@ class Survey:
     """One confirmed survey. A pause discards the path, never the original exit."""
     def __init__(self, start):
         self.home = start[:2]
-        self.legs = self.stalled = 0
+        self.legs = self.stalled = self.replans = 0
         self.area = None
         self.check_gain = False
         self.visited = []
@@ -109,15 +124,23 @@ class Survey:
     def begin(self, now, resume=False):
         if resume:
             self.stalled, self.area, self.check_gain = 0, None, False
+            self.replans = 0
         self.since = now
         self.leg, self.target = (), None
         self.reverse = False
-        self.rejected = []
-        self.alternatives = []
+        self.plans = []
         self.detail = 'Waiting for a fresh map'
 
     def status(self):
-        return dict(legs=self.legs, detail=self.detail, target=self.leg[-1] if self.leg else None)
+        prefix = f'Replan {self.replans}/{SETTINGS.max_replans} · ' if self.replans else ''
+        return dict(legs=self.legs, detail=prefix+self.detail, target=self.leg[-1] if self.leg else None)
+
+    def replan(self, reason):
+        """Use the normal brake, cancellation and fresh-map cycle without counting a leg."""
+        if self.replans >= SETTINGS.max_replans:
+            return 'paused', reason + ('. Replan limit reached' if self.replans else '')
+        self.replans += 1
+        return 'next', f'{reason}. Replanning {self.replans}/{SETTINGS.max_replans}'
 
     def tick(self, io, now):
         """Return a stop transition or None. All motion stays under the usual gate."""
@@ -149,12 +172,7 @@ class Survey:
                 return
             if io.result not in ('success', 'No path'):
                 return 'paused', io.result
-            if io.result == 'success':
-                leg = self.candidate(view, pose, self.target, io.planned, reverse=False)
-                if leg:
-                    return self.start_leg(io, pose, leg, now, reverse=False)
-                self.alternatives.append((self.target, io.planned))
-            self.rejected.append(self.target)
+            self.plans.append((self.target, io.planned if io.result == 'success' else ()))
             self.target = None
         if self.area is None:
             self.area = view.area
@@ -166,29 +184,36 @@ class Survey:
             return 'completed', 'No reachable frontiers detected'
         if self.stalled >= SETTINGS.no_gain_limit:
             return 'paused', 'Too little new map coverage'
-        if len(self.rejected) < 3:
+        if len(self.plans) < 3:
             for goal in view.goals:
-                if self.near_previous(goal) or any(dist(goal, old) < SETTINGS.frontier_min_distance
-                                                   for old in self.rejected):
+                if any(dist(goal, old) < SETTINGS.frontier_min_distance for old, _ in self.plans):
                     continue
                 if not io.plan_to(goal):
                     return 'paused', 'Nav2 planner unavailable'
                 self.target = goal
                 self.detail = 'Checking a path'
                 return
-        # Only after all forward options fail, recheck the returned plans
-        # against the latest map and pose. Never reverse an active leg.
-        for target, path in self.alternatives:
-            leg = self.candidate(view, pose, target, path, reverse=True)
-            if leg:
-                return self.start_leg(io, pose, leg, now, reverse=True)
-        return 'paused', 'No clear forward or reverse approach. Check the map or reposition.'
+        # Recheck every candidate against the latest map and pose. Keep
+        # frontier rank as the tie-breaker and only try reverse if needed.
+        for reverse in (False, True):
+            options = []
+            for target, path in self.plans:
+                leg = self.candidate(view, pose, target, path, reverse=reverse)
+                if leg:
+                    familiar = self.near_previous(target) or self.near_previous(leg[-1])
+                    options.append((familiar, initial_turn(pose, leg, reverse), leg))
+            if options:
+                best = min(options, key=lambda option: option[:2])
+                return self.start_leg(io, pose, best[2], now, reverse=reverse)
+        reason = 'No clear forward or reverse approach'
+        if self.replans:
+            return self.replan(reason)
+        return 'paused', reason + '. Check the map or reposition.'
 
     def candidate(self, view, pose, target, path, *, reverse):
         if not any(dist(target, goal) <= SETTINGS.path_deviation for goal in view.goals):
             return ()
-        leg = checked_leg(view, pose, path, target, reverse=reverse)
-        return leg if leg and not self.near_previous(leg[-1]) else ()
+        return checked_leg(view, pose, path, target, reverse=reverse, near_previous=self.near_previous)
 
     def start_leg(self, io, pose, leg, now, *, reverse):
         if not io.follow(leg, reverse=reverse):
@@ -213,24 +238,27 @@ class Survey:
             return 'paused', 'Exploration turn limit reached'
         if not route_clear(view, self.leg[0], self.leg):
             return 'paused', 'Exploration path no longer clear'
+        # A controller failure or a stalled drive must never trigger a retry.
+        remaining = dist(pose[:2], self.leg[-1])
+        if io.result and io.result != 'success':
+            return 'paused', io.result + '. Check the area before resuming.'
+        if remaining < self.best - view.geometry[2]:
+            self.progress, self.best = now, remaining
+        if io.result == 'success':
+            if remaining > HARDWARE.xy_goal_tolerance + view.geometry[2]:
+                return 'paused', 'Exploration leg ended short of its target'
+        elif now-self.progress >= SETTINGS.progress_timeout_s or now-self.started >= SETTINGS.leg_timeout_s:
+            return 'paused', 'Exploration progress stopped or leg timed out'
         nearest, error = closest_point(pose[:2], self.leg)
         if error > SETTINGS.path_deviation:
             limit = tracking_limit(view, pose[:2], nearest)
             if error > limit + 1e-12:
-                return 'paused', f'Off course by {error*100:.1f} cm (limit {limit*100:g} cm)'
-        remaining = dist(pose[:2], self.leg[-1])
+                return self.replan(f'Off course by {error*100:.1f} cm (limit {limit*100:g} cm)')
         if io.result == 'success':
-            if remaining > HARDWARE.xy_goal_tolerance + view.geometry[2]:
-                return 'paused', 'Exploration leg ended short of its target'
+            self.replans = 0
             self.legs += 1
             self.visited.append(self.leg[-1])
             self.check_gain = True
             if self.legs >= SETTINGS.max_legs:
                 return 'completed', 'Exploration leg limit reached'
             return 'next', 'Checking the next map'
-        if io.result:
-            return 'paused', io.result + '. Check the area before resuming.'
-        if remaining < self.best - view.geometry[2]:
-            self.progress, self.best = now, remaining
-        if now-self.progress >= SETTINGS.progress_timeout_s or now-self.started >= SETTINGS.leg_timeout_s:
-            return 'paused', 'Exploration progress stopped or leg timed out'

@@ -119,6 +119,8 @@ class MissionDock(QWidget):
             if not self.ask('Allow supervised exploration?',
                             f'{prompt} on {self.ui.host}? The Pi will choose short paths and may reverse '
                             'if no forward path passes its checks. Keep the area behind the rover clear.\n\n'
+                            'After going off course, the rover may stop, replan and move again automatically. '
+                            'Use Pause to keep it stopped.\n\n'
                             'This replaces any uploaded plan. Your editor draft stays on the laptop. '
                             'Loss of supervision pauses motion. There is no automatic return.\n\n'
                             'Use a clear, level area with stairs and drop-offs physically blocked. '
@@ -214,6 +216,9 @@ class MissionDock(QWidget):
                 detail += '    /    '+survey['detail']
                 if s.get('remaining') is not None:
                     detail += f"    /    {s['remaining']:.2f} m left"
+            elif s.get('cancelling') and s.get('reason'):
+                # The lower strip is reserved for the cancellation warning.
+                detail += '    /    '+s['reason']
         if plan:
             step = plan['steps'][s['step']-1]
             count = len(plan['steps']) - int(plan['steps'][-1][0] == 'R')

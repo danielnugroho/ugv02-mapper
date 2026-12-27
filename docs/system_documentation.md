@@ -656,8 +656,10 @@ and [ROS recovery](drive_controller.md#recover-from-a-stop).
 In mapping sessions the Pi [detects frontiers](drive_controller.md#supervised-frontier-exploration)
 and publishes display hints on `/ugv/frontiers`. Manual driving remains
 operator-controlled. After explicit [Explore](operator_console.md#supervised-exploration)
-confirmation, the supervisor checks Nav2 paths and follows short sections
-with continued operator supervision. A lost link pauses exploration.
+confirmation, the supervisor compares Nav2 paths and follows short sections
+with continued operator supervision. After a tracking error it can stop
+and replan up to three times on fresh maps. A lost link or a protective
+stop pauses exploration until the operator intervenes.
 
 ---
 

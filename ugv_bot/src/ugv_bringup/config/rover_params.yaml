@@ -79,6 +79,7 @@ ugv_serial_bridge:
       reverse_speed: 0.15            # m/s ceiling for supervised reverse paths
       path_deviation: 0.07           # base tracking and planner tolerance, included in the 30 cm clearance
       max_path_deviation: 0.20       # tracking only, with extra mapped room around both rover and path
+      max_replans: 3                 # automatic fresh plans after an off-course stop (0 disables)
       map_timeout_s: 8.0
       progress_timeout_s: 6.0
       leg_timeout_s: 20.0

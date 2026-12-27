@@ -61,6 +61,7 @@ class LiveMission(unittest.TestCase):
         with patch.object(d, 'ask', return_value=False) as ask:
             d.buttons['explore'].click()
             self.assertIn('may reverse', ask.call_args.args[1])
+            self.assertIn('replan and move again automatically', ask.call_args.args[1])
         self.assertNotIn('explore',[p['action'] for p in self.raw])
         with patch.object(d, 'ask', return_value=True):
             d.buttons['explore'].click()
@@ -71,6 +72,13 @@ class LiveMission(unittest.TestCase):
         self.status('running', **running)
         self.assertEqual(self.w.live_view, 'Monitor')
         self.assertIn('Supervised', d.detail.text())
+        self.status('stopping', cancelling=True, reason='Off course by 21 cm. Replanning 1/3', **running)
+        self.assertIn('Replanning 1/3', d.detail.text())
+        self.assertIn('cancellation', d.note.text())
+        self.assertTrue(d.buttons['pause'].isEnabled())
+        running['survey']['detail'] = 'Replan 1/3 · Waiting for a fresh map'
+        self.status('running', **running)
+        self.assertIn('Replan 1/3', d.detail.text())
         self.assertTrue(d.buttons['stage'].isHidden())
         QTest.keyClick(self.w, Qt.Key.Key_Space)
         self.assertEqual(self.raw[-1]['action'], 'pause')
@@ -83,6 +91,7 @@ class LiveMission(unittest.TestCase):
         with patch.object(d, 'ask', return_value=True) as ask:
             d.buttons['resume'].click()
             self.assertIn('may reverse', ask.call_args.args[1])
+            self.assertIn('replan and move again automatically', ask.call_args.args[1])
         self.assertEqual(self.raw[-1]['action'], 'resume')
         running['survey']['detail'] = 'Reversing on checked path'
         self.status('running', **running)

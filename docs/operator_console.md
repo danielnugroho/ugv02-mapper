@@ -320,6 +320,8 @@ now live on the Pi. Update the console and Pi package together.
 
 **Explore** lets the rover choose successive viewpoints while you watch.
 **One confirmation authorises multiple short drives, including reverse.**
+**The rover can move again automatically after going off course.** Use
+**Pause** to keep it stopped.
 Keep the rover and the area behind it in sight, with the power cutoff
 within reach. Use level, open floor with people and pets clear.
 Physically block stairs, drop-offs and areas to keep out.
@@ -342,8 +344,10 @@ guarantee an exit or drive itself home.**
    radio and failure policies.
 3. **Monitor** opens when the Pi starts the run. Purple numbers are
    candidates. The **green target** and **Active leg** coordinates show
-   where the current drive should end. The Pi tries forward paths first.
-   If none passes, it may follow a checked path backwards towards a
+   where the current drive should end. The Pi compares up to three paths
+   while stopped. It tries forward paths first. Within each direction it
+   prefers new ground, then the gentlest initial turn.
+   If no forward path passes, it may follow a checked path backwards towards a
    viewpoint. The strip shows **Reversing on checked path**. The default
    reverse speed limit is 0.15 m/s. Each leg allows up to 90° of heading
    change and 1.50 m of travel. The rover stops and waits for a new map
@@ -371,8 +375,10 @@ use the clear beginning of a longer path in either direction. For example,
 if the first metre is clear and the next point lacks the required 30 cm
 of mapped room, the Pi can send just that first metre. The rover stops,
 waits for a fresh map and plans again. It discards the rest of the old
-path. If clearance changes **during** a drive, the rover brakes and
-pauses for your decision.
+path. It can also stop a little earlier to avoid finishing within 60 cm of
+an earlier stop. It can revisit familiar floor if needed. If the active
+route loses clearance **during** a drive, the rover brakes and pauses
+for your decision.
 
 **How far can the rover stray from the path?** Explore allows 7 cm in
 tight spaces and up to 20 cm on open floor, in either direction. The Pi
@@ -380,17 +386,27 @@ checks for extra mapped room around the rover and the nearest part of
 the path as it drives. The original chassis still requires 30 cm of
 clearance. [Tracking settings and examples](drive_controller.md#adaptive-path-tracking)
 
+**What happens if it goes off course?** If tracking is the only problem,
+the Pi brakes, cancels the leg and waits for standstill and a fresh map.
+During **Replan 1/3** it can choose a different path or direction and
+move again without asking. Keep watching both ends of the rover. Each
+attempt needs a new map and all the usual checks. After three unsuccessful
+attempts the rover pauses. Completing a leg or confirming
+**Resume exploration** resets the count. A **Paused** run always needs
+your decision.
+
 | What the strip reports | What to do |
 |---|---|
 | **Unmapped nearby** | Inspect the area. If clear, use manual control to observe the missing patch from another position. If the original start is still unmapped, abort the paused run and start **Explore** again on known floor. SLAM keeps running. |
 | **No clear forward or reverse approach** | No candidate has a usable first leg. With the default profile the endpoint must be at least 60 cm away, with room to turn and continuous clearance along the leg. Inspect the map before repositioning. |
 | **Low clearance** | Check for obstacles or uncertain cells near the rover. Both directions require the same clearance. |
 | **Exploration path no longer clear** | Part of the planned leg has lost mapped clearance. Inspect the whole leg, including any newly unmapped area, before resuming. |
-| **Off course by 8.2 cm (limit 7 cm)** | The first number is the distance from the path. The second is the current limit. Check the map alignment and turning room. If necessary, face the rover towards a clearer approach before resuming. |
+| **Off course by 8.2 cm (limit 7 cm)** | The first number is the distance from the path. The second is the current limit. Watch for **Replanning**. Use **Pause** before approaching the rover and verify standstill. |
+| **Replan limit reached** | Check map alignment, wheel slip and turning room. If necessary, face the rover towards a clearer approach before resuming. |
 | **Exploration turn limit reached** | Heading changed by more than 90° from the start of the leg. Check the pose and available turning room before resuming. |
 | **Clear route back to start lost** | Stop and inspect the route behind the rover. Check for an obstruction or map shift. Clear the exit before considering another run. |
 | **Supervision lost**, stale map or a protective stop | Verify physical standstill. Restore the link, check pose and sensors, then decide whether to resume. Reconnecting alone never resumes exploration. |
-| Little new coverage, no progress or a failed leg | Inspect the area and map. The rover pauses for a decision. It does not back away from a sensor stop or retry a failed drive automatically. |
+| Little new coverage, no progress or a Nav2 failure | Inspect the area and map. The rover pauses for a decision. It does not back away from a sensor stop or retry a failed Nav2 action automatically. |
 | **Completed** | The Pi found no qualifying reachable boundaries or reached its 20-leg limit. Unmapped areas can remain. |
 
 See the [onboard path checks and limits](drive_controller.md#supervised-frontier-exploration).

@@ -24,6 +24,7 @@ class Settings:
     reverse_speed: float
     path_deviation: float
     max_path_deviation: float
+    max_replans: int
     map_timeout_s: float
     progress_timeout_s: float
     leg_timeout_s: float
@@ -33,7 +34,10 @@ class Settings:
 
     def __post_init__(self):
         for name, value in vars(self).items():
-            positive(name, value)
+            if name != 'max_replans':
+                positive(name, value)
+        if type(self.max_replans) is not int or not 0 <= self.max_replans <= 3:
+            raise ValueError('max_replans must be an integer from 0 to 3')
         if (self.travel_clearance < self.frontier_clearance or self.max_turn_deg > 90
                 or not self.path_deviation <= self.max_path_deviation < self.travel_clearance
                 or self.max_leg < self.frontier_min_distance

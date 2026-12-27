@@ -508,3 +508,19 @@ no previous ROS setup).
 - Offline replay found first legs of 1.44–1.48 m on all six paths. An isolated
   Nav2 test verified the shortened drive, standstill and reassessment.
   Physical testing of this change is pending.
+
+### 2026-12-27 — Fewer manual interventions during Explore
+
+- Two shortened legs completed on the rover. Three drives exceeded their
+  tracking limits. On one reverse start the previous selection excluded
+  two nearly straight paths because their endpoints were near old stops.
+- [Explore](operator_console.md#supervised-exploration) now prefers new
+  ground and gentler starts. It can shorten a leg near an earlier stop
+  or revisit familiar floor. Replaying the recorded plans selected a
+  1.02 m reverse leg ending 64 cm from the nearest old stop. The initial
+  turn estimate dropped from about 85° to 3°.
+- After a tracking error alone, Explore can brake and replan up to
+  three times on fresh maps. Isolated Nav2 tests verified continuation
+  after one simulated slip and a pause after repeated slips. The
+  clearance, tracking and pivot limits are unchanged. Physical testing
+  of this change is pending.

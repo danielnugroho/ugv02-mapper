@@ -271,7 +271,12 @@ class Supervisor:
             return
         if self.state == 'stopping':
             if self.after in ('next','skip'):
-                fault = self.io.fault(False, now)
+                # Keep the full exploration interlocks active during cancellation.
+                fault = self.io.fault(self.survey is not None, now)
+                if self.survey:
+                    fault = fault or self.io.explore_inhibit()
+                    if self.survey.leg and self.io.result not in (None, 'success', 'Nav2 cancelled'):
+                        fault = fault or self.io.result
                 if fault:
                     self.stop('paused', fault, now)
                     return

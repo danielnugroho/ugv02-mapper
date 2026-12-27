@@ -50,9 +50,11 @@ def main():
     reverse = '--explore-reverse' in sys.argv
     turn = '--explore-turn' in sys.argv
     partial = '--explore-partial' in sys.argv
-    survey = ('--explore' in sys.argv or reverse or turn or partial or lose_link or block_exit
+    repeat_drift = '--explore-replan-limit' in sys.argv
+    drift = '--explore-replan' in sys.argv or repeat_drift
+    survey = ('--explore' in sys.argv or reverse or turn or partial or drift or lose_link or block_exit
               or block_front or block_rear or interrupt)
-    requested_mission = requested_explore = False
+    requested_mission = requested_explore = requested_stage = False
     blocked_backup = '--blocked-backup' in sys.argv
     recovery = '--recovery' in sys.argv or blocked_backup
     # Use a straight leg for manual takeover and automatic recovery.
@@ -124,6 +126,8 @@ def main():
     last_grid = lost = 0.
     resumed = False
     revealed = False
+    shifted = set()
+    replanned = 0
     try:
         while time.monotonic()-start < 43.:
             now = time.monotonic()
@@ -144,10 +148,22 @@ def main():
             x, y = x+v*math.cos(yaw)*dt, y+v*math.sin(yaw)*dt
             yaw += w*dt
             supervisor = bridge.mission.supervisor
+            g = bridge.gate
+            if drift and supervisor.survey and supervisor.nav_sent:
+                run = supervisor.survey
+                if run.replans > replanned:
+                    assert run.legs == 0 and not g.armed and not v and not w
+                    assert bridge.mission.explorer.latest[0] >= run.since > max(shifted)
+                    replanned = run.replans
+                # Synthetic lateral slip on open floor. Exercise real cancellation
+                # and planning without sending a Resume request.
+                if abs(v) > .08 and run.started not in shifted and (repeat_drift or not shifted):
+                    y += .25 if y < .12 else -.25
+                    assert closest_point((x, y), run.leg)[1] > SETTINGS.max_path_deviation
+                    shifted.add(run.started)
             if turn and supervisor.nav_sent and supervisor.survey:
                 _, error = closest_point((x, y), supervisor.survey.leg)
                 peak_error = max(peak_error, error)
-            g = bridge.gate
             if g.key:
                 seen.add(g.owner)
             for k, val in dict(chassis=12., moving=bool(v or w), laser_front=True,
@@ -241,6 +257,11 @@ def main():
                         request.update(action='resume')
                 elif state == 'paused':
                     assert not g.armed and not bridge.mission.nav_busy and not v and not w, status
+                    if repeat_drift:
+                        assert 'Replan limit' in status['reason'] and status['survey']['legs'] == 0, status
+                        assert replanned == SETTINGS.max_replans == len(shifted)-1
+                        print('PASS repeated drift stopped after', replanned, 'automatic replans.')
+                        return
                     assert ((block_exit and 'route back' in status['reason']) or
                             (block_front and 'Front blocked' in status['reason']) or
                             (block_rear and 'Rear blocked' in status['reason']) or
@@ -248,6 +269,10 @@ def main():
                     print('PASS supervised exploration stopped:', status['reason'])
                     return
                 if state == 'completed':
+                    if drift:
+                        assert not repeat_drift and len(shifted) == replanned == 1
+                        assert supervisor.survey.replans == 0
+                        print('PASS off-course brake, fresh map, new plan and automatic continuation.')
                     if partial:
                         assert revealed and not g.armed and not v and not w, status
                         assert status['survey']['legs'] == 1 and seen == {'drive/nav2'}, status
@@ -301,7 +326,9 @@ def main():
                 if not status['inhibit']:
                     request.update(action='resume')
                     resumed = True
-            elif state == 'idle':
+            elif state == 'idle' and not requested_stage:
+                # Two idle reports can arrive before the new revision is visible.
+                requested_stage = True
                 request.update(action='stage', plan=dict(radio='supervised', failure='pause',
                                                        steps=[['G',goal,0.],['D',.25],['W',0.]]))
             if state == 'ready' and not status['inhibit'] and now-start > 5.:

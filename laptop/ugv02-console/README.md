@@ -75,12 +75,15 @@ choose **Mission control → Explore** to start
 [supervised exploration](../../docs/operator_console.md#supervised-exploration).
 The Pi checks 30 cm of mapped floor on each side of the original rover's
 centre and allows turns up to 90° per leg. It checks forward paths first.
+Within each direction it favours new ground and gentle initial turns.
 If none passes, the strip can show **Reversing on checked path** as the
 rover follows a rearward route. Watch behind it throughout the run.
 The raw scan overlay can still show close echoes that the Pi filters out
 of SLAM below 12 cm.
 The laptop supplies explicit start and resume requests and the existing
-supervision heartbeat. The confirmation covers successive legs.
+supervision heartbeat. The confirmation covers successive legs and up
+to three automatic replans after going off course. During **Replan 1/3**
+the rover can move again on a fresh map. Use **Pause** to keep it stopped.
 
 See [onboard settings and tests](../../docs/drive_controller.md#supervised-frontier-exploration)
 for tuning in [rover_params.yaml](../../ugv_bot/src/ugv_bringup/config/rover_params.yaml).

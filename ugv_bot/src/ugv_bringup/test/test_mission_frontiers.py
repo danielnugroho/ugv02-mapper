@@ -3,7 +3,7 @@ from dataclasses import replace
 from math import dist, pi
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from ugv_bringup.exploration import Survey, checked_leg, closest_point, route_clear, tracking_limit
 from ugv_bringup.frontiers import SETTINGS, Preview, detect
@@ -88,6 +88,7 @@ class DetectionTests(unittest.TestCase):
 
     def test_bad_limits_are_rejected(self):
         for change in (dict(travel_clearance=.2), dict(max_turn_deg=0), dict(max_turn_deg=90.01),
+                       dict(max_replans=-1), dict(max_replans=4), dict(max_replans=True), dict(max_replans=1.5),
                        dict(path_deviation=.5), dict(body_margin=0.), dict(reverse_speed=-.1),
                        dict(max_path_deviation=.06), dict(max_path_deviation=.30),
                        dict(max_leg=.2), dict(max_legs=2.5), dict(progress_timeout_s=float('nan'))):
@@ -261,6 +262,63 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(self.s.tick(self.io, 11.2)[0], 'paused')
         self.io.follow.assert_not_called()
 
+    def choose(self, *paths):
+        self.io.explorer.latest = (11., replace(self.view, goals=tuple(p[-1] for p in paths)))
+        self.assertIsNone(self.s.tick(self.io, 11.))
+        for i, path in enumerate(paths):
+            self.io.plan_to.assert_called_with(path[-1])
+            self.io.follow.assert_not_called()
+            self.io.result, self.io.planned = 'success', path
+            self.assertIsNone(self.s.tick(self.io, 11.1+i*.1))
+        self.io.follow.assert_called_once()
+
+    def test_prefer_initial_steering_over_frontier_rank_or_endpoint_bearing(self):
+        # The first goal lies almost straight ahead, but reaching it starts
+        # with a sharp left. The second path starts straight.
+        sharp = (self.pose[:2], (1.15, 1.35), (2.05, 1.10))
+        easy = (self.pose[:2], (1.45, 1.05), (1.65, 1.70))
+        self.assertTrue(checked_leg(self.view, self.pose, sharp, sharp[-1]))
+        self.choose(sharp, easy)
+        self.io.follow.assert_called_once_with(easy, reverse=False)
+
+    def test_shorten_near_an_old_stop_and_prefer_straight_reverse(self):
+        self.pose = (2.55, 1.05, 0.)
+        self.io.map_pose.return_value = self.pose
+        self.view = replace(self.view, pose=self.pose)
+        sharp = (self.pose[:2], (2.45, 1.70))
+        straight = tuple((2.55-i*.05, 1.05) for i in range(44))
+        self.s.visited = [(1.17, 1.05)]
+        self.assertTrue(checked_leg(self.view, self.pose, sharp, sharp[-1], reverse=True))
+        self.choose(sharp, straight)
+        self.io.follow.assert_called_once_with(straight[:16], reverse=True)
+        self.assertFalse(self.s.near_previous(self.s.leg[-1]))
+        self.assertTrue(self.s.near_previous(straight[16]))
+
+    def test_new_viewpoint_preferred_but_familiar_is_a_fallback(self):
+        familiar = (self.pose[:2], (1.80, 1.05))
+        new = (self.pose[:2], (1.75, 1.70))
+        self.s.visited = [familiar[-1]]
+        self.choose(familiar, new)
+        self.io.follow.assert_called_once_with(new, reverse=False)
+        self.s.begin(11.4)
+        self.io.explorer.latest = (12., replace(self.view, goals=(familiar[-1],)))
+        self.io.planned = familiar
+        self.assertIsNone(self.s.tick(self.io, 12.))
+        self.assertIsNone(self.s.tick(self.io, 12.1))
+        self.io.follow.assert_called_with(familiar, reverse=False)
+
+    def test_stored_forward_option_rechecked_on_latest_map(self):
+        second = (1.05, 1.70)
+        self.io.explorer.latest = (11., replace(self.view, goals=(self.goal, second)))
+        self.s.tick(self.io, 11.)
+        self.io.result = 'success'
+        self.assertIsNone(self.s.tick(self.io, 11.1))
+        self.io.follow.assert_not_called()
+        self.io.explorer.latest = (11.2, replace(self.interrupted_view(19), goals=(self.goal, second)))
+        self.io.result = 'No path'
+        self.assertEqual(self.s.tick(self.io, 11.2)[0], 'paused')
+        self.io.follow.assert_not_called()
+
     def plan_rear_first(self):
         # A higher-ranked rear frontier must wait for the forward candidate.
         rear = tuple((1.05-i*.05, 1.05) for i in range(14))
@@ -339,9 +397,55 @@ class SurveyTests(unittest.TestCase):
         view = detect(sample(rows), self.io.map_pose.return_value, automatic=True)
         self.io.explorer.latest = (12., view)
         state, reason = self.s.tick(self.io, 12.)
-        self.assertEqual(state, 'paused')
+        self.assertEqual(state, 'next')
         self.assertIn('Off course', reason)
         self.assertIn('limit 7 cm', reason)
+        self.assertIn('Replanning 1/3', reason)
+        self.assertEqual((self.s.legs, self.s.visited), (0, []))
+        self.s.begin(13.)
+        self.assertIn('Replan 1/3', self.s.status()['detail'])
+        self.assertIsNone(self.s.tick(self.io, 13.1))
+        self.assertEqual(self.io.plan_to.call_count, 1)
+        self.assertFalse(self.s.leg)
+
+    def test_replans_are_bounded_even_when_fresh_maps_offer_no_path(self):
+        self.start_leg()
+        self.io.map_pose.return_value = (1.05, 1.26, 0.)
+        self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
+        for attempt in range(1, 4):
+            now = 12.+attempt
+            self.s.begin(now)
+            self.assertEqual(self.s.replans, attempt)
+            self.io.explorer.latest = (now, replace(self.view, pose=self.io.map_pose.return_value))
+            self.assertIsNone(self.s.tick(self.io, now))
+            self.io.result = 'No path'
+            state, reason = self.s.tick(self.io, now+.1)
+            self.assertEqual(state, 'next' if attempt < 3 else 'paused')
+        self.assertIn('Replan limit', reason)
+        self.assertEqual(self.io.follow.call_count, 1)
+        self.assertEqual((self.s.legs, self.s.visited), (0, []))
+        self.s.begin(18., resume=True)
+        self.assertEqual(self.s.replans, 0)
+        self.assertEqual(self.s.home, self.pose[:2])
+
+    def test_replanning_does_not_reset_coverage_or_count_a_failed_leg(self):
+        self.s.legs, self.s.stalled, self.s.area = 2, 2, self.view.area
+        self.start_leg()
+        self.io.map_pose.return_value = (1.05, 1.26, 0.)
+        self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
+        self.s.begin(13.)
+        self.assertEqual((self.s.legs, self.s.stalled, self.s.area), (2, 2, self.view.area))
+        self.io.map_pose.return_value = self.pose
+        self.io.explorer.latest = (14., self.view)
+        self.s.tick(self.io, 14.)
+        self.io.result = 'success'
+        self.s.tick(self.io, 14.1)
+        self.io.map_pose.return_value = (*self.s.leg[-1], 0.)
+        self.assertEqual(self.s.tick(self.io, 15.)[0], 'next')
+        self.assertEqual((self.s.legs, self.s.replans), (3, 0))
+        self.s.begin(16.)
+        self.io.explorer.latest = (17., replace(self.view, pose=self.io.map_pose.return_value))
+        self.assertIn('coverage', self.s.tick(self.io, 17.)[1])
 
     def test_changed_route_reports_blockage_even_when_on_course(self):
         self.start_leg()
@@ -357,11 +461,13 @@ class SurveyTests(unittest.TestCase):
         self.io.map_pose.return_value = (1.05, 1.25, 0.)
         self.assertIsNone(self.s.tick(self.io, 12.))
         self.io.map_pose.return_value = (1.05, 1.26, 0.)
-        self.assertEqual(self.s.tick(self.io, 12.), ('paused', 'Off course by 21.0 cm (limit 20 cm)'))
-        self.io.map_pose.return_value = self.pose
+        with patch('ugv_bringup.exploration.SETTINGS', replace(SETTINGS, max_replans=0)):
+            self.assertEqual(self.s.tick(self.io, 12.), ('paused', 'Off course by 21.0 cm (limit 20 cm)'))
+        self.assertIn('progress', self.s.tick(self.io, 11.2+SETTINGS.progress_timeout_s)[1])
         for result in ('success', 'Nav2 aborted'):
             self.io.result = result
             self.assertEqual(self.s.tick(self.io, 12.)[0], 'paused')
+        self.assertEqual(self.s.replans, 0)
         self.assertEqual(self.io.follow.call_count, 1)
 
     def test_driven_heading_limit_includes_90_degrees_across_yaw_wrap(self):

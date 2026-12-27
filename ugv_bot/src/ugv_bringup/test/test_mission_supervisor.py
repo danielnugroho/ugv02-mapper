@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from ugv_bringup.drive_policy import Gate
+from ugv_bringup.frontiers import detect
 from ugv_bringup.manual_input import ManualInput
 from ugv_bringup.utils import constants as c
 from ugv_bringup.mission_supervisor import Supervisor, validate
@@ -148,6 +149,83 @@ class Sequencing(unittest.TestCase):
         self.start([['D',1.]])
         self.assertIsNone(self.s.survey)
         self.assertEqual(self.io.target, (.30,0.))
+
+    def off_course_stop(self):
+        # Start a real survey on a synthetic map, then drift while Nav2 is active.
+        self.io.pose = (1.05, 1.05, 0.)
+        self.io.map_pose = lambda: self.io.pose
+        self.io.explore_inhibit = Mock(return_value='')
+        self.io.explorer = SimpleNamespace(latest=None, current=True)
+        self.io.plan_to = Mock(return_value=True)
+        self.io.follow = Mock(return_value=True)
+        self.tick()
+        self.s.request('explore', self.now)
+        grid = (44, 21, .1, 0., 0., 0., (bytes(40)+bytes([255])*4)*21)
+        self.floor = grid
+        view = detect(grid, self.io.pose, automatic=True)
+        self.io.explorer.latest = (self.now+.1, view)
+        self.tick()
+        self.io.planned = tuple((1.05+i*.05, 1.05) for i in range(53))
+        self.io.result = 'success'
+        self.tick()
+        self.assertTrue(self.s.nav_sent)
+        self.io.result = None
+        self.io.nav_busy, self.io.stationary = True, False
+        self.io.target = (.2, 0.)
+        self.io.pose = (1.25, 1.26, 0.)
+        self.tick()
+        self.assertEqual((self.s.state, self.s.after), ('stopping', 'next'))
+        self.assertTrue(self.io.cancelled)
+        self.assertFalse(self.s.nav_sent)
+        self.assertEqual(self.io.target, (0., 0.))
+        self.assertIn('Off course', self.s.reason)
+
+    def test_explore_replan_waits_for_terminal_cancel_stillness_and_a_new_map(self):
+        self.off_course_stop()
+        self.tick()
+        self.assertEqual(self.s.state, 'stopping')
+        self.io.nav_busy, self.io.result = False, 'Nav2 cancelled'
+        self.tick()
+        self.assertEqual(self.s.state, 'stopping')
+        view = detect(self.floor, self.io.pose, automatic=True)
+        self.io.explorer.latest = (self.now, view)
+        self.io.stationary = True
+        self.tick()
+        self.assertEqual(self.s.state, 'running')
+        self.tick()
+        self.assertEqual(self.io.plan_to.call_count, 1)
+        self.assertEqual(self.io.follow.call_count, 1)
+        self.io.explorer.latest = (self.now, view)
+        self.tick()
+        self.assertEqual(self.io.plan_to.call_count, 2)
+        self.assertEqual(self.s.survey.home, (1.05, 1.05))
+        self.assertIn('Replan 1/3', self.s.status(self.now)['survey']['detail'])
+
+    def test_explore_replan_never_overrides_a_stop_during_cancellation(self):
+        for cause in ('Front blocked', 'Rear blocked', 'Nav2 aborted', 'Lost pose',
+                      'disconnect', 'pause', 'manual', 'abort'):
+            with self.subTest(cause=cause):
+                self.setUp()
+                self.off_course_stop()
+                if cause in ('pause', 'manual', 'abort'):
+                    self.s.request(cause, self.now)
+                elif cause == 'disconnect':
+                    self.s.lost(self.now)
+                elif cause == 'Nav2 aborted':
+                    self.io.result = cause
+                elif cause == 'Lost pose':
+                    self.io.problem = cause
+                else:
+                    self.io.explore_inhibit.return_value = cause
+                self.tick()
+                self.io.problem = ''
+                self.io.explore_inhibit.return_value = ''
+                self.io.nav_busy, self.io.stationary = False, True
+                self.tick()
+                self.tick()
+                self.assertEqual(self.s.state, 'aborted' if cause == 'abort' else 'paused')
+                self.assertEqual(self.io.plan_to.call_count, 1)
+                self.assertEqual(self.io.follow.call_count, 1)
 
     def test_resume_uses_remaining_distance(self):
         self.start([['D',1.]])
