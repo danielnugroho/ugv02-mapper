@@ -25,10 +25,12 @@ def main():
     from std_msgs.msg import String
     from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
     from tf2_msgs.msg import TFMessage
+    from ugv_bringup.frontier_observer import FrontierObserver
     from ugv_bringup.map_store import FOLDER, fingerprints, slam_settings, preview
 
     rclpy.init()
     node = rclpy.create_node('fake_room')
+    observer = FrontierObserver(node)
     scans = node.create_publisher(LaserScan, '/scan', 1)
     drive = node.create_publisher(String, '/safety/drive_state', 1)
     odom = TransformBroadcaster(node)
@@ -128,6 +130,16 @@ def main():
                 pose = [p.position.x, p.position.y, 2*math.atan2(p.orientation.z, p.orientation.w)]
                 print(mode, 'expected', start, 'received', pose)
                 assert all(abs(a-b) < .12 for a, b in zip(pose, start)), pose
+                if mode != 'localize':
+                    # Each exploration leg needs a newer grid while parked.
+                    since = time.monotonic()
+
+                    def fresh_grid():
+                        observer.update('survey', tuple(pose), time.monotonic())
+                        return observer.current and observer.latest[0] > since
+
+                    wait(fresh_grid)
+                    assert observer.latest[1].clear(pose)
                 parked = False
                 if mode == 'new':
                     snapshot('Moving')
@@ -160,6 +172,7 @@ def main():
                         server.kill()
                         server.wait()
     node.destroy_timer(timer)
+    observer.close()
     node.destroy_node()
     rclpy.shutdown()
     print('SLAM round trip passed')

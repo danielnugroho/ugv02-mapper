@@ -9,14 +9,16 @@ import os
 import time
 
 from action_msgs.msg import GoalStatus, GoalStatusArray
-from nav2_msgs.action import NavigateToPose
-from nav_msgs.msg import Odometry
+from geometry_msgs.msg import PoseStamped
+from nav2_msgs.action import ComputePathToPose, FollowPath, NavigateToPose
+from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.time import Time
 from rclpy.qos import qos_profile_action_status_default
 from tf2_ros import Buffer, TransformListener, TransformException
 
 from .drive_policy import NAV2_SERVERS, SENSORS
+from .frontier_observer import FrontierObserver
 from .map_store import SELECTION
 from .mission_supervisor import Supervisor
 from .mission_transport import MissionSocket
@@ -37,6 +39,12 @@ class MissionRuntime:
         self.listener = TransformListener(self.tf, node)
         self.odom = node.create_subscription(Odometry, c.TOPIC_ODOM_FILTERED, self.on_odom, 1)
         self.client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
+        self.kind = 'navigate_to_pose'
+        self.explorer = None
+        if self.slam['mode'] in ('new', 'continue'):
+            self.explorer = FrontierObserver(node)
+            self.planner = ActionClient(node, ComputePathToPose, 'compute_path_to_pose')
+            self.follower = ActionClient(node, FollowPath, 'follow_path')
         self.foreign = set()
         self.motion_actions = set()
         self.action_status = [
@@ -58,8 +66,10 @@ class MissionRuntime:
                     self.motion_actions.add(action)
                 else:
                     self.motion_actions.discard(action)
-                return
-            if action == 'navigate_to_pose':
+                if not self.supervisor.survey or not self.supervisor.active:
+                    self.foreign.discard(action)
+                    return
+            if action == self.kind:
                 if self.handle:
                     active.discard(bytes(self.handle.goal_id.uuid))
                 elif self.sending:
@@ -86,7 +96,7 @@ class MissionRuntime:
         self.pose = (xy.x, xy.y, yaw_from_quaternion(q))
         self.odom_time = time.monotonic() - max(0., age)
 
-    def map_yaw(self):
+    def map_pose(self):
         try:
             tr = self.tf.lookup_transform(c.FRAME_MAP, c.FRAME_BASE_LINK, Time())
         except TransformException:
@@ -94,9 +104,23 @@ class MissionRuntime:
         age = (self.node.get_clock().now().nanoseconds - Time.from_msg(tr.header.stamp).nanoseconds)/1e9
         if -.2 <= age < 1.0:
             yaw = yaw_from_quaternion(tr.transform.rotation)
-            if math.isfinite(yaw):
-                return yaw
+            pose = tr.transform.translation.x, tr.transform.translation.y, yaw
+            if all(map(math.isfinite, pose)):
+                return pose
         return None
+
+    def map_yaw(self):
+        pose = self.map_pose()
+        return pose[2] if pose else None
+
+    def explore_inhibit(self):
+        if self.gate.front_blocked:
+            return 'Front blocked'
+        if self.gate.rear_blocked:
+            return 'Rear blocked. Check the way out.'
+        if not self.explorer or not self.planner.server_is_ready() or not self.follower.server_is_ready():
+            return 'Waiting for Nav2 path servers'
+        return ''
 
     @property
     def nav_busy(self):
@@ -164,9 +188,15 @@ class MissionRuntime:
             self.gate.ros_command(source, msg.linear.x, msg.angular.z, stamp, now, age, writers)
             return
         s = self.supervisor
-        permitted = (s.mode == 'mission' and not s.switching and s.state == 'running' and s.nav_sent and self.handle is not None
+        pending_path = (s.survey and self.kind == 'follow_path' and self.sending and source == 'drive/nav2')
+        permitted = (s.mode == 'mission' and not s.switching and s.state == 'running' and s.nav_sent
+                     and (self.handle is not None or pending_path)
                      and not self.cancelling and not self.nav_error and not self.foreign)
         valid = False
+        if s.survey and s.active and s.mode == 'mission' and (msg.linear.x or msg.angular.z):
+            if (source != 'drive/nav2' or self.kind != 'follow_path' or msg.linear.x <= 0.):
+                self.gate.conflict(now)
+                return
         if permitted and source in NAV2_SERVERS and writers == 1:
             endpoints = self.node.get_publishers_info_by_topic(source)
             valid = bool(endpoints) and all(
@@ -176,7 +206,9 @@ class MissionRuntime:
             if msg.linear.x or msg.angular.z:
                 self.gate.conflict(now)
             return
-        if age < 0 or now-age < self.accepted_at:
+        # FollowPath can publish its first command before action acceptance
+        # reaches this executor. Drop it. Never apply or queue it.
+        if self.handle is None or age < 0 or now-age < self.accepted_at:
             return
         self.gate.ros_command(source, msg.linear.x, msg.angular.z, stamp, now, age, writers,
                               managed_nav2=True)
@@ -187,18 +219,49 @@ class MissionRuntime:
         yaw = self.map_yaw() if bearing is None else -math.radians(bearing)
         if yaw is None:
             return False
-        goal = NavigateToPose.Goal()
-        goal.pose.header.frame_id = c.FRAME_MAP
-        goal.pose.header.stamp = self.node.get_clock().now().to_msg()
-        goal.pose.pose.position.x = float(x)
-        goal.pose.pose.position.y = float(y)
-        goal.pose.pose.orientation = euler_to_quaternion(0., 0., yaw)
+        goal = NavigateToPose.Goal(pose=self.waypoint(x, y, yaw))
+        return self.send_nav(self.client, 'navigate_to_pose', goal)
+
+    def waypoint(self, x, y, yaw):
+        pose = PoseStamped()
+        pose.header.frame_id = c.FRAME_MAP
+        pose.header.stamp = self.node.get_clock().now().to_msg()
+        pose.pose.position.x = float(x)
+        pose.pose.position.y = float(y)
+        pose.pose.orientation = euler_to_quaternion(0., 0., yaw)
+        return pose
+
+    def plan_to(self, target):
+        if self.nav_busy or not self.planner.server_is_ready():
+            return False
+        self.planned = ()
+        goal = ComputePathToPose.Goal(goal=self.waypoint(*target, 0.), planner_id='GridBased')
+        return self.send_nav(self.planner, 'compute_path_to_pose', goal)
+
+    def follow(self, points):
+        if self.nav_busy or len(points) < 2 or not self.follower.server_is_ready():
+            return False
+        path = Path()
+        path.header.frame_id = c.FRAME_MAP
+        path.header.stamp = self.node.get_clock().now().to_msg()
+        for i, point in enumerate(points):
+            # The end pose retains the incoming path heading.
+            j = min(i, len(points)-2)
+            x, y = points[j]
+            nx, ny = points[j+1]
+            path.poses.append(self.waypoint(*point, math.atan2(ny-y, nx-x)))
+        goal = FollowPath.Goal(path=path, controller_id='FollowPath', goal_checker_id='goal_checker',
+                               progress_checker_id='progress_checker')
+        return self.send_nav(self.follower, 'follow_path', goal)
+
+    def send_nav(self, client, kind, goal):
+        self.kind = kind
         self.result = self.remaining = None
         self.pending_ids = set()
         self.sending = True
         self.cancelling = self.cancel_sent = False
         try:
-            future = self.client.send_goal_async(goal, feedback_callback=self.feedback)
+            future = client.send_goal_async(goal, feedback_callback=self.feedback)
             future.add_done_callback(self.accepted)
         except Exception as exc:
             self.uncertain(exc)
@@ -206,7 +269,9 @@ class MissionRuntime:
 
     def feedback(self, msg):
         if self.handle and msg.goal_id == self.handle.goal_id:
-            distance = msg.feedback.distance_remaining
+            if self.kind == 'compute_path_to_pose':
+                return
+            distance = msg.feedback.distance_to_goal if self.kind == 'follow_path' else msg.feedback.distance_remaining
             self.remaining = distance if math.isfinite(distance) else None
 
     def uncertain(self, exc):
@@ -221,7 +286,8 @@ class MissionRuntime:
             self.sending = False
             self.pending_ids.discard(bytes(handle.goal_id.uuid))
             if self.pending_ids:
-                self.foreign.add('navigate_to_pose')
+                self.foreign.add(self.kind)
+                self.gate.conflict(time.monotonic())
             if not handle.accepted:
                 self.result = 'Nav2 rejected the goal'
                 return
@@ -235,13 +301,27 @@ class MissionRuntime:
 
     def finished(self, future):
         try:
-            status = future.result().status
+            response = future.result()
+            status = response.status
             if status not in (GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_CANCELED,
                               GoalStatus.STATUS_ABORTED):
                 raise RuntimeError('No terminal action status')
             self.result = {GoalStatus.STATUS_SUCCEEDED:'success',
                            GoalStatus.STATUS_CANCELED:'Nav2 cancelled',
                            GoalStatus.STATUS_ABORTED:'Nav2 aborted'}[status]
+            if self.kind == 'compute_path_to_pose':
+                if status == GoalStatus.STATUS_SUCCEEDED:
+                    path = response.result.path
+                    if (path.header.frame_id != c.FRAME_MAP or not 2 <= len(path.poses) <= 2048
+                            or any(p.header.frame_id not in ('', c.FRAME_MAP) for p in path.poses)):
+                        self.result = 'Invalid exploration path'
+                    else:
+                        self.planned = tuple((p.pose.position.x, p.pose.position.y) for p in path.poses)
+                        if not all(math.isfinite(v) for point in self.planned for v in point):
+                            self.result = 'Invalid exploration path'
+                elif status == GoalStatus.STATUS_ABORTED and response.result.error_code in (
+                        ComputePathToPose.Result.NO_VALID_PATH, ComputePathToPose.Result.GOAL_OCCUPIED):
+                    self.result = 'No path'
             self.handle = None
             self.remaining = None
         except Exception as exc:
@@ -260,10 +340,16 @@ class MissionRuntime:
         if self.gate.manual and (self.foreign or self.motion_actions):
             self.gate.conflict(now)
         self.transport.poll(now)
+        if self.explorer:
+            s = self.supervisor
+            mode = 'manual' if s.mode == 'manual' else 'survey' if s.survey and s.active else ''
+            self.explorer.update(mode, self.map_pose() if mode else None, now)
         self.supervisor.tick(now)
         self.transport.report(now)
 
     def close(self):
         self.brake()
         self.cancel()
+        if self.explorer:
+            self.explorer.close()
         self.transport.close()

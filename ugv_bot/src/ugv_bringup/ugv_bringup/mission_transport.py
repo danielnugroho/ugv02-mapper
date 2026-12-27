@@ -101,6 +101,8 @@ class MissionSocket:
             raise ValueError('State changed. Review the current step.')
         if action == 'stage':
             s.stage(msg.get('plan'))
+        elif action == 'explore' and set(msg) != {'action','version','revision','epoch','ticket'}:
+            raise ValueError('Exploration accepts no plan, destination or radio policy')
         else:
             s.request(action, now)
         self.error = ''

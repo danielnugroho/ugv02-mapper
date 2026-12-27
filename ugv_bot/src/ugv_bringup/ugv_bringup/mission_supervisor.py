@@ -8,6 +8,7 @@ import math
 import secrets
 
 from . import mission_motion
+from .exploration import Survey
 from .hardware_profile import valid_mission_speed
 from .utils import constants as c
 from .rover_config import PROTECTION
@@ -50,6 +51,7 @@ class Supervisor:
         self.mode, self.switching = mode, ''
         self.relative = None
         self.plan = None
+        self.survey = None
         self.state, self.reason, self.last_failure = 'idle', '', ''
         self.revision = secrets.token_hex(12)
         self.epoch = self.index = self.skipped = 0
@@ -78,6 +80,7 @@ class Supervisor:
         if self.active or self.io.nav_busy:
             raise ValueError('Finish or abort the active mission first')
         self.plan = validate(plan)
+        self.survey = None
         self.revision = secrets.token_hex(12)
         self.index = self.skipped = 0
         self.lap = 1
@@ -94,7 +97,7 @@ class Supervisor:
         self.check_link(now)
 
     def check_link(self, now):
-        if (self.active and self.plan['radio'] == 'supervised' and now >= self.link_until
+        if (self.active and (self.survey or self.plan['radio'] == 'supervised') and now >= self.link_until
                 and (self.state in ('running','waiting') or
                      (self.state == 'stopping' and self.after in ('next','skip')))):
             self.stop('paused', 'Supervision lost. Reconnect and resume.', now)
@@ -118,7 +121,7 @@ class Supervisor:
         if self.active and self.mode == 'mission':
             # Freeze once, before any manual odometry can enter this step.
             # Keep the original plan immutable for retry, repeat and restart.
-            if self.row[0] in ('D', 'T') and not self.deferred:
+            if not self.survey and self.row[0] in ('D', 'T') and not self.deferred:
                 self.relative = self.distance_left()
                 self.origin = None
             if self.state == 'stopping' and self.after == 'aborted':
@@ -146,6 +149,29 @@ class Supervisor:
             return
         if now >= self.link_until:
             raise ValueError('Waiting for a fresh operator heartbeat')
+        if action == 'explore' or (self.survey and self.active):
+            if action == 'explore' and self.active:
+                raise ValueError('Finish or abort the current run first')
+            if action != 'explore' and not (action == 'resume' and self.state == 'paused'):
+                raise ValueError('Exploration only supports pause, resume and abort')
+            if not getattr(self.io, 'explorer', None):
+                raise ValueError('Exploration requires New map or Continue mapping')
+            why = self.io.ready(True, now) or self.io.explore_inhibit()
+            if why:
+                raise ValueError(why)
+            if action == 'explore':
+                pose = self.io.map_pose()
+                if not pose:
+                    raise ValueError('Waiting for map position')
+                self.survey = Survey(pose)
+                self.plan = self.deferred = None
+                self.revision = secrets.token_hex(12)
+                self.index = self.skipped = 0
+                self.lap, self.last_failure = 1, ''
+                self.reset_step()
+            self.survey.begin(now, resume=action == 'resume')
+            self.transition('running')
+            return
         if self.state == 'waiting' and action == 'continue':
             self.stop('next', '', now)
             return
@@ -194,11 +220,11 @@ class Supervisor:
 
     def stop(self, after, reason, now):
         # Revoke permission synchronously, including during pending acceptance.
-        if after == 'paused' and self.state == 'stopping' and self.after in ('next', 'skip'):
+        if not self.survey and after == 'paused' and self.state == 'stopping' and self.after in ('next', 'skip'):
             self.deferred = self.after
         self.after = after
         self.transition('stopping', reason)
-        if after == 'next' and self.row[0] in ('D','T'):
+        if after == 'next' and not self.survey and self.row[0] in ('D','T'):
             self.io.coast(now)
         else:
             self.io.brake()
@@ -253,11 +279,25 @@ class Supervisor:
             if self.io.nav_busy or not self.io.still(now) or now < self.settle:
                 return
             if self.after in ('next','skip'):
-                self.advance(now)
+                if self.survey:
+                    self.survey.begin(now)
+                    self.transition('running')
+                else:
+                    self.advance(now)
             else:
                 self.transition(self.after, self.reason)
             return
         if self.state not in ('running','waiting'):
+            return
+        if self.survey:
+            fault = self.io.fault(True, now) or self.io.explore_inhibit()
+            if fault:
+                self.stop('paused', fault, now)
+                return
+            result = self.survey.tick(self.io, now)
+            self.nav_sent = bool(self.survey.leg)
+            if result:
+                self.stop(*result, now)
             return
         op, v, *extra = self.row
         fault = self.io.fault(op == 'G', now)
@@ -312,13 +352,15 @@ class Supervisor:
 
     def status(self, now):
         plan = self.plan
-        relative = (self.distance_left() if self.state == 'paused' and not self.deferred
+        relative = (self.distance_left() if not self.survey and self.state == 'paused' and not self.deferred
                     and self.row[0] in ('D','T') else None)
         return dict(mode=self.mode, switching=self.switching, relative=relative,
+                    can_explore=bool(getattr(self.io, 'explorer', None)),
+                    survey=self.survey.status() if self.survey else None,
                     state=self.state, reason=self.reason, revision=self.revision,
                     epoch=self.epoch, step=self.index+1 if plan else 0, lap=self.lap,
                     last_failure=self.last_failure, skipped=self.skipped,
                     deferred=bool(self.deferred), cancelling=self.state == 'stopping' and self.io.nav_busy,
-                    inhibit=self.io.ready(bool(plan and any(s[0]=='G' for s in plan['steps'])), now)
+                    inhibit=self.io.ready(bool(self.survey or (plan and any(s[0]=='G' for s in plan['steps']))), now)
                     if self.mode == 'mission' and not self.switching and self.state in ('ready','paused','idle') else '',
                     remaining=self.io.remaining if self.nav_sent else None)

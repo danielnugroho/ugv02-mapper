@@ -1,6 +1,6 @@
 # UGV02 operator console
 
-**Operator guide · 26 December 2026**
+**Operator guide · 27 December 2026**
 
 [Setup](laptop_setup.md#python-console-on-the-host) · [Printable driving reference](UGV02-driving-reference.pdf) · [Console source and tests](../laptop/ugv02-console/README.md)
 
@@ -51,6 +51,10 @@ offers three choices. The same choices appear with `ugvsession gui missions --li
 | **New map** | First survey. The starting position becomes (0, 0) and the front points along +X. | Use **Session → Save map** to keep the survey. |
 | **Continue mapping** | Return to a survey to add rooms or improve coverage. | Save the extended map under a new name. The original stays available. |
 | **Localisation only** | Drive or run Nav2 missions against a finished map. | SLAM tracks the rover against the saved graph. Saving is disabled. |
+
+In either mapping mode, **Monitor** shows [frontiers and suggested viewpoints](#frontier-preview)
+while you drive. For the Pi to choose and follow short paths, start
+[supervised exploration](#supervised-exploration) from **Mission control**.
 
 For either saved-map mode, select a name from the list, then set the starting pose.
 
@@ -274,6 +278,91 @@ An explicit transport stays selected.
 The same variables work with `ugvsession drive`. See [receiver setup](laptop_setup.md#python-console-on-the-host)
 and [Pi camera settings](operations.md#camera-server-settings).
 
+### Frontier preview
+
+Run `ugvsession drive`, choose **New map** or **Continue mapping** and
+stay in manual control. On **Monitor**, the **Frontiers** layer starts on.
+Click **Frontiers** to hide it or **Frontiers off** to bring it back.
+The same control works on the expanded map. As with other map controls,
+clicking releases the current driving input.
+
+![Simulated map with three amber frontiers and numbered viewpoints on the mapped side](console-previews/frontiers.png)
+
+- **Amber dots** trace where known free floor meets unknown space.
+- **Purple numbers** mark up to three suggested observation positions on
+  known floor. The filled **1** is the first choice. Its map X and Y appear
+  above the map in metres. Larger frontiers, shorter approaches and less
+  change in heading tend to rank higher.
+- **No frontiers** means no large enough boundary was detected on connected
+  floor. **No suggestion** means a boundary exists but no suitable viewpoint
+  passed the filters. **Low clearance** means the area around the current
+  rover position failed the clearance check.
+
+Try looking through an open doorway. As you drive manually and LiDAR
+reveals the next room, watch the amber edge move or disappear on the next
+grid update, normally about every three seconds. The preview clears if the
+map, pose or control status expires. It stays hidden in **Localisation only**
+and during ordinary waypoint missions.
+
+In manual control, the Pi uses the occupancy grid to suggest places to look.
+The markers cannot steer the rover. A suggested position can still require
+a difficult turn or be blocked by a new obstacle. Check the camera and live
+scan before driving. [Preview settings](../laptop/ugv02-console/README.md#frontier-preview)
+now live on the Pi. Update the console and Pi package together.
+
+### Supervised exploration
+
+**Explore** lets the rover choose successive viewpoints while you watch.
+One confirmation authorises multiple short drives. Stay in sight of the
+rover with the power cutoff within reach. Use level, open floor with people
+and pets clear. Physically block stairs, drop-offs and areas to keep out.
+The map can miss obstacles and a doorway can close. **The rover cannot
+guarantee an exit or drive itself home.**
+
+1. [Update and rebuild the Pi package](operations.md#7-updating-the-rover-software)
+   and use the matching console. In `ugvsession drive`, choose **New map**
+   or **Continue mapping**. Check that the live scan lines up with the map.
+   Drive manually until there is generous mapped floor around the rover.
+   Park facing an open approach. The Pi remembers this position as the
+   start of the exploration run, even if it is away from the map origin.
+2. Choose **Mission control** and wait for standstill. Finish or abort any
+   active mission first. Select **Explore** and confirm. This replaces any
+   uploaded plan and keeps the laptop editor draft. No upload is needed.
+   Exploration always requires supervision, regardless of the draft's
+   radio and failure policies.
+3. **Monitor** opens when the Pi starts the run. Purple numbers are
+   candidates. The **green target** and **Active leg** coordinates show
+   where the current drive should end. The Pi checks a Nav2 path, drives
+   up to 1.50 m, stops and waits for a newer map before deciding again.
+   Expect a few seconds of standstill between drives. The bottom strip
+   counts completed legs. Hiding **Frontiers** or changing tabs keeps
+   exploration running.
+4. Use **Pause**, **Space** or **Esc** to pause. **Take manual control**
+   also cancels navigation and waits for standstill. To reposition,
+   wait for **Drive locked**, check the area and arm manually. Back in
+   **Mission control**, confirm **Resume exploration** to plan afresh
+   from here. The original start remains the reference for the exit check.
+   **Abort** ends the run and leaves SLAM running.
+5. On completion, verify standstill and inspect the map. Use
+   [Session → Save map](#save-and-finish) to keep the result. The rover
+   does not save automatically.
+
+![Simulated exploration with the green target on the approach to viewpoint 2](console-previews/exploration.png)
+
+*In this simulated example, the direct turn towards 1 is too sharp.
+The green target is a short drive towards 2. The rover will stop there
+and inspect the next map before choosing again.*
+
+| What the strip reports | What to do |
+|---|---|
+| **No clear forward approach** or **Low clearance** | Check the surroundings. A narrow opening or sharp turn can exclude a manual suggestion. Take over and reposition in open space if appropriate. |
+| **Clear route back to start lost** | Stop and inspect the route behind the rover. Check for an obstruction or map shift. Clear the exit before considering another run. |
+| **Supervision lost**, stale map or a protective stop | Verify physical standstill. Restore the link, check pose and sensors, then decide whether to resume. Reconnecting alone never resumes exploration. |
+| Little new coverage, no progress or a failed leg | Inspect the area and map. The rover waits for a decision without attempting a spin, reverse or repeated escape manoeuvre. |
+| **Completed** | The Pi found no qualifying reachable boundaries or reached its 20-leg limit. Unmapped areas can remain. |
+
+See the [onboard path checks and limits](drive_controller.md#supervised-frontier-exploration).
+
 ### SLAM performance
 
 On **Monitor**, the pale walls are the occupancy grid. The green points
@@ -435,6 +524,7 @@ Reconnecting never repeats the handover, arms the drive or resumes a mission.
 
 | Interrupted step | How to continue |
 |---|---|
+| Exploration | **Resume exploration** checks a new map and chooses a new path. The previous leg is discarded. |
 | `G` | **Retry goal** asks Nav2 for a new path to the same map coordinates. Use a known clear route. The current planner excludes unknown space. |
 | `D` or `T` | **Finish remaining** uses the displayed distance or angle from the new pose. Manual travel does not count. **Repeat step** runs the full original distance or angle. |
 | `P` or `W` | **Resume** continues the remaining time. An indefinite `W:0` still needs **Continue**. |

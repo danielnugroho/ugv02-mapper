@@ -173,6 +173,15 @@ def main():
         except ValueError:
             pass
 
+    def frontiers(m):
+        try:
+            if len(m.data) <= 200000:
+                data = json.loads(m.data)
+                if isinstance(data, dict):
+                    put('frontiers', data)
+        except ValueError:
+            pass
+
     def distance(name):
         def cb(m):
             if 0 < m.data < 1000:
@@ -212,6 +221,7 @@ def main():
     sub('/imu/healthy', Bool, lambda m: put('imu_ok', m.data))
     sub('/imu/data', Imu, lambda m: put('imu', [m.angular_velocity.z, m.linear_acceleration.z]))
     sub('/safety/drive_state', String, drive_state)
+    sub('/ugv/frontiers', String, frontiers)
     for topic in ('/cmd_vel', '/drive/mission', '/drive/nav2', '/drive/behavior'):
         sub(topic, Twist, lambda m: put('cmd', [m.linear.x, m.angular.z]))
     for name in ('front', 'left', 'rear', 'right'):
@@ -256,6 +266,7 @@ def main():
                 if (m.header.frame_id.lstrip('/') == 'map' and 0 < size <= 8000000 and
                         len(m.data) == size and 0 < info.resolution < 10):
                     o = info.origin
+                    put('grid_stamp', Time.from_msg(m.header.stamp).nanoseconds)
                     put('grid', [info.width, info.height, info.resolution, o.position.x, o.position.y,
                                  yaw(o.orientation), b64encode(zlib.compress(m.data.tobytes(), 2)).decode()])
             if last_scan is not None:

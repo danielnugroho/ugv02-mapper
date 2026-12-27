@@ -191,6 +191,10 @@ class MissionEditor(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         self.work = QWidget()
         outer.addWidget(self.work)
+        self.survey = label('', 'title')
+        self.survey.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.survey.hide()
+        outer.addWidget(self.survey)
         self.run = None
         root = QVBoxLayout(self.work)
         root.setContentsMargins(18, 12, 18, 12)
@@ -216,10 +220,21 @@ class MissionEditor(QWidget):
         self.load(EXAMPLES[name].strip(), name=name)
 
     def observe(self, link):
+        if link.active and link.status.get('survey'):
+            if not self.work.isHidden():
+                self.pause()
+                self.work.hide()
+            if self.run:
+                self.run.hide()
+            self.survey.setText('Supervised exploration   /   '+link.status['state'].title()+
+                                '\n\nOpen Monitor for the live map and camera. Your draft is preserved.')
+            self.survey.show()
+            return
+        self.survey.hide()
         if not link.active:
             if self.run:
                 self.run.hide()
-                self.work.show()
+            self.work.show()
             return
         if self.run is None:
             self.run = RunView()

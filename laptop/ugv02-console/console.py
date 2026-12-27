@@ -664,6 +664,8 @@ class Console(QWidget):
             self.full = ''
         elif key in ('expand_map', 'expand_camera'):
             self.full = '' if self.full else key[7:]
+        elif key == 'frontiers':
+            self.live.show_frontiers = not self.live.show_frontiers
         elif key in ('zoom_in', 'zoom_out'):
             self.zoom = max(.35, min(12., self.zoom * (1.25 if key == 'zoom_in' else .8)))
         elif key == 'centre':

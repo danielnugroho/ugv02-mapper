@@ -533,10 +533,14 @@ class UGVSerialBridge(Node):
         if reason != self.last_reason:
             self.last_reason = reason
             self.get_logger().info('Drive: ' + (reason or 'ready'))
+        mode = self.mission.explorer.mode if self.mission and self.mission.explorer else ''
+        survey = self.mission.supervisor.survey if mode == 'survey' and self.mission.supervisor.nav_sent else None
         self.pub_state.publish(String(data=json.dumps({
             'mode': 'manual' if g.manual else 'mission' if self.mission else 'ros',
             'source': 'console' if g.manual else g.owner,
             'slam': self.mission.slam if self.mission else None,
+            'frontiers': mode,
+            'explore_goal': survey.leg[-1] if survey and survey.leg else None,
             'can_save_map': bool(self.mission and self.mission.can_save_map(now)),
             'armed': g.armed, 'paused': g.paused, 'reason': reason,
             'stop_distances': vars(g.stops), 'protection': vars(PROTECTION),

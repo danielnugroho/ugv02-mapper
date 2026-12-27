@@ -1,6 +1,6 @@
 # UGV02 operator console
 
-**Updated 26 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
+**Updated 27 December 2026** · [Operator guide](../../docs/operator_console.md) · [Driving reference (PDF)](../../docs/UGV02-driving-reference.pdf) · [Pause recovery](../../docs/operator_console.md#recover-from-a-pause) · [Save and finish](../../docs/operator_console.md#save-and-finish)
 
 Use **Monitor** for the live camera, SLAM map, two dashboards and control stick. The simulator opens on **Drive** with a sample image and simulated sensors. It runs without ROS or a connected rover.
 
@@ -58,6 +58,29 @@ beside the preview. The actions work on the entire snapshot on the connected
 Pi. **Cancel** exits the picker without launching ROS. To test this workflow
 offline, run `QT_QPA_PLATFORM=offscreen python3 -B -m unittest test_map_ui`
 from this directory.
+
+### Frontier preview
+
+Update the console and [rebuild the Pi package](../../docs/operations.md#7-updating-the-rover-software)
+together. The Pi now computes the [manual mapping overlay](../../docs/operator_console.md#frontier-preview).
+The read-only ROS observer relays `/ugv/frontiers` over the existing connection.
+The panel matches hints to the displayed grid stamp and session mode and draws
+at most 4,096 edge points. A read-only viewer can see the same hints. Hiding
+the layer is local to the window.
+
+The [onboard detector](../../ugv_bot/src/ugv_bringup/ugv_bringup/frontiers.py)
+ranks viewpoints by boundary size, distance over known floor and heading.
+Manual suggestions are advisory. In **New map** and **Continue mapping**,
+choose **Mission control → Explore** to start
+[supervised exploration](../../docs/operator_console.md#supervised-exploration).
+The Pi applies a wider margin, checks Nav2 plans and runs short legs.
+The laptop supplies explicit start and resume requests and the existing
+supervision heartbeat. The confirmation covers successive legs.
+
+See [onboard settings and tests](../../docs/drive_controller.md#supervised-frontier-exploration)
+for tuning in [rover_params.yaml](../../ugv_bot/src/ugv_bringup/config/rover_params.yaml).
+Run `QT_QPA_PLATFORM=offscreen python3 -B -m unittest test_frontiers test_mission_control`
+from this directory to check the GUI without the rover.
 
 ## Mission editor
 

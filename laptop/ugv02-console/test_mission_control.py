@@ -52,6 +52,43 @@ class LiveMission(unittest.TestCase):
         self.w.close()
         APP.processEvents()
 
+    def test_exploration_is_supervised_requires_confirmation_and_preserves_draft(self):
+        e, d = self.e, self.dock
+        e.load('G:1,2', 'independent', failure='skip')
+        draft = e.document
+        self.assertTrue(d.buttons['explore'].isHidden())
+        self.status('idle', plan=None, can_explore=True)
+        with patch.object(d, 'ask', return_value=False):
+            d.buttons['explore'].click()
+        self.assertNotIn('explore',[p['action'] for p in self.raw])
+        with patch.object(d, 'ask', return_value=True):
+            d.buttons['explore'].click()
+        self.assertEqual(self.raw[-1]['action'], 'explore')
+        self.assertNotIn('plan', self.raw[-1])
+        running = dict(plan=None, step=0, revision='survey', can_explore=True,
+                       survey=dict(legs=1, detail='Checking a path', target=None))
+        self.status('running', **running)
+        self.assertEqual(self.w.live_view, 'Monitor')
+        self.assertIn('Supervised', d.detail.text())
+        self.assertTrue(d.buttons['stage'].isHidden())
+        QTest.keyClick(self.w, Qt.Key.Key_Space)
+        self.assertEqual(self.raw[-1]['action'], 'pause')
+        self.status('paused', **running)
+        self.w.live_action('Missions')
+        self.assertFalse(e.survey.isHidden())
+        self.assertTrue(e.work.isHidden())
+        for key in ('skip','restart','retry','start','explore'):
+            self.assertTrue(d.buttons[key].isHidden())
+        with patch.object(d, 'ask', return_value=True):
+            d.buttons['resume'].click()
+        self.assertEqual(self.raw[-1]['action'], 'resume')
+        self.status('running', **running)
+        d.buttons['abort'].click()
+        self.assertEqual(self.raw[-1]['action'], 'abort')
+        self.status('aborted', **running)
+        self.assertEqual(e.document,draft)
+        self.assertFalse(e.work.isHidden())
+
     def test_policy_persistence_and_new_defaults(self):
         for setting in FAILURES:
             self.e.failure.setCurrentIndex(FAILURES.index(setting))

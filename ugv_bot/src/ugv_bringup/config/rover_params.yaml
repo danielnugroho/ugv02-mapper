@@ -65,6 +65,23 @@ ugv_serial_bridge:
     serial_read_timeout_s: 0.05
     serial_write_timeout_s: 0.08
 
+    # Onboard frontier preview and supervised exploration (metres, seconds).
+    # These margins add to the selection criteria, never relax drive limits.
+    exploration:
+      frontier_min_length: 0.50
+      frontier_clearance: 0.30       # manual preview
+      frontier_min_distance: 0.60
+      travel_clearance: 0.45         # known floor on each side, including the way out
+      max_leg: 1.50                  # stop and survey again after each short section
+      max_turn_deg: 45.0             # maximum change from the initial heading per leg
+      path_deviation: 0.20
+      map_timeout_s: 8.0
+      progress_timeout_s: 6.0
+      leg_timeout_s: 20.0
+      max_legs: 20
+      min_gain_m2: 0.10
+      no_gain_limit: 3
+
     # Shared startup settings. The bridge reports the effective limits on
     # /safety/drive_state. Hardware profiles cannot change these protections.
     protection:

@@ -94,6 +94,61 @@ class Sequencing(unittest.TestCase):
             self.s.request('start', self.now)
         self.assertEqual(self.io.target, (0.,0.))
 
+    def test_exploration_only_from_idle_mapping_with_fresh_consent(self):
+        self.assertFalse(self.s.status(self.now)['can_explore'])
+        with self.assertRaisesRegex(ValueError, 'heartbeat'):
+            self.s.request('explore', self.now)
+        self.tick()
+        with self.assertRaisesRegex(ValueError, 'mapping'):
+            self.s.request('explore', self.now)
+        self.io.explorer = Mock()
+        self.io.stationary = False
+        with self.assertRaisesRegex(ValueError, 'standstill'):
+            self.s.request('explore', self.now)
+        self.io.stationary = True
+        self.start([['G',1.,0.]])
+        with self.assertRaisesRegex(ValueError, 'current run'):
+            self.s.request('explore', self.now)
+        self.assertIsNone(self.s.survey)
+        self.assertFalse(self.io.cancelled)
+
+    def test_exploration_never_inherits_independent_or_skip_and_never_auto_resumes(self):
+        self.s.stage(plan([['D',1.]], radio='independent', failure='skip'))
+        self.io.explorer = SimpleNamespace(latest=None)
+        self.io.explore_inhibit = lambda: ''
+        self.io.map_pose = lambda: self.io.pose
+        self.tick()
+        self.s.request('explore', self.now)
+        self.assertIsNone(self.s.plan)
+        self.io.nav_busy = True
+        self.tick(1.1, False)
+        self.assertTrue(self.io.cancelled)
+        self.assertEqual(self.s.state, 'stopping')
+        self.tick()
+        self.assertEqual(self.s.state, 'stopping')
+        self.io.nav_busy = False
+        self.tick()
+        self.tick()
+        self.assertEqual(self.s.state, 'paused')
+        self.assertIn('Supervision', self.s.reason)
+        for action in ('skip', 'retry', 'restart', 'start', 'continue', 'explore'):
+            with self.assertRaises(ValueError):
+                self.s.request(action, self.now)
+        self.io.pose = (.2,.3,.4)
+        self.s.request('resume', self.now)
+        self.assertEqual(self.s.survey.home, (0.,0.))
+        self.io.problem = 'Front blocked'
+        self.tick()
+        self.tick()
+        self.assertEqual((self.s.state, self.s.reason), ('paused', 'Front blocked'))
+        self.s.request('abort', self.now)
+        self.tick()
+        self.assertEqual(self.s.state, 'aborted')
+        self.io.problem = ''
+        self.start([['D',1.]])
+        self.assertIsNone(self.s.survey)
+        self.assertEqual(self.io.target, (.30,0.))
+
     def test_resume_uses_remaining_distance(self):
         self.start([['D',1.]])
         self.assertEqual(self.io.target, (.30,0.))
@@ -438,6 +493,16 @@ class ConsoleOwnership(unittest.TestCase):
 
     def send(self, action='drive', **kwargs):
         self.sock.receive(dict(self.packet, action=action, **kwargs), self.now)
+
+    def test_no_exploration_payload_or_authority_in_manual_mode(self):
+        with self.assertRaisesRegex(ValueError, 'Mission control'):
+            self.send('explore')
+        self.send('mission')
+        self.tick(.3)
+        for extra in (dict(plan=plan([['D',1.]])), dict(goal=[1,2]), dict(radio='independent')):
+            with self.assertRaisesRegex(ValueError, 'no plan'):
+                self.send('explore', **extra)
+        self.assertIsNone(self.s.survey)
 
     def test_manual_age_reports_oldest_request_without_extending_lease(self):
         self.send(intent='ARM')

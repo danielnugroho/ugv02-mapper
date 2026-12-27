@@ -43,6 +43,7 @@ class MissionDock(QWidget):
         strip.addWidget(self.note, 1)
         self.buttons = {}
         for action, text in [('manual','Take manual control'), ('mission','Mission control'),
+                             ('explore','Explore'),
                              ('restart','Restart mission'), ('retry','Repeat step'), ('stage','Upload'), ('start','Start mission'), ('continue','Continue'),
                              ('skip','Skip step'), ('resume','Resume'), ('pause','Pause'), ('abort','Abort')]:
             b = button(text, lambda a=action: self.request(a),
@@ -51,6 +52,7 @@ class MissionDock(QWidget):
             (top if action in ('manual','mission') else strip).addWidget(b)
         self.buttons['manual'].setToolTip('Stop the mission, cancel navigation and open Monitor with drive locked.')
         self.buttons['mission'].setToolTip('Stop manual driving and open Missions. Motion requires confirmation.')
+        self.buttons['explore'].setToolTip('Start supervised frontier exploration. The Pi selects short paths.')
         self.setCursor(Qt.CursorShape.ArrowCursor)
         QApplication.instance().installEventFilter(self)
         self.refresh()
@@ -79,7 +81,7 @@ class MissionDock(QWidget):
             self.ui.controller.stop('Disconnecting')
         if not self.link.active or self.link.status.get('state') == 'paused':
             return True
-        independent = self.link.plan['radio'] == 'independent'
+        independent = self.link.plan and self.link.plan['radio'] == 'independent'
         msg = ('The rover can keep driving without the console.' if independent else
                'The rover will pause when supervision expires.')
         return self.ask('Disconnect from mission?', msg+'\nTo end the mission, choose No, then Abort.')
@@ -106,6 +108,27 @@ class MissionDock(QWidget):
                 self.note.setText('Control change unconfirmed. Check the rover.')
             return
         if s.get('mode') != 'mission':
+            return
+        if action == 'explore' or (action == 'resume' and s.get('survey')):
+            if (not s.get('can_explore') or s.get('inhibit') or
+                    (action == 'explore' and link.active) or
+                    (action == 'resume' and s['state'] != 'paused')):
+                return
+            editor.pause()
+            prompt = ('Start a new survey' if action == 'explore' else 'Resume from this position')
+            if not self.ask('Allow supervised exploration?',
+                            f'{prompt} on {self.ui.host}? The Pi will choose and drive successive short paths.\n\n'
+                            'This replaces any uploaded plan. Your editor draft stays on the laptop. '
+                            'Loss of supervision pauses motion. There is no automatic return.\n\n'
+                            'Use a clear, level area with stairs and drop-offs physically blocked. '
+                            'Watch the rover and keep the power cutoff accessible.'):
+                return
+            if (s['revision'], s['epoch']) != (link.status.get('revision'), link.status.get('epoch')):
+                return
+            if not link.send(action):
+                self.note.setText('Request not sent. Check the rover connection.')
+            return
+        if s.get('survey') and link.active and action not in ('abort', 'pause'):
             return
         plan = editor.payload() if action == 'stage' else None
         if action == 'stage':
@@ -167,19 +190,29 @@ class MissionDock(QWidget):
         manual = mode == 'manual'
         mission = mode == 'mission' and not switching
         paused = mission and state == 'paused'
-        relative = paused and not s.get('deferred') and plan['steps'][s['step']-1][0] in ('D','T')
+        survey = s.get('survey')
+        relative = paused and plan and not s.get('deferred') and plan['steps'][s['step']-1][0] in ('D','T')
         editor.observe(link)
         ready = online and not s.get('inhibit')
         draft = editor.payload() if self.ui.editing else None
         title = 'MANUAL' if manual else 'MISSION    /    '+state.upper()
+        if survey and not manual:
+            title = 'EXPLORE    /    '+state.upper()
         if manual and link.active:
-            title += '    /    MISSION PAUSED'
+            title += '    /    EXPLORATION PAUSED' if survey else '    /    MISSION PAUSED'
         if switching:
             title = 'SWITCHING TO '+switching.upper()
         self.title.setText(title if online else 'LINK UNCONFIRMED')
         self.title.setStyleSheet('font-size:14px; font-weight:700; color:'+(
             RED if not online else AMBER if state in ('paused','stopping','waiting') else MINT))
         detail = ''
+        if survey:
+            legs = survey['legs']
+            detail = f"Supervised    /    {legs} {'leg' if legs == 1 else 'legs'} completed"
+            if state == 'running':
+                detail += '    /    '+survey['detail']
+                if s.get('remaining') is not None:
+                    detail += f"    /    {s['remaining']:.2f} m left"
         if plan:
             step = plan['steps'][s['step']-1]
             count = len(plan['steps']) - int(plan['steps'][-1][0] == 'R')
@@ -193,14 +226,16 @@ class MissionDock(QWidget):
                           f"    /    Pass {s['lap']}    /    {plan['radio'].title()}")
         self.detail.setText(detail)
         self.detail.setToolTip(detail)
+        idle = ('Explore under supervision or upload a plan in Missions.' if s.get('can_explore')
+                else 'Upload a plan in Missions. Upload does not start motion.')
         note = (link.error or s.get('inhibit') or s.get('reason') or s.get('last_failure')
-                or ('Review the uploaded plan.' if plan else 'Upload a plan in Missions. Upload does not start motion.'))
+                or ('Review the uploaded plan.' if plan else idle))
         if not online:
             note = (link.error or 'Connecting to the onboard supervisor…')
             if manual or switching:
                 note = 'Control unconfirmed. Check the rover before continuing.'
             elif link.active:
-                note = 'Motion unconfirmed. '+('Independent mission may continue.' if plan['radio']=='independent'
+                note = 'Motion unconfirmed. '+('Independent mission may continue.' if plan and plan['radio']=='independent'
                                                else 'Awaiting supervised stop status.')
         elif s.get('cancelling'):
             note = 'Motion inhibited. Waiting for Nav2 to confirm cancellation.'
@@ -220,7 +255,9 @@ class MissionDock(QWidget):
         self.note.setToolTip(note + ('\n'+s['last_failure'] if s.get('last_failure') else ''))
         self.note.setStyleSheet('color:'+(AMBER if link.error or not online or s.get('inhibit') else '#dae4eb'))
         resume = 'Resume'
-        if paused:
+        if paused and survey:
+            resume = 'Resume exploration'
+        elif paused:
             if s.get('deferred'):
                 resume = 'Advance'
             elif s.get('relative') is not None:
@@ -229,6 +266,7 @@ class MissionDock(QWidget):
                 resume = 'Retry goal'
         self.buttons['resume'].setText(resume)
         enabled = dict(manual=mission, mission=manual, stage=bool(draft) and not link.active,
+                       explore=ready and not link.active and s.get('can_explore'),
                        start=ready and state == 'ready' and draft == plan and bool(draft),
                        pause=state in ('running','waiting','stopping'),
                        resume=ready and paused, skip=ready and paused and not s.get('deferred'),
@@ -238,9 +276,13 @@ class MissionDock(QWidget):
         if mission:
             if not link.active:
                 visible.update(('stage','start'))
+                if s.get('can_explore'):
+                    visible.add('explore')
             else:
                 visible.add('abort')
-                if paused:
+                if paused and survey:
+                    visible.add('resume')
+                elif paused:
                     visible.update(('restart','resume'))
                     if relative:
                         visible.add('retry')

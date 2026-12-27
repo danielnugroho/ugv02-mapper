@@ -36,6 +36,13 @@ def main():
     with patch.dict(sys.modules, serial=NS(Serial=lambda *a, **kw: uart, SerialException=OSError)):
         from ugv_bringup import serial_bridge
     handover = '--handover' in sys.argv
+    lose_link = '--explore-link' in sys.argv
+    block_exit = '--explore-exit' in sys.argv
+    block_front = '--explore-front' in sys.argv
+    block_rear = '--explore-rear' in sys.argv
+    interrupt = '--explore-takeover' in sys.argv
+    survey = '--explore' in sys.argv or lose_link or block_exit or block_front or block_rear or interrupt
+    requested_mission = requested_explore = False
     blocked_backup = '--blocked-backup' in sys.argv
     recovery = '--recovery' in sys.argv or blocked_backup
     # Use a straight leg for manual takeover and automatic recovery.
@@ -65,7 +72,8 @@ def main():
     floor.info.origin.orientation.w = 1.
     floor.data = [100 if 109 <= i <= 114 and 76 <= j <= 80 else 0
                   for j in range(160) for i in range(160)]
-    grid.publish(floor)
+    if not survey:
+        grid.publish(floor)
     scan = LaserScan()
     scan.header.frame_id = 'base_link'
     scan.angle_min, scan.angle_max, scan.angle_increment = -math.pi, math.pi, math.pi/180
@@ -96,6 +104,7 @@ def main():
     seen, previous, path_offset = set(), '', 0.
     directions = []
     takeover_x = returned_x = None
+    last_grid = lost = 0.
     resumed = False
     try:
         while time.monotonic()-start < 43.:
@@ -116,10 +125,21 @@ def main():
             g = bridge.gate
             if g.key:
                 seen.add(g.owner)
-            for k, val in dict(chassis=12., moving=bool(v or w), laser_front=True, laser_rear=True,
-                               sonar_front=True, front=3., rear=3., left_sonar=3., right_sonar=3.).items():
+            for k, val in dict(chassis=12., moving=bool(v or w), laser_front=True,
+                               laser_rear=not (block_rear and x >= .25),
+                               sonar_front=not (block_front and x >= .25), front=3., rear=3.,
+                               left_sonar=3., right_sonar=3.).items():
                 g.sample(k, val, now)
             stamp = sim.get_clock().now().to_msg()
+            if survey and now-last_grid > 1.:
+                last_grid = now
+                floor.header.stamp = stamp
+                # Reveal a second opening, then finish the map. For the exit
+                # test, close a door behind the rover while following the path.
+                end = 116 if x < .8 else 144 if x < 2. else 160
+                floor.data = [100 if block_exit and x >= .65 and i == 80 else -1 if i >= end else 0
+                              for j in range(160) for i in range(160)]
+                grid.publish(floor)
             m = Odometry()
             m.header.stamp, m.header.frame_id, m.child_frame_id = stamp, 'odom', 'base_link'
             m.pose.pose.position.x, m.pose.pose.position.y = x, y
@@ -161,10 +181,51 @@ def main():
                            revision=status['revision'], epoch=status['epoch'])
             if status['switching']:
                 assert not g.armed and not g.ramp_direction
+            elif survey and status['mode'] == 'mission':
+                assert v >= 0 and 'drive/behavior' not in seen
+                if state == 'idle' and not requested_explore and not status['inhibit'] and now-start > 5:
+                    assert status['can_explore']
+                    requested_explore = True
+                    request.update(action='explore')
+                if interrupt and state == 'running' and x > .20 and takeover_x is None:
+                    takeover_x = x
+                    request.update(action='manual')
+                if interrupt and state == 'paused':
+                    assert returned_x is not None and not g.armed and not bridge.mission.nav_busy, status
+                    if not resumed and not status['inhibit']:
+                        resumed = True
+                        request.update(action='resume')
+                elif state == 'paused':
+                    assert not g.armed and not bridge.mission.nav_busy and not v and not w, status
+                    assert ((block_exit and 'route back' in status['reason']) or
+                            (block_front and 'Front blocked' in status['reason']) or
+                            (block_rear and 'Rear blocked' in status['reason']) or
+                            (lose_link and 'Supervision lost' in status['reason'])), status
+                    print('PASS supervised exploration stopped:', status['reason'])
+                    return
+                if state == 'completed':
+                    assert not (lose_link or block_exit or block_front or block_rear or g.armed) and x >= 2.
+                    assert not interrupt or resumed
+                    assert status['survey']['legs'] == 2 and seen == {'drive/nav2'}, status
+                    print('PASS two checked exploration legs and standstill after the last frontier.')
+                    return
+                if lose_link and x > .15:
+                    lost = lost or now
+                    assert now-lost < 2., status
+                    continue
+                peer.send(json.dumps(request).encode())
+                continue
             elif status['mode'] == 'manual':
                 if state == 'idle':
                     assert not g.armed
-                    request.update(action='mission')
+                    if not requested_mission:
+                        requested_mission = True
+                        request.update(action='mission')
+                elif interrupt:
+                    assert state == 'paused' and not g.armed and not bridge.mission.nav_busy
+                    if returned_x is None:
+                        returned_x = x
+                        request.update(action='mission')
                 else:
                     assert state == 'paused' and not bridge.mission.nav_busy
                     if status['drive']['ready']:

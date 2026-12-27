@@ -11,6 +11,7 @@ from paint import (Ink, BG, TOP, CARD, RECESS, EDGE, DIV, MID, TEXT, SOFT, DIM, 
 
 DASH = '—'
 SLOW_POSE_MS = GUI.pose_warning_ms  # Advisory display only, independent of drive timeouts.
+SUGGESTION = '#d5b6ff'
 
 
 def fmt(v, unit='', spec='.2f'):
@@ -376,6 +377,7 @@ class LiveView(View):
 
     def draw_map(self, box):
         a = self.a
+        self.mapping, self.preview, self.explore_goal = self.f.overlay()
         frame = 'map' if self.grid or self.pose else 'odom' if self.odom else 'base_link'
         if a.live_frame != frame:
             a.live_center, a.live_frame = None, frame
@@ -388,9 +390,37 @@ class LiveView(View):
                 pos = self.pose or self.odom
                 a.live_center = (pos[0], pos[1]) if pos else (0., 0.)
         state = (self.grid, self.scan, self.pose, self.odom and self.odom[:3],
+                 self.mapping, self.f.show_frontiers, self.preview, self.explore_goal,
                  tuple(self.f.track), self.slam.get('queue_max'),
                  self.slam.get('pose_ms'), a.zoom, a.live_center, a.full)
         self.cached('map', box, state, self.live_map)
+
+    def frontier_key(self, x, y):
+        enabled, preview = self.f.show_frontiers, self.preview
+        over = self.hit('frontiers', x, y, 122, 30,
+                        'Hide mapping hints' if enabled else 'Show frontiers and suggested viewpoints')
+        self.rect(x, y, 122, 30, 7, alpha(BG, 235), SOFT if over else MID)
+        self.icon('layers', x+17, y+15, 16, AMBER if enabled else DIM)
+        self.label(x+32, y+15, 'Frontiers' if enabled else 'Frontiers off', 13,
+                   AMBER if enabled else SOFT, 600)
+        if not enabled:
+            return
+        if self.explore_goal:
+            gx, gy = self.explore_goal
+            self.icon('target', x+145, y+15, 18, LIME)
+            self.label(x+163, y+15, f'Active leg   {gx:+.2f}, {gy:+.2f} m', 13, TEXT, 500, limit=240)
+        elif preview and preview.goals:
+            gx, gy = preview.goals[0]
+            detail = f'Suggested   {gx:+.2f}, {gy:+.2f} m'
+            self.rect(x+128, y, 226, 30, 7, alpha(BG, 225))
+            self.circle(x+145, y+15, 9, SUGGESTION)
+            self.label(x+145, y+15, '1', 12, BG, 700, 'center')
+            self.label(x+162, y+15, detail, 13, TEXT, 500, limit=185)
+        else:
+            detail = ('Waiting for pose' if not self.pose else 'Checking map…' if not preview else
+                      preview.message or ('No suggestion' if preview.edges else 'No frontiers'))
+            self.rect(x+128, y, 145, 30, 7, alpha(BG, 225))
+            self.label(x+200, y+15, detail, 13, SOFT, 500, 'center')
 
     def live_map(self,x,y,w,h):
         a, f = self.a, self.f
@@ -411,6 +441,9 @@ class LiveView(View):
                 color = AMBER
         self.status(x+w-66,cy,detail,color)
         mx,my,mw,mh = x+1,y+54,w-2,h-124
+        if self.mapping:
+            self.frontier_key(mx+10, my+6)
+            my, mh = my+42, mh-42
         self.clip(mx,my,mw,mh)
         self.rect(mx,my,mw,mh,0,'#10161b')
         if grid:
@@ -418,8 +451,10 @@ class LiveView(View):
             bw, bh = abs(gw*cos(rot))+abs(gh*sin(rot)), abs(gh*cos(rot))+abs(gw*sin(rot))
         else:
             bw, bh = 9.,8.
-        scale = min((mw-40)/max(bw,.1),(mh-24)/max(bh,.1))*a.zoom
-        tx,ty = mx+mw/2-scale*a.live_center[0],my+mh/2+scale*a.live_center[1]
+        # Keep the default fit clear of the zoom buttons and the hint legend.
+        usable = mw-42 if self.mapping else mw
+        scale = min((usable-40)/max(bw,.1),(mh-24)/max(bh,.1))*a.zoom
+        tx,ty = mx+usable/2-scale*a.live_center[0],my+mh/2+scale*a.live_center[1]
         a.map_transform = tx,ty,scale
         self.hit('map_body',mx,my,mw,mh,'Drag to pan  ·  Scroll to zoom')
         step = next((n for n in (.1,.2,.5,1,2,5,10,20,50,100,200,500) if n*scale >= 32), 1000)
@@ -439,12 +474,29 @@ class LiveView(View):
             self.p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,False)
             self.p.drawImage(Rect(0,0,gw,gh),img)
             self.p.restore()
+        if self.preview and self.preview.edges:
+            self.p.save()
+            self.p.translate(tx,ty)
+            self.p.scale(scale,-scale)
+            self.p.setPen(pen(AMBER, 3.6/scale))
+            self.p.drawPoints(self.preview.edges)
+            self.p.restore()
         if visible:
             points = scan[1]
             self.p.setPen(pen(MINT,2.4))
             self.p.drawPoints(QPolygonF([Pt(tx+points[i]*scale,ty-points[i+1]*scale) for i in range(0,len(points),2)]))
         if self.pose and len(f.track)>1:
             self.path([(tx+vx*scale,ty-vy*scale) for vx,vy in f.track],BLUE,2.2)
+        if self.preview:
+            for rank, (u, v) in reversed(list(enumerate(self.preview.goals, 1))):
+                gx, gy = tx+u*scale, ty-v*scale
+                self.circle(gx, gy, 11, SUGGESTION if rank == 1 else BG, BG if rank == 1 else SUGGESTION, 2)
+                self.label(gx, gy, str(rank), 13, BG if rank == 1 else SUGGESTION, 700, 'center')
+        if self.explore_goal:
+            u, v = self.explore_goal
+            gx, gy = tx+u*scale, ty-v*scale
+            self.circle(gx, gy, 13, BG, LIME, 2)
+            self.icon('target', gx, gy, 20, LIME)
         if pos:
             self.p.save()
             self.p.translate(tx+pos[0]*scale,ty-pos[1]*scale)

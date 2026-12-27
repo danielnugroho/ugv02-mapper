@@ -161,7 +161,12 @@ class MissionLink(QObject):
                 steps, errors = parse(text)
                 if errors or [[step.op,*step.args] for step in steps] != plan['steps']:
                     raise ValueError('Invalid mission steps')
-        if ((packet['state']=='idle') != (plan is None)
+        survey = packet.get('survey')
+        if survey is not None and (plan is not None or not isinstance(survey, dict)
+                or type(survey['legs']) is not int or survey['legs'] < 0 or not isinstance(survey['detail'], str)
+                or packet['state'] in ('ready', 'waiting')):
+            raise ValueError('Invalid exploration status')
+        if ((packet['state']=='idle') != (plan is None and survey is None)
                 or (plan and (type(packet['step']) is not int or not 1 <= packet['step'] <= len(plan['steps'])))
                 or type(packet['lap']) is not int or type(packet['reason']) is not str
                 or type(packet['last_failure']) is not str or type(packet['inhibit']) is not str
@@ -171,11 +176,17 @@ class MissionLink(QObject):
             self.ui.set_profile(validate(packet['hardware']))
         elif not self.last:
             self.ui.set_profile(None)
+        show_survey = (survey and packet['state'] == 'running' and
+                       (not self.status.get('survey') or self.status.get('state') == 'paused'))
         self.plan = plan
         if (not self.last or packet['epoch'] != self.status['epoch']
                 or packet['last_failure'] != self.status.get('last_failure')):
-            self.ui.live.log('Mission', f"{packet['state']} · step {packet['step']}  "
-                             + (packet['reason'] or packet['last_failure']))
+            if survey:
+                self.ui.live.log('Explore', f"{packet['state']} · completed legs {survey['legs']}  "
+                                 + (packet['reason'] or survey['detail']))
+            else:
+                self.ui.live.log('Mission', f"{packet['state']} · step {packet['step']}  "
+                                 + (packet['reason'] or packet['last_failure']))
         self.status, self.error = packet, str(packet['error'])
         self.last = time.monotonic()
         if manual:
@@ -197,6 +208,8 @@ class MissionLink(QObject):
                     self.ui.setFocus()
             elif self.error:
                 self.requested = ''
+            elif show_survey:
+                self.ui.live_action('Monitor')
         # Manual intent already keeps the relay alive. Avoid doubling the
         # upstream packet rate during a drive, especially on a weak link.
         if not manual or self.last-max(self.drive.sent, self.last_echo) > self.radio_timeout / 2:

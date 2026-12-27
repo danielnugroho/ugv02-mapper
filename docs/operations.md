@@ -123,6 +123,13 @@ Before saving, park and wait for any backlog to drain and for a new grid
 to appear. Use [Session → Save map](operator_console.md#save-and-finish)
 and check the connection log for success before stopping the launch.
 
+Both mapping modes provide [frontier hints](operator_console.md#frontier-preview)
+in manual control. With the matching Pi and console installed, use
+**Mission control → Explore** for [supervised exploration](operator_console.md#supervised-exploration).
+Each confirmation allows several short Nav2 drives. Keep the rover in
+sight, guard the area and stay ready to stop it. Exploration pauses on
+loss of supervision. It leaves the map open for inspection and saving.
+
 The console saves each version in its own directory under
 `/root/ros2_ws/src/.ugv02-maps/` in `ugv_brain`. The Pi stores that directory
 in the checkout at `ugv_bot/src/.ugv02-maps/`. Rebuilding or recreating the

@@ -9,8 +9,9 @@ import shlex
 import time
 import zlib
 from collections import deque
-from PyQt6.QtCore import QObject, QProcess
-from PyQt6.QtGui import QImage, QColor
+from dataclasses import dataclass
+from PyQt6.QtCore import QObject, QPointF, QProcess
+from PyQt6.QtGui import QImage, QColor, QPolygonF
 
 from model import elapsed
 from rover_config import DASHBOARD
@@ -155,6 +156,31 @@ def decode_grid(data):
     return img, w*res, h*res, x, y, yaw
 
 
+def point_pair(pair):
+    return (isinstance(pair, (list, tuple)) and len(pair) == 2 and
+            all(type(v) in (int, float) and math.isfinite(v) for v in pair))
+
+
+@dataclass(eq=False)
+class FrontierOverlay:
+    stamp: int
+    mode: str
+    message: str
+    edges: QPolygonF
+    goals: list
+
+    @classmethod
+    def decode(cls, data):
+        stamp, mode = data['stamp'], data['mode']
+        edges, goals = data['edges'], data['goals']
+        if (type(stamp) != int or stamp <= 0 or mode not in ('manual','survey') or
+                not isinstance(data['message'], str) or len(data['message']) > 64 or
+                not isinstance(edges, list) or not isinstance(goals, list) or
+                len(edges) > 4096 or len(goals) > 3 or not all(map(point_pair, edges+goals))):
+            raise ValueError('Invalid frontier preview')
+        return cls(stamp, mode, data['message'], QPolygonF([QPointF(*p) for p in edges]), goals)
+
+
 class Feed(QObject):
     def __init__(self, host, parent=None):
         super().__init__(parent)
@@ -164,6 +190,7 @@ class Feed(QObject):
         self.values = {}
         self.history = deque(maxlen=48)
         self.track = deque(maxlen=1600)
+        self.show_frontiers = True
         self.slam_log = SlamLog()
         self.timing = Timing(self.start)
         self.readers = {k:Reader(self,k) for k in ('ros', 'host')}
@@ -202,6 +229,8 @@ class Feed(QObject):
                 continue
             if k == 'grid':
                 val = decode_grid(val)
+            elif k == 'frontiers':
+                val = FrontierOverlay.decode(val)
             elif k == 'slam':
                 val = metrics(val)
             elif k == 'host' and 'cpu' in val:
@@ -227,7 +256,7 @@ class Feed(QObject):
 
     def get(self, key, default=None):
         entry = self.values.get(key)
-        limit = {'host':6, 'grid':10, 'graph':5, 'slam':2.5, 'cmd':.65, 'imu_ok':3,
+        limit = {'host':6, 'grid':10, 'grid_stamp':10, 'frontiers':10, 'graph':5, 'slam':2.5, 'cmd':.65, 'imu_ok':3,
                  'front_flags':.8, 'rear_flags':.8}.get(key, 1.5)
         if entry and time.monotonic()-entry[0] < limit:
             return entry[1]
@@ -238,6 +267,21 @@ class Feed(QObject):
             return 'Waiting'
         age = time.monotonic()-self.values[key][0]
         return f'{age:.1f} s' if self.get(key) is not None else 'Stale'
+
+    def overlay(self):
+        state = self.get('drive_state', {})
+        mode = state.get('frontiers')
+        if (not self.get('grid') or mode not in ('manual', 'survey')
+                or state.get('mode') != ('manual' if mode == 'manual' else 'mission')
+                or (state.get('slam') or {}).get('mode') not in ('new','continue')):
+            return '', None, None
+        hints = self.get('frontiers')
+        if not self.show_frontiers or not self.get('pose'):
+            return mode, None, None
+        goal = state.get('explore_goal') if mode == 'survey' else None
+        if hints and (hints.stamp != self.get('grid_stamp') or hints.mode != mode):
+            hints = None
+        return mode, hints, goal if point_pair(goal) else None
 
     def tick(self, camera):
         now = time.monotonic()

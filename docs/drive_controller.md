@@ -12,7 +12,7 @@ session always requires fresh input from the connected console.
 |---|---|---|
 | Manual | `ugvsession drive` includes pre-flight | One console over SSH. Starts locked. ROS drive traffic pauses motion. |
 | ROS | `ugvsession` for keyboard driving or `ugvsession --no-teleop` for missions and Nav2 | One active ROS velocity source. No manual console socket. |
-| Mission | `ugvsession drive`, then **Missions** and **Mission control** | One uploaded mission and its accepted Nav2 goal, supervised onboard. |
+| Mission | `ugvsession drive`, then **Mission control** | One uploaded mission or a supervised exploration run. The Pi owns navigation. |
 | Monitor | `ugvsession live` | Read-only viewer of an existing launch. |
 
 The [installed SSH relay](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_relay.py)
@@ -229,7 +229,7 @@ Both live console entry points enable the
 [supervisor](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_supervisor.py)
 on the serial bridge timer. It uses the same drive gate, velocity ramps,
 motor mixer and constants. One installed SSH relay connects to the local
-console socket. The console sends a direction or a numeric plan and echoes rover-issued
+console socket. The console sends a direction, numeric plan or explicit exploration request and echoes rover-issued
 timestamps. Requests carry the plan revision and state sequence. The Pi
 checks the plan, operator input, deadlines, EKF, standstill, drive faults
 and Nav2 availability locally.
@@ -259,6 +259,70 @@ See [operator controls and policies](operator_console.md#run-a-managed-mission).
 The ROS network is trusted. Publisher names and action status checks are
 operational interlocks. They do not authenticate publishers. Keep unrelated goal clients,
 secondary controllers and teleop off the mission graph.
+
+### Supervised frontier exploration
+
+[Explore](operator_console.md#supervised-exploration) is a separate run
+in the shared supervisor. It is available in **New map** and **Continue mapping**.
+The request contains no plan, coordinates, speed or policy. Starting requires
+mission control, fresh operator confirmation, stationary wheels, healthy
+drive inputs, a map pose and available Nav2 servers. The Pi rejects an
+active mission. An accepted run replaces any staged plan. The existing
+supervised link deadline applies throughout, including between legs.
+Losing the connection or missing a heartbeat deadline cancels motion.
+Resume always requires a new decision.
+
+1. A [Pi worker](../ugv_bot/src/ugv_bringup/ugv_bringup/frontier_observer.py)
+   analyses the latest stamped `/map` off the drive timer. The
+   [detector](../ugv_bot/src/ugv_bringup/ugv_bringup/frontiers.py) groups
+   boundaries on connected free floor and ranks up to three viewpoints.
+   The square clearance check excludes obstacles, uncertain cells, unknown
+   space and map edges. Only the worker and bridge use the connectivity grid.
+   `/ugv/frontiers` carries display hints. `/safety/drive_state` reports the
+   mode and active leg endpoint.
+2. The [exploration controller](../ugv_bot/src/ugv_bringup/ugv_bringup/exploration.py)
+   waits for a map captured after starting, resuming or settling at the end
+   of a leg. It verifies that wide, mapped floor still connects the rover
+   to its original start. It asks Nav2 for a `ComputePathToPose` plan
+   while stationary. Planning grants no drive authority. If no route
+   exists or the route fails inspection, another candidate can be tried
+   before moving. Previously reached areas are excluded from selection.
+3. Check the whole returned path, sampling at half-cell intervals. Trim it to
+   a short first section. Reject tight bends, backward approaches and legs
+   shorter than the greater of the minimum suggestion distance and twice
+   the profile's XY goal tolerance. Send that section to `FollowPath`.
+   Only the accepted controller may drive forward. Early commands are
+   dropped. There is no recovery behaviour tree, backup or spin in this mode.
+   Ordinary `G` steps retain `NavigateToPose` and the recovery handover below.
+4. Recheck the leg and route back as maps arrive. A lost route, stale
+   position or map, departure from the path, excessive heading change,
+   stalled motion, front or rear sensor stop or controller failure brakes
+   and pauses the run. Cancellation and
+   standstill must finish before any new movement. The exit check measures
+   grid connectivity. It cannot establish physical turning room, detect
+   every hazard or guarantee a future route home.
+
+The defaults live in `ugv_serial_bridge.ros__parameters.exploration` in
+[rover_params.yaml](../ugv_bot/src/ugv_bringup/config/rover_params.yaml).
+Rebuild and restart the Pi package after changes. The existing motor,
+one-sided pivot, battery, sonar and LiDAR limits still apply.
+
+| Setting | Default | Effect |
+|---|---:|---|
+| `frontier_min_length`, `frontier_min_distance` | 0.50 m, 0.60 m | Minimum boundary size and viewpoint separation in both modes |
+| `frontier_clearance`, `travel_clearance` | 0.30 m, 0.45 m | Known free floor on each side for manual hints and exploration respectively |
+| `max_leg`, `max_turn_deg` | 1.50 m, 45° | Cap planned travel and changes in direction over each leg |
+| `path_deviation` | 0.20 m | Limit departure from the path and mismatch at the planner endpoints |
+| `map_timeout_s`, `progress_timeout_s` | 8 s, 6 s | Stop on an old grid or failure to approach the endpoint by a grid cell |
+| `leg_timeout_s` | 20 s | Deadline for planning and a separate deadline for driving one leg |
+| `min_gain_m2`, `no_gain_limit` | 0.10 m², 3 legs | Pause after consecutive legs with little growth in known map area |
+| `max_legs` | 20 | End the run even if more frontiers remain |
+
+The Pi raises the exploration margin as needed to cover twice the profile
+radius or the radius plus path deviation, with 5 cm extra in either case.
+The margin rounds up to whole grid cells. A larger chassis may therefore
+leave fewer possible approaches. Completion also occurs when no qualifying
+boundaries remain. If boundaries exist but no approach passes, the Pi pauses.
 
 ### Nav2 recovery handover
 
@@ -322,11 +386,18 @@ python3 -B test/mission_nav2_smoke.py --handover
 python3 -B test/mission_nav2_smoke.py --recovery
 python3 -B test/mission_nav2_smoke.py --blocked-backup
 python3 -B test/mission_nav2_smoke.py
+python3 -B test/mission_nav2_smoke.py --explore
+python3 -B test/mission_nav2_smoke.py --explore-front
+python3 -B test/mission_nav2_smoke.py --explore-rear
+python3 -B test/mission_nav2_smoke.py --explore-link
+python3 -B test/mission_nav2_smoke.py --explore-exit
+python3 -B test/mission_nav2_smoke.py --explore-takeover
 ```
 
 The map test requires SLAM Toolbox. It simulates a room with the URDF
 laser mount, saves a graph, reloads it in both modes and checks the pose,
-map and transform after motion. Use a fresh disposable workspace for
+map and transform after motion. It also checks for fresh exploration
+grids at standstill in both mapping modes. Use a fresh disposable workspace for
 each run. The mission test uses a test action server and the real SSH relay over pipes.
 The Nav2 checks exercise a manual takeover, automatic recovery and a
 separate obstacle detour. `--recovery` adds a temporary obstacle to the local
@@ -335,6 +406,10 @@ by progress to the original goal without operator input. `--blocked-backup`
 adds a rear wall and checks that Nav2 can replan without reversing when
 the front clears. Drive checks record serial output in memory. They do not
 measure physical braking, tyre slip or the rover’s actual turning radius.
+
+The exploration scenarios check two successive legs, front and rear sensor stops,
+loss of supervision, a newly blocked exit and manual takeover with explicit
+resume. They require forward travel only and no behaviour-server motion.
 
 A separate stress test started the synthetic obstacle run near x = 0.15 m,
 y = −0.001 m and yaw = 0.01 rad. The simulated rover circled and exceeded

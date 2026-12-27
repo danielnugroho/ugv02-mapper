@@ -78,6 +78,23 @@ class LocalControls(unittest.TestCase):
         self.assertEqual(self.out[-1],'STOP')
         self.assertFalse(self.c.armed)
 
+    def test_frontiers_leave_manual_control_in_charge(self):
+        from test_frontiers import grid, HALL, MANUAL, POSE
+        w = self.w
+        w.live.accept('ros', dict(sent=time.time(), grid=grid(HALL), drive_state=MANUAL, pose=POSE))
+        self.arm()
+        with patch('live.Reader.tick'), patch.object(self.link, 'send') as mission:
+            QTest.keyPress(w, Qt.Key.Key_W)
+            w.tick()
+            w.repaint()
+            self.assertIn('frontiers', w.zones)
+            self.assertEqual(self.out, ['ARM', 'W', 'W'])
+            w.action('frontiers')
+            self.assertEqual(self.out[-1], 'IDLE')
+            self.assertTrue(self.c.armed)
+            self.assertFalse(w.live.show_frontiers)
+            mission.assert_not_called()
+
     def test_camera_updates_are_coalesced_and_preserve_controls(self):
         from live_ui import LiveView
         self.arm()

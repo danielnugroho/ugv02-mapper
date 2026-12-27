@@ -428,3 +428,26 @@ no previous ROS setup).
 - Verified with temporary maps that both modes reload renamed snapshots,
   stale requests cannot affect a replacement map, and unrelated files
   survive. Offscreen GUI tests cover cancellation and interrupted requests.
+
+### 2026-12-27 — Frontier preview for manual mapping
+
+- Added [frontiers and ranked viewpoints](operator_console.md#frontier-preview)
+  to both sizes of the live map in manual mapping sessions. The console
+  uses the existing telemetry. All driving and Nav2 behaviour is unchanged.
+- Moved grid analysis into one laptop process after an offscreen keyboard
+  test showed that a Python worker thread could delay manual input. Synthetic
+  maps cover narrower passages, disconnected areas, rotated origins and
+  stale updates. The operator confirmed the suggestions worked during a drive.
+
+### 2026-12-27 — Supervised frontier exploration
+
+- Moved frontier detection and ranking to one worker on the Pi. The laptop
+  displays matching results during manual mapping and supervised exploration.
+- Added [Explore](operator_console.md#supervised-exploration) to mission
+  control. The Pi checks short forward paths and a mapped route back to the
+  start. Exploration always requires supervision. Normal waypoint missions
+  retain their own radio, failure and recovery policies.
+- Tested with synthetic grids, the offscreen console and real Jazzy Nav2
+  servers in an isolated simulation. The first controller command can arrive
+  before path acceptance. The bridge discards that early command. Physical
+  verification of the onboard detector and autonomous motion remains open.

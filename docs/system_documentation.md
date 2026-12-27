@@ -643,6 +643,12 @@ throttling warnings are advisory. The terminal's 0.6 s key repeat timeout is
 independent. See [manual recovery](operator_console.md#recover-from-a-pause)
 and [ROS recovery](drive_controller.md#recover-from-a-stop).
 
+In mapping sessions the Pi [detects frontiers](drive_controller.md#supervised-frontier-exploration)
+and publishes display hints on `/ugv/frontiers`. Manual driving remains
+operator-controlled. After explicit [Explore](operator_console.md#supervised-exploration)
+confirmation, the supervisor checks Nav2 paths and follows short sections
+with continued operator supervision. A lost link pauses exploration.
+
 ---
 
 ## 12. Future Expansion
@@ -650,7 +656,7 @@ and [ROS recovery](drive_controller.md#recover-from-a-stop).
 See [roadmap.md](roadmap.md). Highlights: control and software updates from
 any workstation (in progress), recorded ESP32 firmware version and update
 path, power-system upgrade, RTK GNSS (`gps_link` placeholder in the URDF,
-second EKF + navsat_transform), frontier exploration, arc-backup recovery.
+second EKF + navsat_transform), arc-backup recovery.
 18 GPIO pins and SPI0 are free ([wiring_reference.md](wiring_reference.md) §7).
 
 ---

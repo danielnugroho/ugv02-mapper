@@ -66,9 +66,13 @@ Done when: `throttled=0x0` and 5 V rail ≥ 4.9 V through a 1 h Nav2 mission on 
 ## Goal E — Capability (from the v1.0 plans)
 
 - Rewrite `mission_executor` cleanly (Feb 2026 plan).
-- Autonomous mapping / frontier exploration.
+- Frontier exploration — [manual preview](operator_console.md#frontier-preview)
+  tested while driving. Milestone B adds [supervised exploration](operator_console.md#supervised-exploration)
+  on the Pi. Next, field-test the forward paths, open-space margins, pause
+  and takeover in a level area with an operator present.
 - Better recovery in narrow corridors (arc-backup instead of straight backup).
-- [Onboard arbitration](drive_controller.md) now stops on conflict. Explicit operator takeover of an autonomous mission remains future work.
+- [Onboard arbitration](drive_controller.md) stops on conflict and supports
+  [manual takeover](operator_console.md#switch-control-without-losing-the-map) during missions and exploration.
 - RTK GNSS: mount antenna above the LiDAR plane, enable `gps_link` in the URDF,
   second EKF (map frame) + `navsat_transform`.
 - v2 hardware build ([hardware_guide.md §7](hardware_guide.md#7-recommendations-for-a-more-mature-v2-build)).
