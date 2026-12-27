@@ -1,65 +1,61 @@
-# UGV02 Documentation — Start Here
+# UGV02 documentation
 
-Pick the row that matches what you are trying to do. Documents are listed in
-the order you will usually need them.
+[Project overview](../README.md) · [Daily commands](operator_console.md#start-a-session) · [Troubleshooting](operations.md#10-troubleshooting) · [Roadmap](roadmap.md)
 
-| I want to… | Read |
+For a working rover, begin with the **operator guide**. For a new build,
+set up the **Pi** and **workstation** separately. Each guide below owns
+one part of the system.
+
+## Operating the rover
+
+| Guide | Use it for |
 |---|---|
-| Choose a daily command for simulation, driving, viewing, status or shutdown | [Operator commands](operator_console.md#start-a-session) |
-| Understand the whole system as it is **today** | [system_documentation.md](system_documentation.md) |
-| Install the console, run the simulator, build the Python app or run its tests | [Console README](../laptop/ugv02-console/README.md) |
-| Understand the shared controller, switch between manual and ROS modes or diagnose a stop | [drive_controller.md](drive_controller.md) |
-| Adjust front sonar and front or rear LiDAR limits | [Stop distances](drive_controller.md#stop-distances) |
-| Find drive limits, timeouts, battery settings or laptop video thresholds | [Configuration and protection](drive_controller.md#configuration-and-protection) |
-| Drive with the Python GUI, recover from a pause or distinguish the 500 ms command and 1,000 ms video deadlines | [operator_console.md](operator_console.md) |
-| Rename or delete a saved SLAM map | [Manage maps before starting a session](operator_console.md#rename-or-delete-a-saved-map) |
-| See unexplored boundaries and suggested viewpoints while driving | [Frontier preview](operator_console.md#frontier-preview) |
-| Let the Pi explore and choose what happens on radio loss | [Frontier exploration](operator_console.md#frontier-exploration) · [Selection and limits](drive_controller.md#frontier-exploration) |
-| Investigate **Command timed out** bursts or change the rover's access point | [Laptop and Pi timing log](operator_console.md#manual-control-timing) · [Pi Wi-Fi setup, verification and rollback](operations.md#pi-wi-fi-and-command-timeouts) |
-| Check video lag, compare UDP and TCP or apply the Pi camera settings | [Camera indicators and stationary test](operator_console.md#camera-and-map) · [MediaMTX configuration](operations.md#camera-server-settings) |
-| Diagnose drifting LiDAR points and slow position corrections on long drives | [SLAM performance and logs](operator_console.md#slam-performance) · [Mapping parameters](system_documentation.md#6-slam) |
-| Print the daily commands, driving controls, mission handover and shutdown | [Driving reference (PDF)](UGV02-driving-reference.pdf) |
-| Drive the rover / run a session / map / send goals | [operations.md](operations.md) |
-| Set up a **new operator computer** (laptop, desktop) | [laptop_setup.md](laptop_setup.md) |
-| Update an operator computer's copy of the repo (`git pull`) | [laptop_setup.md § Updating the workstation repo](laptop_setup.md#7-updating-the-workstation-repo) |
-| Update the rover's software from a workstation | [operations.md § Updating the rover software](operations.md#7-updating-the-rover-software) |
-| Rebuild the rover **from a blank SD card** | [UGV02_SOP.md](UGV02_SOP.md), then [system_documentation.md § Rebuild](system_documentation.md#9-rebuild-procedure-from-scratch) |
-| Wire something / check a pin | [wiring_reference.md](wiring_reference.md) (authoritative) |
-| Understand the hardware, power and what to improve in a v2 build | [hardware_guide.md](hardware_guide.md) |
-| Tune a chassis, transfer a profile or restore UGV02 Original | [Hardware profiles](hardware_profiles.md) |
-| Calibrate odometry | [calibration_reference.md](calibration_reference.md) |
-| Take manual control, reposition and resume a mission without restarting SLAM | [Switch control](operator_console.md#switch-control-without-losing-the-map) |
-| Execute and supervise a mission with Nav2 | [Managed missions](operator_console.md#run-a-managed-mission) |
-| Create and simulate a mission, including radio loss | [Mission editor](operator_console.md#plan-and-test-a-mission) |
-| Write or run a mission file | [mission_executor_reference.md](mission_executor_reference.md) |
-| See what changed and why (lessons learned over time) | [development_history.md](development_history.md) |
-| See what's next | [roadmap.md](roadmap.md) |
-| Container details / Docker troubleshooting | [../ugv_bot/DOCKER_README.md](../ugv_bot/DOCKER_README.md) |
-| Work on this project with an AI assistant | [../CLAUDE.md](../CLAUDE.md) |
+| [Operator guide](operator_console.md) | [Manual control](operator_console.md#drive-and-stop), [pause recovery](operator_console.md#recover-from-a-pause), [maps](operator_console.md#choose-a-map), [Explore](operator_console.md#frontier-exploration), [managed missions](operator_console.md#run-a-managed-mission) and [saving](operator_console.md#save-and-finish) |
+| [Operations](operations.md) | [Power](operations.md#1-power-up), [terminal sessions](operations.md#standard-terminal-session), [map storage and backup](operations.md#4-mapping-slam), [Pi updates](operations.md#7-updating-the-rover-software) and [shutdown](operations.md#9-shut-down) |
+| [Mission files](mission_executor_reference.md) | [Command syntax](mission_executor_reference.md#command-reference), [examples](mission_executor_reference.md#mission-file-location) and the [terminal executor](mission_executor_reference.md#how-to-run) |
 
-## Status of each document
+## Setup and hardware
 
-| Document | Status |
+| Guide | Use it for |
 |---|---|
-| system_documentation.md | **Current** (v3.0, Nov 2026). Operator console addendum in §11, Dec 2026. |
-| UGV02_System_Documentation_v2.0.docx | Historical snapshot (Feb 2026). Superseded by system_documentation.md; kept for reference. |
-| UGV02_SOP.md | Rebuild SOP written Jan 2026. Still the step-by-step for OS/Docker setup; sections superseded by newer docs are flagged at the top of the file. |
-| wiring_reference.md | Current (rev 2.1). Authoritative for pins. |
-| operator_console.md, laptop_setup.md, operations.md, development_history.md | December 2026 updates cover video freshness, SLAM performance and Pi Wi-Fi scans. |
-| Console README and printable driving reference | Included with the source in December 2026. |
-| hardware_guide.md, roadmap.md | Nov 2026. |
-| calibration_reference.md, mission_executor_reference.md | December 2026 updates cover profile speeds, approach limits and calibration settings. |
-| ugv02_node_graph_v5.svg | Architecture diagram (Feb 2026). Still accurate for node/topic flow. |
+| [Workstation setup](laptop_setup.md) | [Console installation](laptop_setup.md#python-console-on-the-host), SSH, optional Jazzy terminal tools and [workstation updates](laptop_setup.md#7-updating-the-workstation-repo) |
+| [Pi rebuild procedure](UGV02_SOP.md) | Preserve the installation, prepare a replacement card, restore services and check the first launch |
+| [Container guide](../ugv_bot/DOCKER_README.md) | Mounts, [Docker build](../ugv_bot/DOCKER_README.md#build-and-verify), [backup and rollback](../ugv_bot/DOCKER_README.md#before-replacing-a-container) |
+| [Hardware](hardware_guide.md) | Parts, physical layout, power measurements and [individual component checks](hardware_guide.md#5-bring-up-and-test-procedure-per-component) |
+| [Wiring](wiring_reference.md) | Pi header pins, GPIO numbers, bus connections and supply voltages |
+| [Calibration](calibration_reference.md) | Measure encoder scale, run straight and square tests and interpret closure errors |
+| [Hardware profiles](hardware_profiles.md) | [Original settings](hardware_profiles.md#what-the-profile-controls), selecting a chassis, transfers and rollback |
 
-## Keeping the docs alive
+## Engineering and maintenance
 
-When something changes, update the matching document **in the same commit**
-and add a dated line to [development_history.md](development_history.md).
-Before committing documentation, check that all relative links resolve:
+| Guide | Use it for |
+|---|---|
+| [System architecture](system_documentation.md) | [Node diagram](ugv02_node_graph_v5.svg), data paths, frames, [SLAM](system_documentation.md#6-slam), Nav2 and [topics](system_documentation.md#8-ros-2-topic-reference) |
+| [Drive controller](drive_controller.md) | [Configuration](drive_controller.md#configuration-and-protection), [stop distances](drive_controller.md#stop-distances), [Explore decisions](drive_controller.md#frontier-exploration), command ownership and [tests](drive_controller.md#offline-checks) |
+| [Console development](../laptop/ugv02-console/README.md) | Simulator, telemetry, timing fields, video decoding, [packaging](../laptop/ugv02-console/README.md#build-the-single-file-app) and source files |
+| [Development history](development_history.md) | Dated changes, measurements and [field results](development_history.md#2026-12-28--clearance-recovery-and-standstill) |
+| [Roadmap](roadmap.md) | The shared task list, including [chassis odometry](roadmap.md#task-c--chassis-odometry), [automatic saving](roadmap.md#automatic-map-saving) and [field checks](roadmap.md#explore-validation) |
+| [Assistant instructions](../.claude/CLAUDE.md) | Maintainer workflow, deployment precautions and privacy |
 
-```bash
-cd <repo>
-for md in README.md CLAUDE.md docs/*.md laptop/ugv02-console/*.md ugv_bot/*.md; do d=$(dirname "$md")
-  grep -oE '\]\([^)#]+' "$md" | sed 's/^](//' | grep -vE '^(https?|mailto):' |
-  while read -r l; do [ -e "$d/$l" ] || echo "BROKEN $md -> $l"; done; done
-```
+## Common problems
+
+- **Command timed out** in periodic bursts. Compare the [control timing log](operator_console.md#manual-control-timing)
+  with the [Pi Wi-Fi scan diagnosis, fix and rollback](operations.md#pi-wi-fi-and-command-timeouts).
+- **Chassis stopped or the pose jumped.** Follow the [chassis interruption checks](operations.md#chassis-interruption).
+- **Video lags or scan points drift.** Check [camera timing](operator_console.md#check-camera-delay-while-parked),
+  [camera server settings](operations.md#camera-server-settings) and [SLAM performance](operator_console.md#slam-performance).
+- **A saved map needs a new name or removal.** Use the [map picker](operator_console.md#rename-or-delete-a-saved-map).
+
+## Printable references
+
+The [driving card (PDF)](UGV02-driving-reference.pdf) and
+[system overview (Word)](UGV02_System_Documentation.docx) are portable
+summaries. Use the linked Markdown guides for current procedures and settings.
+
+## Maintaining these guides
+
+Update the guide responsible for a procedure and link other pages to its
+heading. Record completed work and dated results in the history. Keep open
+tasks on the roadmap and private session notes outside Git. Refresh affected
+examples, diagrams, screenshots and print copies when behaviour changes.
+Check links, commands and settings against the same software revision.

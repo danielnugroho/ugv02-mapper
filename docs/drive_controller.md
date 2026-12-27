@@ -1,5 +1,7 @@
 # Rover drive and safety controller
 
+[Documentation index](README.md) · [Protection](#configuration-and-protection) · [Explore decisions](#frontier-exploration) · [Tests](#offline-checks)
+
 The Pi makes the final decision on every motor write. All supplied launches use
 the installed [serial bridge](../ugv_bot/src/ugv_bringup/ugv_bringup/serial_bridge.py)
 and [drive policy](../ugv_bot/src/ugv_bringup/ugv_bringup/drive_policy.py).
@@ -318,13 +320,16 @@ deadline or sensor checks. Starting and resuming always require a fresh link.
    remains but no eligible viewpoint remains, coverage is **incomplete**.
    In either case the supervisor sends the same `G 0 0`. The run finishes
    after successful return and standstill. The final status preserves the
-   coverage outcome. Returning home earns no viewpoint credit.
+   coverage outcome. Returning home earns no viewpoint credit. A new
+   candidate appearing in transit does not cancel the return. With no
+   initial candidate this can be the first goal. Nav2 may accept it at
+   rest inside the profile's goal tolerance (0.25 m on UGV02 Original).
 5. In either mode a protective stop, invalid map or pose during
    selection, unexpected cancellation or unavailable navigation pauses the
    run. The operator must resume explicitly. A paused return retries only
    `G 0 0`. A failed return stays paused for retry, manual takeover or abort.
 
-**Low clearance between goals.** If a nearby obstacle prevents the
+**Low clearance at startup or between goals.** If a nearby obstacle prevents the
 detector from finding a clear starting cell, it checks straight paths
 forward and back in map resolution steps, up to 0.50 m. It chooses the
 shortest usable move, preferring forward for a tie. The destination must
@@ -391,6 +396,21 @@ verified Nav2 servers in the same managed goal can transfer control this
 way. Terminal ROS sessions, manual driving and direct mission steps
 retain exclusive control.
 
+### Distinguish a handover from a pause
+
+The bridge treats a fresh, valid chassis sample as stopped when both
+absolute wheel speeds are below `standstill_speed` (0.01 m/s by default)
+and requires zero ramp output. The survey transition also waits for
+navigation to finish and the profile's settle interval (0.25 s on the
+original). A new input is needed after a stop. A **Paused** strip preserves
+the original cause first, followed by current conditions that prevent
+resumption. **Waiting for standstill** can therefore be a second message.
+Check the connection log and controller state before intervening.
+
+A chassis reset can corrupt odometry even when a subsequent sample reports
+zero. [Task C](roadmap.md#task-c--chassis-odometry) is open. Follow the
+[chassis checks](operations.md#chassis-interruption) after any interruption.
+
 ## Offline checks
 
 Run these from the repository root. The Python policy suite uses PyYAML and runs without ROS.
@@ -398,7 +418,8 @@ The GUI tests need PyQt6 and use an in-memory serial recorder. FFmpeg with
 libx264 enables the video checks.
 
 ```bash
-(cd ugv_bot/src/ugv_bringup && python3 -B -m unittest discover -s test -p 'test_drive*.py' -v)
+(cd ugv_bot/src/ugv_bringup && python3 -B -m unittest discover -s test -p 'test_[dmh]*.py' -v)
+python3 -B -m unittest laptop/test_ugvsession.py
 (cd laptop/ugv02-console && QT_QPA_PLATFORM=offscreen python3 -B -m unittest -v)
 ```
 
@@ -479,8 +500,7 @@ frontier end with `G 0 0` and a check of the coverage outcome.
 The Independent variants close the control socket during motion and
 reconnect only after completion or a protective stop.
 
-A separate stress test started the synthetic obstacle run near x = 0.15 m,
-y = −0.001 m and yaw = 0.01 rad. The simulated rover circled and exceeded
-the test time limit on both M3 and M3.5. The nominal motor model cannot
-predict physical turning behaviour. Check the planned route and the actual
-motion after repositioning. Take manual control again if progress is poor.
+The clearance variants exercise straight forward and reverse actions,
+an alternative direction and a rear protective stop. The nominal motor
+model cannot predict turning or stopping distance on a real floor. Compare
+with [the field results](development_history.md#2026-12-28--clearance-recovery-and-standstill).

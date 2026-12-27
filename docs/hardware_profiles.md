@@ -1,5 +1,7 @@
 # Hardware profiles
 
+[Documentation index](README.md) · [Select a profile](#use-a-profile-on-a-rover) · [Original settings](#what-the-profile-controls)
+
 Use **Hardware** to keep separate tuning for each differential-drive chassis.
 Each Pi has its own library and launch selection. The laptop has a separate
 simulation library. Installing the console or connecting to a rover never
@@ -32,7 +34,7 @@ separately. The built-in **UGV02 Original** is always read-only.
    for every command in that terminal, for example
    `export UGV_HOST=rover2.local`. Check the host shown beside **Hardware
    profiles**. Use `unset UGV_HOST` to return to the default.
-2. Finish or abort any mission before editing. Entering **Hardware** disarms
+2. Finish or abort any mission or Explore run before editing. Entering **Hardware** disarms
    manual drive. The tab is read-only during an active or paused mission,
    during a handover, or without a confirmed controller and library.
    `ugvsession live` only lets you inspect and export profiles.
@@ -67,16 +69,22 @@ obstacle protection and the robot description.
 | Missions | `D` uses the matching forward or reverse speed. Approach at most 0.10 m/s over the last 0.15 m, tolerance 0.03 m. `T` uses the normal arc, then 0.05 ± 0.03 m/s inside 90°, tolerance 1.5°. Settle 0.25 s, relative command limit 60 s. |
 | Chassis | Wheel separation 0.175 m, encoder scale 0.01003 m/count, circular radius 0.18 m for both Nav2 costmaps. Choose a radius that covers the complete chassis. |
 | Nav2 | `G` steering gain 2.0, cruise 0.30 m/s, minimum approach 0.15 m/s over 0.80 m, lookahead 3 s bounded to 0.25–1.50 m, goal tolerance 0.25 m. |
-| Protection | Read-only reference. The [onboard controller](drive_controller.md) retains the 500 ms command lease, sensor checks, directional stops, one-sided pivots and chassis battery cutoff. Pi voltage warnings remain advisory. Mission radio and failure policies stay with each mission. |
+| Protection | Read-only reference. The [onboard controller](drive_controller.md) retains the 500 ms command lease, sensor checks, directional stops, one-sided pivots and chassis battery cutoff. Pi voltage warnings remain advisory. Mission policies stay with each plan. Explore has a separate per-run radio choice. |
 
 The bridge treats the manual and `T` steering input as a wheel speed offset.
 For `G` it first converts yaw rate using wheel separation and steering gain.
-Each pass starts with the profile speeds. An `S` step sets a ceiling for
-subsequent `D` steps until the next `S` or the end of the pass. For example,
-with forward 0.25 and reverse 0.12 m/s, `S:0.20` gives 0.20 m/s forward
-and 0.12 m/s in reverse. The approach can only lower that speed. The
-preview, onboard supervisor and terminal executor use this same rule.
-`T` arcs and `G` navigation retain their own settings.
+See [mission speed ceilings](mission_executor_reference.md#command-reference)
+for how the editor and both executors apply `S` to straight drives.
+
+## Explore and the active profile
+
+Explore uses the running Nav2 settings for each viewpoint and for the map
+origin. Standalone clearance
+moves use the lower of the slow drive speed and the limit for the requested
+direction (0.10 m/s on the original). The separate Nav2 recovery tree inside
+a `G` requests backups at 0.15 m/s. The profile radius also contributes to
+[viewpoint clearance](drive_controller.md#frontier-exploration). Viewpoint spacing and [stop distances](drive_controller.md#stop-distances)
+are shared rover settings outside the profile.
 
 ## Storage and launch behaviour
 

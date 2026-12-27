@@ -1,17 +1,17 @@
 # UGV02 Operations Runbook
 
-Day-to-day use: power up, run a session, drive, map, navigate, run missions,
-update the software, shut down, and fix the common problems. Assumes a
-workstation set up per [laptop_setup.md](laptop_setup.md).
+[Documentation index](README.md) · [Terminal sessions](#standard-terminal-session) · [Pi updates](#7-updating-the-rover-software) · [Wi-Fi](#pi-wi-fi-and-command-timeouts) · [Troubleshooting](#10-troubleshooting)
 
----
+Use this guide for power, terminal tools, map storage, updates and faults.
+Start with [workstation setup](laptop_setup.md). For normal driving,
+mapping and missions use the [operator guide](operator_console.md).
 
 ## 1. Power up
 
-1. Check both packs are charged (chassis ≈ 12.3 V when full). For long
-   SLAM/Nav2 sessions, power the Pi from a 5 V / 5 A USB-C supply
-   ([hardware_guide.md §3.1](hardware_guide.md#31-measurements-2026-11-29)).
-2. First test after any change or a long break: **tracks off the ground**.
+1. Check both packs. Battery percentages are estimates. Review the
+   [measured Pi power limits](hardware_guide.md#31-measurements-2026-11-29)
+   before a long survey.
+2. After a change or a long break, start with the [tracks off the ground](operator_console.md#first-manual-drive).
 3. Switch on the Pi (brain pack), then the chassis.
 4. Wait about a minute for the Pi to boot. `ugvsession drive` includes the pre-flight check.
 
@@ -19,123 +19,85 @@ workstation set up per [laptop_setup.md](laptop_setup.md).
 
 ### Python operator console
 
-Follow the [console setup](laptop_setup.md#python-console-on-the-host)
-and [operator guide](operator_console.md). Keep the [printable reference](UGV02-driving-reference.pdf) handy.
-
-| Workstation command | What it does |
-|---|---|
-| `ugvsession sim` | Practise offline and test plans in **Missions**. No rover required. |
-| `ugvsession drive` | Run pre-flight and open one console for driving, mapping and missions. |
-| `ugvsession live` | Watch an existing session with read-only video and telemetry. |
-| `ugvsession status` | Read rover health and launch state without starting the container. |
-| `ugvsession stop` | Stop the shared ROS launch for everyone. Save the map first. The Pi stays on. |
-
-Select **Missions** in the simulator to [test plans](operator_console.md#plan-and-test-a-mission).
-In `ugvsession drive`, select **Missions** and then **Mission control** for
-[onboard execution](operator_console.md#run-a-managed-mission).
-[Switch between manual and mission control](operator_console.md#switch-control-without-losing-the-map)
-without stopping SLAM. A separate terminal launch is required
-for terminal Nav2 goals and missions. Park and save any required map before
-`ugvsession stop` when changing launches. Avoid running a second teleop.
+Choose a [console command](operator_console.md#start-a-session).
+A shared GUI launch handles manual driving, [managed missions](operator_console.md#run-a-managed-mission)
+and [Explore](operator_console.md#frontier-exploration). Use [control handover](operator_console.md#switch-control-without-losing-the-map)
+to keep the same SLAM session. **An Independent run can continue after
+disconnection.** Check for a running plan before changing launches.
 
 ### Standard terminal session
 
 ```bash
 ugvsession            # SLAM + Nav2 (ugv_slam_launch.py)  — terminal tools
-ugvsession core       # drivers + safety only (ugv_core_lidar.launch.py)
+ugvsession core       # drivers, safety, IMU and camera, without EKF/SLAM/Nav2
 ```
 
 The pre-flight starts the container if needed and warns about missing
 `/dev/rplidar`, missing `/dev/gpiochip4`, Pi under-voltage, or a launch that
 is already running, and kills camera processes left over from a launch that
-did not stop cleanly (see Troubleshooting). Then it opens:
+did not stop cleanly. See [troubleshooting](#10-troubleshooting) and
+[compatibility commands](laptop_setup.md#compatibility-and-terminal-tools).
 
-| Window | Use it for |
-|---|---|
-| UGV02 rover launch | Live log of all rover nodes. **Ctrl+C here stops the rover stack.** |
-| UGV02 rover health | Power/throttling, 5 V rail, temperature, WiFi signal, clock sync, disk |
-| UGV02 dashboard | Batteries, sensor distances, SLAM/odom position |
-| UGV02 goals & missions | Shell inside `ugv_brain` with a cheat sheet |
-| UGV02 teleop (laptop) | Driving (keep it focused) |
-| RViz | Map, costmaps, scan, plan; 2D Goal Pose |
-| Browser | Camera, `http://ugv02.local:8889/cam` |
+| Window | Runs on | What it is |
+|---|---|---|
+| UGV02 rover launch | rover container | `ros2 launch` output; Ctrl+C here stops all rover nodes |
+| UGV02 rover health | rover host | `utilities/rover_health.sh` every 2 s: under-voltage/throttling, 5 V rail, temp, WiFi signal, clock sync, disk, running launch |
+| UGV02 dashboard | rover container | `ugv_dashboard` curses telemetry (batteries, sensors, position) |
+| UGV02 goals & missions | rover container | shell with a cheat sheet: Nav2 `send_goal`, `mission_executor`, lifecycle checks, `savemap` |
+| UGV02 teleop (laptop) | laptop (`ugv-dev`) | `wasd_teleop`; keep it focused while driving |
+| RViz | laptop (`ugv-dev`) | `laptop/ugv02_nav.rviz` (SLAM) or `laptop/ugv02.rviz` (core) |
+| Camera | laptop browser | `http://ugv02.local:8889/cam` |
+| htop / power log | rover host | only with `--htop` / `--power-log` |
 
-Options: `--no-teleop --no-rviz --no-camera --no-goals --no-dashboard
+If a launch is already running on the rover, the launch window follows its log
+without starting another. Before switching between a console launch,
+terminal SLAM and core, end any run, disarm, [save the map](#4-mapping-slam)
+and confirm standstill. Use `ugvsession stop` once everyone is finished.
+
+Optional flags include `--no-teleop --no-rviz --no-camera --no-goals --no-dashboard
 --no-health --htop --power-log` (`ugvsession --help`).
 
-Manual equivalent (if the launcher is unavailable):
+If the launcher is unavailable, use a Pi shell for the container. After
+checking that no launch is running, start the terminal stack in one window.
+Run the dashboard in a second Pi shell. Source the Jazzy environment on the
+workstation for RViz. Keep teleop closed when sending goals.
 
 ```bash
-ssh -t <user>@ugv02.local 'cd ~/ugv02-mapper/ugv_bot && docker compose up -d'
-ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic 'ros2 launch ugv_bringup ugv_slam_launch.py'
-distrobox enter ugv-dev -- bash -ic 'rviz2 -d ~/Dev/UGV02/laptop/ugv02_nav.rviz'   # RViz (SLAM layout)
-distrobox enter ugv-dev -- bash -ic ugvdrive      # teleop
-ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic 'ros2 run ugv_bringup ugv_dashboard'
+# Pi host, window 1
+cd ~/ugv02-mapper/ugv_bot
+docker compose up -d
+docker exec -it ugv_brain bash -ic 'ros2 launch ugv_bringup ugv_slam_launch.py'
+
+# Pi host, window 2
+docker exec -it ugv_brain bash -ic 'ros2 run ugv_bringup ugv_dashboard'
+
+# Workstation after terminal setup
+distrobox enter ugv-dev -- bash -ic ugvrviznav
 ```
 
 ## 3. Drive (teleop)
 
-### GUI controls
-
-On **Monitor**, click **Arm drive**. Hold one key from the table below or
-drag the stick. Releasing the control requests zero and preserves the stock
-deceleration ramp. The red **Stop motion** button stops and keeps the drive
-armed. **Space** or **Esc** stops and disarms.
-
-- **Armed · paused** means release the old control, wait for **Drive armed**
-  and give a fresh input. A 500 ms command timeout pauses motion. It does
-  not require another click on **Arm drive**.
-- **Drive locked** requires arming again after a window change, opening
-  **Missions**, **Sensors** or **Session**, a directional obstruction, or **Space** or **Esc**.
-  New sessions start locked.
-
-See [drive and stop](operator_console.md#drive-and-stop) for the tuned
-commands, directional checks and the right-side antenna return.
-
 ### Terminal controls
 
-| Key (hold) | Motion |
-|---|---|
-| W / S | Forward / backward, 0.3 m/s |
-| A / D | Arc left / right (0.15 m/s + 0.10 rad/s) |
-| Q / E | One-sided pivot left / right, ±0.25 rad/s (inner track stopped) |
-| *release* | Stop (dead-man: no key for 0.6 s → zero velocity) |
-| Ctrl+C | Quit teleop |
+Use one velocity source. Keep the teleop terminal focused and hold the
+[same six direction keys as the GUI](operator_console.md#drive-and-stop).
+The terminal waits up to 0.6 s for a repeat before requesting zero. Allow
+room for the wheels to slow down. The [directional stops](drive_controller.md#stop-distances)
+remain active.
 
-There is **no** quit-on-Q or stop-on-Space in teleop (older docs were wrong).
-The default [stop distances](drive_controller.md#stop-distances) are below
-30 cm for front LiDAR, below 15 cm for rear LiDAR and at or below 15 cm
-for either front sonar. Motion ramps up and down. Use **only one teleop at
-a time** and close it before starting a mission or Nav2 goal.
+**Q pivots left. Ctrl+C exits teleop.** Space is a GUI stop key. Quit
+teleop and check standstill before starting a mission or sending a Nav2
+goal. For the console's lock, pause and stop controls, see
+[manual recovery](operator_console.md#recover-from-a-pause).
 
 ## 4. Mapping (SLAM)
 
-With `ugvsession drive`, [choose a map](operator_console.md#choose-a-map)
-at startup. Use **New map** for a survey, **Continue mapping** to extend a
-saved map or **Localisation only** to navigate against a saved map. For
-either saved mode, select the starting position and heading in the GUI.
-Check **Monitor** for agreement between the live scan and the walls. Allow about
-three seconds for a fresh occupancy grid after mapping new space. The
-live LiDAR overlay and position can update between grid rebuilds.
-If the points move away from existing walls, check the
-[SLAM timing and queue indicators](operator_console.md#slam-performance).
-Before saving, park and wait for any backlog to drain and for a new grid
-to appear. Use [Session → Save map](operator_console.md#save-and-finish)
-and check the connection log for success before stopping the launch.
+### GUI snapshots
 
-Both mapping modes provide [frontier hints](operator_console.md#frontier-preview)
-in manual control. With the matching Pi and console installed, use
-**Mission control → Explore** for [frontier exploration](operator_console.md#frontier-exploration).
-One confirmation covers successive ordinary `G` goals, alternative
-viewpoints and an automatic return to the map origin (`G 0 0`), even
-with incomplete coverage. Confirm where the origin lies before starting.
-Nav2 recovery can request repeated 50 cm backups. Keep the rover and
-the area behind it in sight even between goals. **Supervised** (default)
-pauses on link loss. **Independent** can continue mapping and returning
-with the console disconnected. You can only send **Pause** or **Abort**
-while connected. Rejoin with `ugvsession drive`. If the return fails,
-inspect the route before choosing **Retry return** or manual control.
-The map stays open for inspection and saving.
+[Choose a map](operator_console.md#choose-a-map) before the survey.
+After manual mapping or [Explore](operator_console.md#frontier-exploration),
+[save explicitly](operator_console.md#save-and-finish) before stopping SLAM.
+An automatic return to map origin leaves the map open and unsaved.
 
 The console saves each version in its own directory under
 `/root/ros2_ws/src/.ugv02-maps/` in `ugv_brain`. The Pi stores that directory
@@ -153,8 +115,9 @@ It checks the previewed folder's identity, the five filenames and the
 manifest checksums before changing the directory. Extra files or symlinks
 prevent the operation. Renaming never replaces an existing directory.
 
-For a **terminal session**, the existing shell aliases still save separate
-exports under `/root/ros2_ws/maps/`. These files are local to the container
+### Terminal exports
+
+The terminal aliases save separate exports under `/root/ros2_ws/maps/`. These files are local to the container
 and do not appear in the GUI map list.
 
 1. Start `ugvsession` (SLAM mode). In RViz the map grows as you drive.
@@ -164,18 +127,20 @@ and do not appear in the GUI map list.
    savemap        # /root/ros2_ws/maps/ugv02_map.pgm + .yaml
    savegraph      # SLAM Toolbox pose graph (for continuing later)
    ```
-4. Copy the files out of the container — they are lost if the container is
-   recreated:
+4. On the workstation, copy the exports out before recreating the container.
+   Use the [SSH settings](laptop_setup.md#0-repository-and-ssh-access)
+   for this rover.
    ```bash
-   ssh <user>@ugv02.local 'mkdir -p ~/maps && docker cp ugv_brain:/root/ros2_ws/maps/. ~/maps/'
-   scp -r <user>@ugv02.local:maps ./maps-$(date +%F)     # to the workstation
+   target="${UGV_USER:-$USER}@${UGV_HOST:-ugv02.local}"
+   ssh "$target" 'mkdir -p ~/maps && docker cp ugv_brain:/root/ros2_ws/maps/. ~/maps/'
+   scp -r "$target:maps" "./maps-$(date +%F)"
    ```
 
 ## 5. Navigate (Nav2)
 
-For §§5 and 6, use the standard launch with `ugvsession --no-teleop`.
-The [rover controller](drive_controller.md) in manual mode inhibits motion from Nav2, missions and other ROS drive publishers. Seeing a Nav2 node in **Session** only confirms its
-presence.
+Use `ugvsession --no-teleop` with [ROS control](drive_controller.md#choose-a-starting-mode).
+A running Nav2 node alone does not grant drive control. Verify localisation,
+the target and the full path before sending a goal.
 
 - RViz: select **2D Goal Pose**, click the target on the map and drag to set
   the heading. Watch the green global plan and the yellow lookahead point.
@@ -185,48 +150,52 @@ presence.
     "{pose: {header: {frame_id: 'map'}, pose: {position: {x: 1.0, y: 0.0}, orientation: {w: 1.0}}}}"
   ```
 - Health check: `ros2 lifecycle get /bt_navigator` → `active [3]`.
-- Recovery is Wait / BackUp 0.5 m / clear costmaps — never Spin (brownout).
-  Narrow corridors can still get it stuck; drive out with teleop.
+- The [behaviour tree](../ugv_bot/src/ugv_bringup/config/ugv02_nav_to_pose.xml)
+  can request 0.50 m backups, clear costmaps, wait and replan. It omits
+  Spin. Cancel the active goal and verify standstill before teleop.
 
 ## 6. Missions
 
-```bash
-ros2 run ugv_bringup mission_executor --ros-args \
-  -p mission_file:=/root/ros2_ws/src/ugv_bringup/missions/nav2_test.txt
-pkill -f mission_executor        # from another shell
-```
-
-Abort keys in the mission window: Space, Esc, Q, Ctrl+C. File format and the
-calibration sequence: [mission_executor_reference.md](mission_executor_reference.md).
-Odometry calibration: [calibration_reference.md](calibration_reference.md).
+For a GUI launch, use [managed missions](operator_console.md#run-a-managed-mission).
+For a ROS launch, follow the [terminal prerequisites, command and abort keys](mission_executor_reference.md#how-to-run).
+The terminal executor ignores GUI policy comments. Check every target
+against the current map, including the [example missions](mission_executor_reference.md#mission-file-location).
+Run [odometry calibration](calibration_reference.md) separately.
 
 ## 7. Updating the rover software
 
-The rover runs the code in `~/ugv02-mapper` (a pull-only clone of GitHub);
-the container mounts `ugv_bot/src` from there.
+Documentation-only edits need no Pi rebuild. For onboard changes, test the
+workstation checkout, review the diff for private data and publish the
+intended commit when authorised. Use matching Pi and console builds for
+protocol 4. Each [workstation updates separately](laptop_setup.md#7-updating-the-workstation-repo).
 
-```bash
-# 1. On a workstation: edit, test, commit, push
-git push
+1. Check `ugvsession status` and coordinate with other operators. End any
+   running or paused mission or Explore run, disarm, verify standstill,
+   save the map and close the console. An Independent run may still be
+   moving with the GUI closed.
+2. If a launch is running, use `ugvsession stop` and verify `launch: none`
+   with `ugvsession status`. The container can remain up. Confirm that
+   the Pi checkout is clean and compare the target commit with GitHub.
+3. For package, launch or parameter changes, run the following from the
+   workstation. Substitute the configured SSH target if needed.
 
-# 2. On the rover: pull and rebuild
-ssh <user>@ugv02.local 'cd ~/ugv02-mapper && git pull --ff-only'
-ssh -t <user>@ugv02.local docker exec -it ugv_brain bash -ic rebuild
+   ```bash
+   ssh ugv02.local 'cd ~/ugv02-mapper && git status -sb && git rev-parse HEAD'
+   # Continue only with a clean checkout on main.
+   ssh ugv02.local 'cd ~/ugv02-mapper && git pull --ff-only && git rev-parse HEAD'
+   ssh ugv02.local 'cd ~/ugv02-mapper/ugv_bot && docker compose up -d'
+   ssh ugv02.local 'docker exec ugv_brain bash -lc "source /opt/ros/jazzy/setup.bash && cd /root/ros2_ws && colcon build"'
+   ssh ugv02.local 'docker exec ugv_brain bash -lc "source /root/ros2_ws/install/setup.bash && ros2 pkg prefix ugv_bringup"'
+   ```
 
-# 3. Restart the stack
-ugvsession stop
-# Run ugvsession drive for manual driving or ugvsession for terminals.
-```
+4. Verify the expected commit and successful build. Leave the launch
+   stopped until the operator starts `ugvsession drive`. Check the running
+   profile, map alignment, fresh sensors and drive lock before motion.
 
-- Changes confined to the laptop launcher, console or guides only require a workstation update.
-- Rover Python, launch or configuration changes require a pull and rebuild.
-- `Dockerfile` changes (new apt/pip packages): on the rover
-  `cd ~/ugv02-mapper/ugv_bot && docker compose build && docker compose up -d`
-  (recreates the container — copy out maps first), then `rebuild`.
-- Rover host scripts in `utilities/` take effect after `git pull`.
-- Other operator computers pull separately:
-  [laptop_setup.md § Updating the workstation repo](laptop_setup.md#7-updating-the-workstation-repo).
-- ESP32 firmware: not managed yet, see [roadmap.md](roadmap.md).
+For image dependencies or changed mounts, follow the
+[container procedure](../ugv_bot/DOCKER_README.md) first. Back up terminal
+exports before any container recreation. Host utilities update with the
+checkout. Deployed camera files have a separate path below.
 
 ### Camera server settings
 
@@ -401,20 +370,36 @@ Any workstation on the LAN with the setup from
    [Save any required map](operator_console.md#save-and-finish) and close the window. In the terminal workflow, quit teleop
    with Ctrl+C and close RViz.
 2. When all operators have finished, run `ugvsession stop`. Confirm that `ugvsession status` shows `launch: none`.
-3. Run `ssh -t ugv02.local sudo poweroff` from the laptop. If your rover username differs, use `ssh -t <user>@ugv02.local sudo poweroff`. Wait for the Pi to halt (about 15 seconds).
+3. Run `ssh -t ugv02.local sudo poweroff` from the laptop. If your rover username differs, use `ssh -t USER@ugv02.local sudo poweroff`. Wait for the Pi to halt (about 15 seconds).
 4. Switch off the chassis, then the brain pack.
-5. Timed wake instead of poweroff: `piwake 3600` (shuts down and wakes after 1 h via the RTC; defined in the container's `.bashrc`, host setup in [UGV02_SOP.md](UGV02_SOP.md) §6.2).
 
 ## 10. Troubleshooting
+
+### Chassis interruption
+
+A responsive Pi does not prove that the chassis is powered or the pose is
+valid. If wheel feedback disappears, **Waiting for chassis** appears, or
+the pose jumps, stop the run and verify physical standstill. Keep clear
+of the tracks and isolate motor power if necessary. Avoid issuing another
+goal, retrying home or saving over a known-good map.
+
+Inspect the original pause in **Session → Connection log**, the wheel
+readings and the map. After restoring power, verify fresh chassis packets,
+stopped wheels, both safety feeds and scan alignment. Discontinuous counters
+can corrupt odometry and the map. If the pose or grid jumped, end the run
+and start a new map or relocalise on a known-good snapshot before driving.
+[Task C](roadmap.md#task-c--chassis-odometry) remains open.
+
+### Other symptoms
 
 | Symptom | Cause / fix |
 |---|---|
 | `ugvsession drive` pre-flight reports rover unreachable | Rover off, not on WiFi, or `ugv02.local` (mDNS) not resolving — try its IP from the router |
 | No rover topics on the workstation | Launch not running; `echo $ROS_DOMAIN_ID` must be 0; ufw rule missing; `ros2 daemon stop` and retry |
-| `virtual_bumper` dies: "can not open gpiochip" | `/dev/gpiochip4` alias gone (unscoped udevadm trigger). `ssh -t <user>@ugv02.local 'sudo udevadm trigger --action=add --subsystem-match=gpio'` or reboot, then relaunch |
-| `/dev/rplidar` missing, container won't start | Replug LiDAR, or `sudo udevadm trigger --action=add --subsystem-match=tty` (never bare) |
+| `virtual_bumper` reports "can not open gpiochip" | Check the [Pi GPIO alias and recovery procedure](../ugv_bot/DOCKER_README.md#troubleshooting) before relaunching. |
+| `/dev/rplidar` missing, container won't start | Check the USB connection and follow the [LiDAR device rule procedure](UGV02_SOP.md#3-install-docker-and-the-project). |
 | Ultrasonics stuck at 2.0/4.0 m | Blinka/gpiozero conflict ([system_documentation §10.1](system_documentation.md#101-blinka-vs-gpiozero-gpio-conflict)) or wiring |
-| Health window shows UNDER-VOLTAGE NOW | Brain pack can't supply full load; plug in a 5 V/5 A supply, charge, or stop Nav2 |
+| Health window shows UNDER-VOLTAGE NOW | Park and inspect [the Pi supply under load](hardware_guide.md#31-measurements-2026-11-29). Check chassis power separately. |
 | GUI shows **Command timed out** | Stay on **Monitor**, release and wait for **Drive armed**. Give a fresh input. For recurring bursts, check [Pi Wi-Fi scans](#pi-wi-fi-and-command-timeouts) and the [recovery guide](operator_console.md#recover-from-a-pause). Opening **Session** to read the log disarms the drive. |
 | GUI reports **No shared console socket** or missing relay | Check the launch mode. Update the rover package and the GUI together. Save the map before stopping any launch. |
 | ROS drive paused or **Other velocity source** | Inspect `/safety/drive_state`, stop competing publishers and follow the [recovery procedure](drive_controller.md#recover-from-a-stop). |

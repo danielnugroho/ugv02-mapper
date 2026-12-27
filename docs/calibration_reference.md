@@ -1,5 +1,7 @@
 # UGV02 Calibration Test Tools — Quick Reference
 
+[Documentation index](README.md) · [Distance test](#straight_test--distance-calibration) · [Closure test](#square_test--traverse-closure-test)
+
 For a different chassis, save the measured wheel separation and encoder scale
 in a [hardware profile](hardware_profiles.md). The standalone EKF launch
 reads the selected profile at startup. Verify it matches the test chassis
@@ -12,7 +14,11 @@ controller rate, 20 Hz by default.
 
 Two ROS 2 nodes for calibrating and validating the rover's odometry system. Both use closed-loop feedback from the EKF (or raw odometry) to drive precise distances and headings, then report the results for comparison with physical measurements.
 
-Both tools require the EKF launch to be running first:
+Run one tool at a time inside `ugv_brain` with keyboard teleop closed,
+the full path clear and no other drive source. Each example below starts a
+physical test. For the default filtered odometry, start this launch in
+a separate shell first. With `use_ekf:=false` the tool reads `/odom`
+directly. The bridge and live safety nodes must still be running.
 
 ```bash
 ros2 launch ugv_bringup ugv_ekf_launch.py
@@ -67,7 +73,7 @@ new_dist_scale = current_dist_scale × (actual_distance / reported_distance)
 
 ## square_test — Traverse Closure Test
 
-Drives the rover in a square pattern (4 straight segments + 4 arc turns) and measures how accurately it returns to the starting position. Uses arc turns matching the WASD teleop settings to avoid motor brownout.
+Drives the rover in a square pattern (4 straight segments + 4 arc turns) and measures how accurately it returns to the starting position. Uses forward arcs matching the running profile. Monitor both packs during tests.
 
 ### Basic Usage
 
@@ -81,7 +87,7 @@ ros2 run ugv_bringup square_test --ros-args -p turn_direction:=right
 # Bigger square
 ros2 run ugv_bringup square_test --ros-args -p side_length:=2.0
 
-# Adjust turning radius
+# Adjust the nominal radius used to calculate straight segments
 ros2 run ugv_bringup square_test --ros-args -p turn_radius:=0.35
 
 # Raw odometry (no EKF)
@@ -103,40 +109,33 @@ ros2 run ugv_bringup square_test --ros-args -p turn_direction:=right -p side_len
 | `turn_radius` | 0.4 | Arc turning radius (meters) |
 | `use_ekf` | true | Use EKF filtered or raw wheel odometry |
 
-### Geometry Note
+### Geometry and interpretation
 
-The path is a rounded square. Each side = straight segment + arc. The straight segment length is automatically calculated as `side_length - turn_radius`. With defaults (1.0m side, 0.4m radius), each straight run is 0.60m. The `side_length` must be greater than `turn_radius`.
+`square_test` computes each straight segment as `side_length - turn_radius`.
+Defaults give 0.60 m. The side must exceed the nominal radius. Changing
+this geometric allowance does not set a physical steering radius. Actual
+turns depend on the arc inputs, wheel response and traction. A mission
+file with four `D:1.0` commands travels 1 m on each straight instead.
 
-### Interpreting Results
+Measure the settled offset and angle against floor marks after each loop.
+The tool also reports an odometry-based closure ratio, 1:N. A higher N
+means less estimated displacement for that path. Compare repeated runs in
+both directions at the same speed and load. Heading or closure errors may
+involve slip, wheel geometry, the surface or sensor fusion. Do not infer
+a motor fault or change wheel separation from one closure result.
 
-| Closure Error | Rating | Action |
-|---------------|--------|--------|
-| < 5 cm | Excellent | Calibration is solid |
-| 5–15 cm | Acceptable | Tune `wheel_base`, `dist_scale`, EKF covariances |
-| > 15 cm | Poor | Check `dist_scale`, `wheel_base`, IMU interference, wheel slip |
-
-**Closure ratio** is reported as 1:N (surveying convention). Higher N is better.
-
-**Heading drift** after 360° total turning indicates `wheel_base` calibration error. Correction:
-
-```
-new_wheel_base = current_wheel_base × (360 + heading_error_degrees) / 360
-```
-
-**Left vs right asymmetry**: if left turns give much better closure than right turns (or vice versa), the motors have unequal strength — a hardware characteristic.
-
----
+Repeat the distance check in both directions. Apply a measured change
+to a copy of the hardware profile, select it for next launch, restart
+and verify **Running** before comparing results. Discard trials affected
+by a [chassis interruption](operations.md#chassis-interruption).
 
 ## Source and Rebuilding
 
 Both tools live in `ugv_bot/src/ugv_bringup/ugv_bringup/` (`straight_test.py`,
 `square_test.py`) and are registered as console scripts in `setup.py`.
-Default speeds come from `utils/constants.py`.
+Onboard defaults come from the running hardware profile via
+`utils/constants.py`. Original values are shown above. A profile change
+requires a fresh launch. A modified script also requires a build.
 
-After modifying the scripts, rebuild inside the container:
-
-```bash
-cd /root/ros2_ws
-colcon build --packages-select ugv_bringup
-source install/setup.bash
-```
+For script changes follow the [Pi update and rebuild procedure](operations.md#7-updating-the-rover-software).
+After validating distance and heading, compare the [example mission closures](mission_executor_reference.md#calibration-sequence).

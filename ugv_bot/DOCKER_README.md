@@ -1,218 +1,106 @@
-# UGV02 Docker Container - Rebuild Guide
+# UGV02 rover container
 
-## What's Included in This Container
+[Documentation index](../docs/README.md) · [Build](#build-and-verify) · [Rollback](#before-replacing-a-container) · [Troubleshooting](#troubleshooting)
 
-The Dockerfile creates a fully self-contained environment with:
+Run these commands on the Pi host unless a step names a container shell.
+For an empty system follow [the Pi rebuild guide](../docs/UGV02_SOP.md)
+first. For a source-only update follow [the deployment steps](../docs/operations.md#7-updating-the-rover-software).
+No ROS launch runs during a build.
 
-| Component | Purpose |
-|-----------|---------|
-| ROS 2 Jazzy | Robot Operating System framework |
-| sllidar_ros2 | Pre-compiled RPLidar C1 driver |
-| python3-serial | ESP32 communication |
-| python3-gpiozero | GPIO for ultrasonic sensors |
-| python3-smbus | I2C for battery monitor (INA219) |
-| tf2-ros | Transform broadcasting |
-| Build tools | cmake, git, gcc (for future packages) |
+## What persists
 
-## Files Overview
+| Location | Purpose and lifetime |
+|---|---|
+| [Dockerfile](Dockerfile) | Builds `ugv_bot:latest` from `ros:jazzy-ros-base` with Nav2, SLAM Toolbox, robot_localization, device libraries and the compiled Slamtec driver. |
+| [docker-compose.yaml](docker-compose.yaml) | Starts `ugv_brain` with host networking, privileged device access and an idle process. No automatic restart or motion. |
+| `./src` on the Pi → `/root/ros2_ws/src` | Source for `ugv_bringup`, optional local `sllidar_ros2`, private GUI snapshots in `.ugv02-maps` and profiles in `.ugv02-profiles`. Persists across container recreation. |
+| `~/videolink/mediamtx` and `mediamtx.yml` | Separate host files mounted individually under `/root`. Check the absolute host paths before startup. Pulling the repository does not update deployed camera files. |
+| `/root/ros2_ws/{build,install,log,maps}` | Container-local. Rebuild the package after recreation. Copy terminal map exports out before replacing the container. |
 
-```
-├── Dockerfile           # Container build instructions
-├── docker-compose.yaml  # Container runtime configuration
-├── 99-rplidar.rules     # udev rule for LiDAR (install on Pi host)
-└── src/                 # Your ROS 2 packages (mounted, not copied)
-    └── ugv_bringup/
-        ├── serial_bridge.py
-        ├── wasd_teleop.py
-        ├── ugv_dashboard.py
-        ├── laser_safety.py
-        └── ...
-```
+The source mount covers the image's driver source. Its compiled driver
+remains available under `install`. If the Pi also has a separate driver clone
+under `src/sllidar_ros2`, a full build sees both packages. Record that
+clone's revision separately. Keep private files out of Git.
 
-## Fresh Install / Rebuild Instructions
+## Build and verify
 
-### Step 1: Install udev Rule (Pi Host - One Time Only)
+Check the UART, LiDAR, GPIO alias, video files and paths from the
+[host setup](../docs/UGV02_SOP.md#3-install-docker-and-the-project). On an
+existing installation first follow [the preservation steps](#before-replacing-a-container).
+Run from the checkout on the Pi.
 
 ```bash
-# On Raspberry Pi (not in Docker)
-sudo cp 99-rplidar.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules
-sudo udevadm trigger --action=add --subsystem-match=tty
-
-# Verify (with LiDAR plugged in)
-ls -la /dev/rplidar
-# Should show: /dev/rplidar -> ttyUSB0
-```
-
-### Step 2: Stop Existing Container (If Running)
-
-```bash
-cd ~/ugv02-mapper/ugv_bot  # the git clone on the rover
-docker compose down
-```
-
-### Step 3: Build Fresh Container
-
-```bash
-# Full rebuild (recommended for fresh start)
-docker compose build --no-cache
-
-# This will take 5-10 minutes as it:
-#   1. Pulls ros:jazzy-ros-base
-#   2. Installs all apt packages
-#   3. Clones sllidar_ros2 from GitHub
-#   4. Compiles sllidar_ros2
-```
-
-### Step 4: Start Container
-
-```bash
+cd ~/ugv02-mapper/ugv_bot
+docker compose config
+docker compose build
 docker compose up -d
-
-# Verify it's running
-docker ps
-# Should show: ugv_brain container
+docker compose ps
+docker exec ugv_brain bash -lc 'source /opt/ros/jazzy/setup.bash && cd /root/ros2_ws && colcon build'
+docker exec ugv_brain bash -lc 'source /root/ros2_ws/install/setup.bash && ros2 pkg prefix ugv_bringup && ros2 pkg prefix sllidar_ros2'
+docker exec ugv_brain ls -l /dev/ttyAMA0 /dev/rplidar /dev/gpiochip4 /root/mediamtx /root/mediamtx.yml
 ```
 
-### Step 5: Build Your Package (Inside Container)
+A running container with `tail -f /dev/null` is normal. Use
+`docker exec -it ugv_brain bash` for a sourced interactive shell. There
+`rebuild` runs `colcon build` and sources the workspace. Use
+`ugvsession drive` on the laptop when the operator is ready. Verify
+[the installed stack](../docs/UGV02_SOP.md#5-build-and-verify), including
+the IMU and both sonars. The image pins Blinka 8.69.0 and bno08x 1.3.1
+with their support libraries. The November 2026 rebuild fetched Blinka
+10.4, which required an unavailable `gpiod` module. After changing pinned package versions,
+check the [GPIO initialisation order](../docs/system_documentation.md#101-blinka-vs-gpiozero-gpio-conflict)
+and [verify both sonars and IMU data](../docs/hardware_guide.md#5-bring-up-and-test-procedure-per-component).
+For the current source revision use the [normal package update](../docs/operations.md#7-updating-the-rover-software).
+
+## Before replacing a container
+
+Coordinate with other operators. End managed runs, disarm, verify standstill
+and save any required GUI map. Stop the shared launch with `ugvsession stop`
+and verify `launch: none`. Keep the container available for backup. Record
+the deployed source revision, image, packages, camera settings and any
+local driver revision. Protect backups of the full private directories
+before any checkout replacement.
 
 ```bash
-# Enter the container
-docker exec -it ugv_brain bash
-
-# Build your ugv_bringup package
-cd /root/ros2_ws
-colcon build --packages-select ugv_bringup
-source install/setup.bash
-
-# Test it
-ros2 launch ugv_bringup ugv_core_lidar.launch.py
+cd ~/ugv02-mapper/ugv_bot
+stamp=$(date +%Y%m%d-%H%M%S)
+backup="$HOME/ugv_brain_backup/$stamp"
+mkdir -p "$backup/maps"
+git rev-parse HEAD > "$backup/commit.txt"
+docker inspect --format '{{.Image}}' ugv_brain > "$backup/image.txt"
+docker image tag "$(cat "$backup/image.txt")" "ugv_bot:before-$stamp"
+docker cp ugv_brain:/root/ros2_ws/maps/. "$backup/maps/"
+docker exec ugv_brain dpkg-query -W > "$backup/debian-packages.txt"
+docker exec ugv_brain python3 -m pip freeze > "$backup/python-packages.txt"
 ```
 
-## Quick Reference Commands
-
-```bash
-# Enter container
-docker exec -it ugv_brain bash
-
-# Rebuild your package (inside container)
-rebuild   # alias for: cd /root/ros2_ws && colcon build && source install/setup.bash
-
-# Or manually
-cd /root/ros2_ws
-colcon build
-source install/setup.bash
-
-# View logs
-docker compose logs -f
-
-# Restart container
-docker compose restart
-
-# Full rebuild from scratch
-docker compose down
-docker compose build --no-cache
-docker compose up -d
-```
-
-## What's NOT in the Container (Mounted from Host)
-
-These are mounted as volumes, so changes persist and don't require rebuild:
-
-1. **Your code** (`./src` → `/root/ros2_ws/src`)
-   - Edit on Pi, changes appear instantly in container
-   - Still need `colcon build` after code changes
-
-2. **MediaMTX** (`/home/dnugroho/videolink/`)
-   - Video streaming server binary and config
-
-3. **Timezone** (`/etc/timezone`, `/etc/localtime`)
-   - Keeps container time synced with Pi
+Check the backups before proceeding. Use the build procedure above for
+image changes. If mounts change, verify `docker compose config` and
+recreate the idle container, then build the ROS packages again. For an
+image rollback, restore the matching source and Compose settings, retag
+the recorded image with `docker image tag ugv_bot:before-STAMP ugv_bot:latest`
+using the actual stamp, then use `docker compose up -d --no-build --force-recreate`.
+Repeat the workspace build and checks without rebuilding the image.
 
 ## Troubleshooting
 
-### "Cannot open serial port /dev/rplidar"
-
-```bash
-# On Pi host, check device exists
-ls -la /dev/rplidar
-
-# If missing, check LiDAR is plugged in
-lsusb | grep -i silicon
-
-# Reload udev rules
-sudo udevadm control --reload-rules
-sudo udevadm trigger --action=add --subsystem-match=tty
-```
-
-### virtual_bumper dies with "can not open gpiochip"
-
-The container's `gpiozero` opens `/dev/gpiochip4` on a Pi 5, but newer kernels
-expose the header GPIO as `gpiochip0`. Raspberry Pi OS provides a `gpiochip4`
-alias via `/usr/lib/udev/rules.d/60-gpiochip4.rules`; a bare
-`sudo udevadm trigger` removes it. Restore it (or simply reboot):
-
-```bash
-# On Pi host
-sudo udevadm trigger --action=add --subsystem-match=gpio
-ls -la /dev/gpiochip4          # Should show: /dev/gpiochip4 -> gpiochip0
-```
-
-Then restart the launch inside the container.
-
-### "Package not found: ugv_bringup"
-
-```bash
-# Inside container
-cd /root/ros2_ws
-colcon build
-source install/setup.bash
-```
-
-### Container won't start / crashes
-
-```bash
-# Check logs
-docker compose logs
-
-# Try running interactively
-docker compose down
-docker run -it --privileged --network host ugv_bot:latest bash
-```
-
-### Need to add a new apt package
-
-Add to the Dockerfile RUN apt-get line, then rebuild:
-
-```bash
-docker compose build --no-cache
-docker compose up -d
-```
-
-### Rolling back to the previous image
-
-Before a rebuild, tag the working image (`docker tag ugv_bot:latest ugv_bot:<date>`).
-To go back (on the Pi host):
-
-```bash
-docker tag ugv_bot:<date> ugv_bot:latest      # e.g. ugv_bot:2026-02
-cd ~/ugv02-mapper/ugv_bot && docker compose up -d
-docker exec -it ugv_brain bash -ic rebuild
-```
-
-`docker compose build` would overwrite `latest` again, so don't rebuild
-while rolled back unless that's intended.
-
-### After any rebuild: verify
-
-IMU publishing at ~50 Hz (`/imu/data`), both ultrasonics reading changing
-values (`/safety/dist_left|right`), no `process has died` in the launch log,
-`ros2 lifecycle get /slam_toolbox` and `/bt_navigator` → `active [3]`.
-Record versions: see docs/system_documentation.md §4.1.
-
-## Version Info
-
-- Base image: `ros:jazzy-ros-base`
-- sllidar_ros2: Latest from GitHub main branch (unchanged since 2024-06-17, commit 3430009)
-- Adafruit pip packages: pinned (see Dockerfile STAGE 3)
-- Created: January 2026; rebuilt 29 November 2026 (slam_toolbox 2.8.5, navigation2 1.3.14, robot_localization 3.8.4)
+- **No LiDAR device.** Install [the scanner rule](99-rplidar.rules) and
+  reload as in [host setup](../docs/UGV02_SOP.md#3-install-docker-and-the-project).
+  Check the configured serial port against the resolved symlink.
+- **Cannot open gpiochip.** The Pi 5 rule `/usr/lib/udev/rules.d/60-gpiochip4.rules` creates
+  `/dev/gpiochip4` if the device does not already exist. A global udev
+  change event can drop this alias. The image's gpiozero 2.0.1 expects
+  chip 4 on this Pi.
+  With the launch stopped use `sudo udevadm trigger --action=add --subsystem-match=gpio`
+  on the Pi or reboot. Verify `/dev/gpiochip4` resolves to `gpiochip0`.
+- **Package missing.** Inspect `docker compose config` and the contents of
+  `/root/ros2_ws/src`. Build, then source `/root/ros2_ws/install/setup.bash`
+  in the shell running ROS. Check that the Nav2 behaviour tree XML is in
+  the source mount under `ugv_bringup/config/`.
+- **No camera.** Verify both mounted files are regular files, check
+  [deployed settings](../docs/operations.md#camera-server-settings) and use
+  `ugvsession check` for orphaned helpers after a stopped launch.
+- **Pre-flight fails.** Verify SSH key login, Docker access and available
+  storage on the Pi. Inspect `docker compose ps` and `docker compose logs`.
+  Use [operator troubleshooting](../docs/operations.md#10-troubleshooting)
+  for launch-specific faults.

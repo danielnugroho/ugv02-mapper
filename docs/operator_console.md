@@ -1,6 +1,6 @@
 # UGV02 operator console
 
-**Operator guide · 27 December 2026**
+[Documentation index](README.md) · [Commands](#start-a-session) · [Pause recovery](#recover-from-a-pause) · [Explore](#frontier-exploration) · [Missions](#run-a-managed-mission) · [Save](#save-and-finish)
 
 [Setup](laptop_setup.md#python-console-on-the-host) · [Printable driving reference](UGV02-driving-reference.pdf) · [Console source and tests](../laptop/ugv02-console/README.md)
 
@@ -17,8 +17,7 @@ In manual mode, **Space** or **Esc** stops and disarms. During a mission, either
 ## Start a session
 
 Use the laptop terminal. If `ugvsession` is unavailable, use `./laptop/ugvsession`
-from the repository root. For live use, switch on the Pi, then the chassis.
-Allow about a minute for the rover to join Wi-Fi.
+from the repository root. For live use, [power up the rover](operations.md#1-power-up) first.
 
 | Workstation command | What it does |
 |---|---|
@@ -39,7 +38,29 @@ Python, PyQt6, PyYAML, OpenSSH and the video receiver. See [compatibility comman
 for older shortcuts and [single-file app instructions](../laptop/ugv02-console/README.md#build-the-single-file-app)
 for a portable console.
 
-The controller runs inside the installed rover package. Update both ends together. [Drive modes and safety checks](drive_controller.md) covers the onboard logic and ROS recovery.
+[Update both ends together](operations.md#7-updating-the-rover-software).
+The Pi runs the [drive controller](drive_controller.md). The console
+can join an existing shared session. It cannot replace a terminal launch.
+
+### What the tabs show
+
+| Tab | What to check |
+|---|---|
+| **Monitor** | Camera, map, scan, measured motion, proximity, batteries and health. Heading is ROS yaw from +X. The map offset compares map and odometry coordinates. It cannot establish true position error. |
+| **Sensors** | Distances, counters, IMU and feed ages. A dash means no recent request. The observed ROS request can differ from manual input. The [side warning](../laptop/ugv02-console/gui_params.yaml) is advisory, with a 0.35 m default. |
+| **Session** | Connection log, Pi health, [SLAM timing](#slam-performance) and detected nodes. Check lifecycle state separately. Header time is elapsed viewer time. |
+| **Missions** | [Edit or preview a plan](#plan-and-test-a-mission) or follow the [active run](#run-a-managed-mission). |
+| **Hardware** | [Running profile](#choose-a-chassis) and [protection settings](#clearance-checks). |
+
+[Simulated Session screen](console-previews/session.png). **Reconnect feeds**
+restarts the readers and camera. During manual control it also reconnects
+to the existing bridge with driving locked. It cannot start a stopped
+bridge. Switching away from **Monitor** disarms manual control.
+
+The simulator's **Live monitor** opens the same read-only viewer as
+`ugvsession live`. Disconnecting closes that window's feeds and leaves
+the launch running. [Additional viewers](operations.md#8-several-workstations)
+can join without taking control.
 
 ### Choose a map
 
@@ -118,13 +139,10 @@ Only one console can drive. Use `ugvsession live` for additional viewers. The [o
 
 ## Choose a chassis
 
-In **Hardware**, check the connected host and **Running** profile before driving.
-**Duplicate** the protected **UGV02 Original** to tune a different chassis.
-**Save profile** stores a copy. **Set for next launch** queues the saved settings
-on that rover. Save the map, close the console, run `ugvsession stop` and then
-`ugvsession drive`. Confirm the profile and locked state before arming.
-See [Hardware profiles](hardware_profiles.md) for transfers and rollback.
-`ugvsession sim` uses a local library. `ugvsession live` is read-only.
+Before arming, check **Hardware → Running** against the physical chassis.
+[Hardware profiles](hardware_profiles.md#use-a-profile-on-a-rover) covers
+selection, restart, transfer and rollback. The simulator uses its own local
+library. The live viewer is read-only.
 
 ## Drive and stop
 
@@ -137,7 +155,9 @@ as a speed offset on each side. Measured yaw rate is shown in rad/s.
 | A / D | Upper left / upper right | Forward arc left / right | +0.15 m/s | +0.10 / −0.10 m/s |
 | Q / E | Left / right | One-sided pivot left / right | 0 | +0.25 / −0.25 m/s |
 
-The bridge uses the active hardware profile. The original 20 Hz motor loop ramps at 0.50 m/s² and 0.30 m/s². It preserves the one-sided pivot to limit current draw. The numbers above are requests. Read **Measured linear** and **Measured turn** below the stick for odometry.
+The bridge uses the [active profile and ramps](hardware_profiles.md#what-the-profile-controls)
+and keeps one track stopped during pivots to limit current draw. Read
+**Measured linear** and **Measured turn** below the stick for odometry.
 
 - **Release** immediately requests a zero target. The original ramp slows the wheels. Allow room for the rover to come to rest.
 - **Stop motion** clears the current input and bypasses the normal ramp when the bridge receives the stop. Release the old control and give a fresh input once the pause clears.
@@ -313,8 +333,9 @@ and during ordinary waypoint missions.
 In manual control, the Pi uses the occupancy grid to suggest places to look.
 The markers cannot steer the rover. A suggested position can still require
 a difficult turn or be blocked by a new obstacle. Check the camera and live
-scan before driving. [Preview settings](../laptop/ugv02-console/README.md#frontier-preview)
-now live on the Pi. Update the console and Pi package together.
+scan before driving. [Preview settings](drive_controller.md#frontier-exploration)
+live on the Pi. The [overlay](../laptop/ugv02-console/README.md#frontier-preview)
+matches the grid shown in each window.
 
 <a id="supervised-exploration"></a>
 
@@ -348,6 +369,8 @@ you pressed **Explore**, especially when continuing an existing map.
    [Take manual control](#switch-control-without-losing-the-map) to
    reposition. **Abort** ends the run without sending a return goal.
 
+![Explore confirmation with Supervised selected and Independent available](console-previews/exploration.png)
+
 | Radio loss | If Wi-Fi drops or you close the console |
 |---|---|
 | **Supervised** (default) | The Pi pauses on disconnect or after one second without a fresh round trip at the default settings. Reconnect and explicitly resume. |
@@ -361,13 +384,13 @@ Both modes pause for protective stops and failed returns. Resolve the cause
 and explicitly resume or retry with the original radio policy. To change it,
 abort the run and start a new one.
 
-The Pi uses 30 cm of mapped clearance around the original rover centre
+With UGV02 Original, the Pi uses 30 cm of mapped clearance around the rover centre
 to select connected viewpoints. Nav2 then plans, steers, replans and
 recovers as for an uploaded `G`. The actual route can pass closer to walls.
 The ordinary drive protections remain active. The rover cannot guarantee
 a way back if an obstacle appears or the map changes.
 
-Between goals, **Low clearance** can trigger a straight move forward or
+At startup or between goals, **Low clearance** can trigger a straight move forward or
 backward of up to 50 cm. The Pi checks the mapped path and live ranges,
 then asks Nav2 to move to a position with full clearance. It checks a
 fresh map afterward. Each direction can be tried once before the next
@@ -393,7 +416,20 @@ temporarily unavailable. The **Session → Connection log** records the pause.
 | **No safe straight move available**, **Unmapped nearby** or a missing map or pose | Explore pauses. Check the live scan and map. If needed, observe the floor from another position under manual control. |
 | **Supervision lost** or a protective stop | Confirm standstill and resolve the cause. Only the operator may resume. |
 
-After the run, inspect the map and use **Session → Save map** to
+**Why did it go straight home?** A visible boundary can have no reachable
+viewpoint. The default selection also excludes targets closer than 60 cm to
+the rover or an already visited or temporarily failed goal. If nothing
+qualifies, the Pi can request home before visiting any viewpoint. Nav2 can
+accept the current pose within the profile's goal tolerance (25 cm on
+UGV02 Original). The rover may barely move. New suggestions seen during
+the return do not reopen the survey. Inspect the map, reposition manually
+if appropriate and start a new Explore run to use them.
+
+**After a chassis interruption**, check the pose, scan and grid against
+the surroundings before any further movement. An implausible pose jump
+can invalidate the map. Follow the [recovery procedure](operations.md#chassis-interruption).
+
+Explore does not save automatically. After the run, use **Session → Save map** to
 [keep a snapshot](#save-and-finish). The map stays open. See the
 [onboard selection rules](drive_controller.md#frontier-exploration).
 
@@ -472,22 +508,12 @@ D:-0.5
 P:2
 ```
 
-| Step | Meaning in the preview |
-|---|---|
-| `D:1`, `D:-0.5` | Drive forward 1 m or reverse 0.5 m. |
-| `T:-30`, `T:90` | Forward arc to the left or right in degrees. Split turns over 180°. |
-| `S:0.2` | Limit subsequent straight drives to 0.20 m/s until the next `S` or the end of this pass. |
-| `P:2` | Pause for two seconds. |
-| `W:0`, `W:5` | Wait for **Continue** indefinitely or for up to five seconds. |
-| `G:1,2,90` | Absolute map X and Y in metres, optional bearing in degrees. Positive turns right. Omit the bearing to keep the current heading. |
-| `R:2`, `R:0` | Two extra passes or repeat forever. Place once at the end. The preview shows one pass for an infinite loop. |
-
-Each pass starts at the active profile's forward and reverse speeds.
-The editor fills a new **S** step with the profile's forward speed.
-Existing scripts keep their saved values. The preview warns when the
-profile caps a leg. For example, `S:0.20` followed by `D:-1` uses at most
-0.12 m/s with a 0.12 m/s reverse setting. A slow request such as `S:0.05`
-stays at or below that speed on approach. Turns and Nav2 goals are unaffected.
+The plan drives forward, arcs left, waits for **Continue**, reverses and
+pauses. See the [command reference](mission_executor_reference.md#command-reference)
+for distances, signs, bearings, speed ceilings and repeats. The preview
+shows one pass for an infinite loop. A new **S** step starts at the
+profile's forward speed. Existing scripts keep their saved values. The
+preview warns when the selected profile limits a leg.
 
 ### Simulate and test radio loss
 
@@ -572,7 +598,7 @@ Save your map before doing so.
 
 ## Run a managed mission
 
-**Requires the matching M3.5 build on the Pi and workstation.** Use the
+**Requires the matching protocol 4 build on the Pi and workstation.** Use the
 [update procedure](operations.md#7-updating-the-rover-software) after the
 code is available on both machines. The terminal executor and read-only
 viewer remain separate.

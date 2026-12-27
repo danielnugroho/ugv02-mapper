@@ -1,38 +1,44 @@
-# Operator Workstation Setup (ROS 2 Jazzy in Distrobox)
+# Operator workstation setup
 
-Use this for **any** computer that should operate the rover (laptop,
-desktop). Tested on Ubuntu 26.04 (Nov 2026); the same steps apply to 24.04.
-About 15 minutes, most of it downloading the ~4 GB container image.
+[Documentation index](README.md) · [Python console](#python-console-on-the-host) · [Terminal tools](#compatibility-and-terminal-tools) · [Update](#7-updating-the-workstation-repo)
 
-For the **[Python operator console](#python-console-on-the-host)**, start with
-the repository in §0. The simulator works offline. Live use needs SSH access
-to the rover. Only the terminal teleop and RViz workflow needs the local
-ROS environment in §§1–5.
+For the Python console, complete [repository and SSH access](#0-repository-and-ssh-access)
+and [host setup](#python-console-on-the-host). Use the launcher from the
+checkout or set the alias in §6. Simulation works offline. The live console
+uses SSH and the Pi's video stream. No local ROS environment or DDS firewall
+rule is needed for this path.
 
-The rover runs **ROS 2 Jazzy**. Mixing ROS distros across machines is not
-supported, so a workstation on a newer Ubuntu (e.g. 26.04 with ROS 2 Lyrical)
-runs Jazzy inside a [Distrobox](https://distrobox.it/) container. Even on
-Ubuntu 24.04 (where Jazzy installs natively) the distrobox keeps every
-workstation identical and is what `ugvsession` expects. The box shares the
-host's home directory, network and display, so RViz and DDS discovery work as
-if Jazzy were installed natively.
+Sections 1–5 add the optional terminal environment on a Linux workstation.
+The project uses matching ROS 2 Jazzy in [Distrobox](https://distrobox.it/)
+for RViz and keyboard teleop. The original host checks used Ubuntu 26.04.
+The box shares the user's home, network and display.
 
 ## 0. Repository and SSH access
 
-The scripts and aliases expect the repository at `~/Dev/UGV02`.
+These examples use `~/Dev/UGV02`. Adjust the path if necessary.
 
 ```bash
-sudo apt install -y git
+sudo apt install -y git openssh-client
+mkdir -p ~/Dev
 git clone https://github.com/danielnugroho/ugv02-mapper.git ~/Dev/UGV02
-
-# SSH key for the rover (asks for the rover password once)
-[ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519
-ssh-copy-id <user>@ugv02.local
-ssh <user>@ugv02.local hostname      # must print "ugv02" without a password
+cd ~/Dev/UGV02
 ```
 
-To commit from this computer as well: `git config user.name/user.email` in the
-clone and `gh auth login` (GitHub CLI) for pushing.
+For live use check the Pi host key. Use an existing SSH identity or create
+one if needed. Set `UGV_USER` to the Pi login if it differs from the local
+username. The host defaults to `ugv02.local`. Keep these exports in the
+launching shell.
+
+```bash
+export UGV_HOST=ugv02.local
+export UGV_USER="$USER"   # replace with the Pi login if different
+[ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519
+ssh-copy-id "$UGV_USER@$UGV_HOST"
+ssh -o BatchMode=yes "$UGV_USER@$UGV_HOST" hostname
+```
+
+Verify passwordless access and Docker permissions on the Pi. For the
+GUI, continue at [host setup](#python-console-on-the-host).
 
 ## 1. Install Podman, Distrobox, and open the firewall
 
@@ -43,8 +49,9 @@ sudo apt install -y podman distrobox
 sudo ufw allow from 192.168.1.0/24 to any port 7400:7700 proto udp comment 'ROS 2 DDS (UGV02)'
 ```
 
-Adjust the subnet to your LAN. Without this rule an active `ufw` silently
-blocks all rover topics.
+The subnet above is an example. Check the trusted LAN and existing firewall
+policy before applying a rule. An active firewall can block DDS discovery
+or data. Limit any exception to the intended network.
 
 ## 2. Create the Jazzy box
 
@@ -98,9 +105,12 @@ ugvbuild
 
 ## 5. Verify and use
 
-With the rover's core launch running:
+With the rover's core launch running, check discovery from inside the box.
+Use the [terminal controls](operations.md#terminal-controls) only when the
+operator is ready and no other velocity source is active.
 
 ```bash
+echo "$ROS_DISTRO"       # expect jazzy
 ros2 topic list          # expect /scan, /odom, /tf, /cmd_vel, /safety/*, ...
 ros2 topic hz /scan      # ~10 Hz
 ugvrviz                  # RViz with laptop/ugv02.rviz
@@ -120,20 +130,9 @@ Run the launcher on the **workstation host**. If it is missing from your path,
 set `alias ugvsession="$HOME/Dev/UGV02/laptop/ugvsession"` with the path to
 your checkout. The alias follows launcher updates when you pull the repository.
 
-| Workstation command | What it does |
-|---|---|
-| `ugvsession sim` | Practise offline and test plans in **Missions**. No rover required. |
-| `ugvsession drive` | Run pre-flight and open one console for driving, mapping and missions. |
-| `ugvsession live` | Watch an existing session with read-only video and telemetry. |
-| `ugvsession status` | Read rover health and launch state without starting the container. |
-| `ugvsession stop` | Stop the shared ROS launch for everyone. Save the map first. The Pi stays on. |
-
-`ugvsession drive` starts the container if needed. On a fresh launch,
-[choose a map and starting pose](operator_console.md#choose-a-map).
-Reconnecting keeps the active map. In the shared console, select
-**Missions** to open the editor and **Mission control** to run a plan. To
-practise, open **Missions** in `ugvsession sim`. See the
-[operator guide](operator_console.md) for handover and shutdown.
+Use the [daily commands](operator_console.md#start-a-session) for simulation,
+driving and viewing. [Operations](operations.md#standard-terminal-session)
+covers the optional terminal windows, pre-flight and launch changes.
 
 ### Compatibility and terminal tools
 
@@ -150,28 +149,9 @@ The simulator needs no SSH key.
 | `ugvsession gui missions --live` | Open the shared console on Missions. A new launch starts in mission mode. |
 | `ugvsession check` | Run pre-flight separately. It can start the container and clean up stale camera processes. |
 
-With no arguments, `ugvsession` still opens the terminal tools below, including
-SLAM and Nav2. `ugvsession core` starts the basic stack. Use `ugvsession --help`
-for optional windows and terminal flags.
-
-| Window | Runs on | What it is |
-|---|---|---|
-| UGV02 rover launch | rover container | `ros2 launch` output; Ctrl+C here stops all rover nodes |
-| UGV02 rover health | rover host | `utilities/rover_health.sh` every 2 s: under-voltage/throttling, 5 V rail, temp, WiFi signal, clock sync, disk, running launch |
-| UGV02 dashboard | rover container | `ugv_dashboard` curses telemetry (batteries, sensors, position) |
-| UGV02 goals & missions | rover container | shell with a cheat sheet: Nav2 `send_goal`, `mission_executor`, lifecycle checks, `savemap` |
-| UGV02 teleop (laptop) | laptop (`ugv-dev`) | `wasd_teleop`; keep it focused while driving |
-| RViz | laptop (`ugv-dev`) | `laptop/ugv02_nav.rviz` (SLAM) or `laptop/ugv02.rviz` (core) |
-| Camera | laptop browser | `http://ugv02.local:8889/cam` |
-| htop / power log | rover host | only with `--htop` / `--power-log` |
-
-If a launch is already running on the rover, the launch window follows its log
-instead of starting a second one. To switch between SLAM and core, run
-`ugvsession stop` first.
-
 ### Python console on the host
 
-The [operator console](../laptop/ugv02-console/README.md) runs on the
+The [operator console](operator_console.md) runs on the
 workstation host with Python 3.10+, PyQt6 and PyYAML. From the repository root
 on Ubuntu, install the dependencies and open the offline simulator.
 If your Python already has the packages listed in
@@ -199,27 +179,18 @@ ffmpeg -version
 ../ugvsession status
 ```
 
-For shared manual and mission control, [update the Pi checkout and rebuild](operations.md#7-updating-the-rover-software) before using the matching console. The [installed controller](drive_controller.md) owns all motor commands. The GUI reads telemetry and sends manual input over SSH.
+For shared manual control, missions and Explore (protocol 4), [update the Pi checkout and rebuild](operations.md#7-updating-the-rover-software) before using the matching console. The [installed controller](drive_controller.md) owns all motor commands. The GUI reads telemetry and sends manual input over SSH.
 
-The default video receiver uses GStreamer 1.22+ with H.264 and RTCP sender
-timing. The virtual environment needs access to the system GI bindings.
-An existing isolated environment can still use FFmpeg with H.264 decoding
-and `-fps_mode`. That fallback only measures local frame age.
-Set `UGV_VIDEO_BACKEND=gst` to require GStreamer or
-`UGV_VIDEO_BACKEND=ffmpeg` to force FFmpeg. The default `auto` picks
-GStreamer when the bindings and plugins are present. TCP is tried first.
-Use `UGV_VIDEO_TRANSPORT=udp ugvsession live` to compare UDP. See the
-[stationary camera test](operator_console.md#check-camera-delay-while-parked).
+GStreamer 1.22+ needs the system GI bindings to measure sender timing.
+An isolated environment can use FFmpeg with H.264 decoding and `-fps_mode`
+for local frame age only. Compare the [decoder options](../laptop/ugv02-console/README.md#camera-delay)
+and [check camera delay while parked](operator_console.md#check-camera-delay-while-parked).
 
-If the key is locked, unlock it in the workstation's SSH agent. Use that
-same terminal to launch the GUI. The target defaults to `ugv02.local`
-with the workstation username. Export `UGV_HOST` or `UGV_USER` if needed.
-
-Use `ugvsession live` to observe a running launch. For manual
-driving, use `ugvsession drive` and follow the [first drive procedure](operator_console.md#first-manual-drive).
-Use `../ugvsession` wherever the guide says `ugvsession` if you skipped the
-alias in §3. A warning that the Distrobox is missing concerns terminal
-teleop and RViz. The GUI uses ROS on the rover.
+If the key is locked, unlock it in the same terminal's SSH agent. The GUI
+uses ROS on the Pi. A missing Distrobox warning concerns terminal teleop and
+RViz. Follow the [first drive checks](operator_console.md#first-manual-drive)
+before enabling motion. From this directory, use `../ugvsession` if the
+[host alias](#6-operator-session) is unavailable.
 
 ### RViz layouts
 
@@ -244,15 +215,10 @@ git pull --ff-only      # move forward to match GitHub
 git log --oneline -1    # should match the newest commit on GitHub
 ```
 
-- **`git pull --ff-only` refused** ("Not possible to fast-forward"): this
-  computer has commits that are not on GitHub. Use `git pull --rebase` to put
-  them on top of the new ones, then `git push`.
-- **`git status` lists modified files:** keep them with
-  `git stash && git pull --ff-only && git stash pop`, or throw them away with
-  `git restore <file>`. If `stash pop` reports a conflict, resolve it before
-  using `ugvsession`.
-- **What needs doing after the pull** depends on what changed (see the list
-  with `git diff --stat HEAD@{1}`):
+- If fast-forward fails, inspect local commits and resolve the divergence
+  with the maintainer before publishing changes.
+- Preserve local changes before updating. Resolve any conflicts and check
+  the resulting revision before using `ugvsession`.
 
   | Changed | Action |
   |---|---|

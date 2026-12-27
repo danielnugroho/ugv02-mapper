@@ -2,18 +2,10 @@
 # SLAM TOOLBOX CONFIGURATION FOR UGV02 GEOSPATIAL ROVER
 # =============================================================================
 #
-# This configuration is for slam_toolbox's ONLINE ASYNCHRONOUS mode.
-#
-# WHY ASYNC MODE?
-# ===============
-# The Raspberry Pi 5 has limited CPU compared to a desktop. Asynchronous
-# mode processes scans on a "best-effort" basis — if the CPU falls behind,
-# it skips scans rather than lagging. This prevents the entire system from
-# bogging down during intensive loop closures.
-#
-# Synchronous mode processes EVERY scan, which guarantees nothing is missed
-# but can cause lag on resource-constrained hardware. Use sync mode only
-# when recording bag files for offline processing.
+# Optional asynchronous settings. The production launch uses
+# slam_toolbox_online_sync.yaml and selects the mapping or localisation
+# executable at startup. This file reads the unfiltered /scan topic.
+# It is not the source of the deployed mapping or antenna-filter settings.
 #
 # WHAT SLAM TOOLBOX DOES FOR YOUR ROVER:
 # =======================================

@@ -1,17 +1,21 @@
 # UGV02 Wiring Reference
 
+[Documentation index](README.md) · [Header pinout](#6-complete-40-pin-header-summary) · [Device connections](#5-non-gpio-connections)
+
 **Raspberry Pi 5 GPIO Pin Assignments**
-Revision 2.1 | November 2026 | Author: Daniel Nugroho
+Revision 2.2, 28 December 2026. Author Daniel Nugroho.
 
-> **This is the authoritative wiring reference.** If other documents disagree, THIS document is correct. Since Nov 2026 this markdown file is the canonical source (the original `UGV02_Wiring_Reference_v2.docx` is not kept in the repository).
-
----
+Use the physical pin numbers for the header and BCM GPIO numbers for
+the software. Reviewed against [rover parameters](../ugv_bot/src/ugv_bringup/config/rover_params.yaml)
+and the [URDF](../ugv_bot/src/ugv_bringup/urdf/ugv02.urdf). No rewiring
+is implied. Remove power and verify the actual connections before making changes.
 
 ## 1. Bus Architecture
 
 ### 1.1 I2C Bus (Shared)
 
-Two devices share the I2C1 bus, powered from the 3.3V rail.
+The BNO085 and INA219 share I2C1 at 100 kHz and draw power from the 3.3 V rail.
+See [host bus settings](UGV02_SOP.md#2-prepare-the-hardware-and-host).
 
 | Pin | GPIO | Signal | Device | I2C Address |
 |-----|------|--------|--------|-------------|
@@ -29,13 +33,13 @@ Separate from the I2C bus to reduce noise coupling.
 | Pin 17 | 3.3V VCC | Left + Right Ultrasonic |
 | Pin 14 | GND | Left + Right Ultrasonic |
 
-> ⚠ **WARNING:** NEVER power RCWL-1601 sensors from 5V pins (Pin 2, Pin 4). The echo output voltage matches the supply voltage. At 5V, the echo pin outputs 5V which WILL DAMAGE the Raspberry Pi 5 GPIO (rated for 3.3V only). This has already caused a sensor failure on this rover.
-
----
+> **Use 3.3 V for both ultrasonics.** Keep the echo inputs at the
+> [Pi's 3.3 V GPIO level](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html).
+> Never connect a 5 V echo signal directly to a GPIO pin.
 
 ## 2. ESP32 Chassis Serial Connection
 
-UART serial link carrying motor commands, wheel odometry, and chassis battery voltage.
+The [UART protocol](system_documentation.md#21-chassis-interface) carries motor commands, wheel odometry and chassis voltage.
 
 | Pin | GPIO | Function | Connects To |
 |-----|------|----------|-------------|
@@ -67,23 +71,15 @@ Serial device: `/dev/ttyAMA0` | Baud rate: 115200 | Protocol: JSON over UART
 | Pin 31 | GPIO6 | Trigger (output) |
 | Pin 33 | GPIO13 | Echo (input) |
 
-> ⚠ **WARNING:** Reversing VCC and GND on an RCWL-1601 will instantly destroy the sensor. Always double-check polarity before powering on.
+> Check the supply and ground polarity of both sensors before powering on.
 
 ---
 
 ## 4. BNO085 IMU Mounting Position
 
-The BNO085 is mounted with its Y-axis pointing forward on the rover. A -90° quaternion rotation around Z is applied in software (bno085_imu.py) to align with the ROS REP-103 convention (X-forward).
-
-Physical offset from base_link center (defined in URDF `ugv02.urdf`):
-
-| Axis | Offset | Direction |
-|------|--------|-----------|
-| X | -0.02 m | 2 cm behind center |
-| Y | +0.07 m | 7 cm to the left of center |
-| Z | defined in URDF | above chassis |
-
----
+Mount the BNO085 with Y pointing forward. Check the [measured position](hardware_guide.md#2-physical-layout)
+and the [software rotation](system_documentation.md#102-lidar-and-imu-frames)
+if the heading appears to be 90° out.
 
 ## 5. Non-GPIO Connections
 
@@ -91,9 +87,9 @@ These devices connect to the Pi 5 but not via the GPIO header:
 
 | Device | Interface | Connection |
 |--------|-----------|------------|
-| RPLidar C1 | USB | `/dev/rplidar` (udev symlink → `/dev/ttyUSB0`) |
+| RPLidar C1 | USB | Verify `/dev/rplidar` resolves to the configured port (`/dev/ttyUSB0` by default) |
 | Global Shutter Camera (IMX296) | CSI ribbon | CAM0 port |
-| TP-Link WiFi dongle (USB ID 2357:010c; lsusb: TL-WN722N v2/v3, earlier docs: TL-WN725N) | USB | `wlan1` — internal WiFi is currently **enabled** as `wlan0` (Nov 2026) |
+| Optional TP-Link USB adapter `2357:010c` | USB | Previously `wlan1`. The [December Wi-Fi setup](operations.md#pi-wi-fi-and-command-timeouts) uses internal `wlan0` |
 
 ---
 
@@ -160,22 +156,10 @@ Unused GND pins: Pin 20, Pin 25, Pin 30, Pin 34, Pin 39
 
 ---
 
-## 8. Lessons Learned & Warnings
+## 8. After connecting the sensors
 
-1. **RCWL-1601 must be powered from 3.3V** when connected to Pi GPIO. 5V supply = 5V echo = dead GPIO pin.
-
-2. **Reversing VCC/GND on RCWL-1601** instantly destroys the sensor.
-
-3. **Adafruit Blinka vs gpiozero conflict:** LGPIOFactory must be set in `virtual_bumper.py` BEFORE importing DistanceSensor, AND the BNO085 IMU node must start 3 seconds AFTER virtual_bumper via TimerAction. Both fixes are required.
-
-4. **If ultrasonics read constant 2.0m**, check in order: (1) powered from 3.3V? (2) echo/trigger wires swapped? (3) LGPIOFactory fix present? (4) TimerAction delay present? (5) raw GPIO test with lgpio.
-
----
-
-## 9. Revision History
-
-| Rev | Date | Changes |
-|-----|------|---------|
-| 1.0 | Jan 2026 | Initial wiring with GPIO17/27 (left) and GPIO16/20 (right). Sensors powered from 5V. |
-| 2.1 | Nov 2026 | No pin changes. Re-verified against the running rover (virtual_bumper reports GPIO26/19 and GPIO6/13). WiFi row corrected: internal WiFi enabled (wlan0), dongle is wlan1. |
-| 2.0 | Feb 2026 | Rewired ultrasonics to GPIO26/19 (left) and GPIO6/13 (right). Moved power from 5V to 3.3V bus. Added I2C documentation, IMU mounting offset, Blinka/gpiozero conflict docs. |
+Verify left and right sonar independently with the [live sensor checks](hardware_guide.md#5-bring-up-and-test-procedure-per-component).
+Rear protection uses LiDAR. If readings stay constant, check the [GPIO
+alias](../ugv_bot/DOCKER_README.md#troubleshooting) and [driver startup order](system_documentation.md#101-blinka-vs-gpiozero-gpio-conflict).
+The older standalone GPIO and IMU test scripts use incompatible settings.
+See [development history](development_history.md) for prior wiring changes.

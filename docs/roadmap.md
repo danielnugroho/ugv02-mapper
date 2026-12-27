@@ -1,79 +1,64 @@
-# UGV02 Roadmap
+# UGV02 roadmap
 
-Ordered by priority. Each item says where it stands and what "done" means, so
-work can resume after a long break. Move finished items to
-[development_history.md](development_history.md).
+[Documentation index](README.md) · [Task C](#task-c--chassis-odometry) · [Map saving](#automatic-map-saving) · [Validation](#explore-validation) · [Hardware](#hardware-and-deployment-backlog)
 
----
+Keep open project tasks here. Move completed work and measured results
+to the [development history](development_history.md). The latest
+[Explore trials](development_history.md#2026-12-28--clearance-recovery-and-standstill)
+verified the route and return behaviour. Complete coverage and physical
+radio loss remain to be tested.
 
-## Goal A — Operate the rover from any computer (in progress)
+## Task C — Chassis odometry
 
-The rover must not depend on one particular laptop.
+**Open, separate from Explore.** Chassis interruptions have coincided with
+implausible wheel velocities and large pose jumps. One capture includes
+non-telemetry packets without wheel counters. The cause needs confirmation.
 
-| Step | Status |
-|---|---|
-| Workstation setup documented ([laptop_setup.md](laptop_setup.md)) | Done (Ubuntu 26.04 laptop) |
-| `ugvsession` launcher works on Ptyxis or GNOME Terminal | Done; GNOME Terminal path not yet tested |
-| Second workstation (Ubuntu desktop) set up from the docs alone | **Next** |
-| Multi-workstation rules (one launch, one driver) | Documented ([operations.md §8](operations.md#8-several-workstations)) |
-| Optional: bootstrap script that performs laptop_setup.md steps 1–5 | Idea |
-| Optional: non-Linux viewer (e.g. Foxglove via rosbridge/foxglove_bridge on the rover) | Idea |
+Inspect [process_telemetry](../ugv_bot/src/ugv_bringup/ugv_bringup/serial_bridge.py)
+before computing deltas. Test missing, invalid and non-telemetry fields,
+discontinuous or reset counters, elapsed time, ordinary reverse and recovery
+after a restart. Verify that bad deltas cannot reach the EKF, missing feedback
+cannot qualify as stopped wheels and the drive stays inhibited until valid
+feedback and operator recovery. Test offline before any controlled field test.
 
-Done when: a fresh Ubuntu machine reaches a working `ugvsession` by following
-the docs, without help, and either machine can drive.
+## Automatic map saving
 
-## Goal B — Update the rover's software from any computer (in progress)
+**Open, separate from Task C.** Today the operator uses
+[Session → Save map](operator_console.md#save-and-finish). Define which
+outcomes should trigger a save, how to name snapshots, what to do after an
+incomplete run or a failed return and how to report a failed write after
+disconnection. Keep the existing standstill, ownership and integrity checks.
 
-| Step | Status |
-|---|---|
-| Rover runs from a git clone; update = push → `git pull` → `rebuild` | Done ([operations.md §7](operations.md#7-updating-the-rover-software)) |
-| One command for it, e.g. `ugvsession update` (pull, rebuild, restart if running, report the commit) | **Next** |
-| Commit identity + `gh auth` on each workstation so any of them can push | Per workstation |
-| Container image rebuild procedure from a workstation (Dockerfile changes) | Documented; untested since Feb 2026 |
-| ESP32 firmware: record current version, keep the binary + flashing procedure in the repo | **Open** — nothing recorded yet. First step: find the stock firmware name/version (Waveshare UGV02 wiki / a JSON info command) and the flashing method (USB to the ESP32) |
-| Optional: OTA flashing of the ESP32 from the Pi (e.g. esptool over USB) | Idea, after the above |
+## Explore validation
 
-Done when: from any workstation one command updates the rover software and
-reports success; ESP32 firmware version is known and re-flashable from the docs.
+- Verify both radio policies in another layout with the original settings.
+  Capture the actual console policy, stop reasons and coverage message.
+  Validate physical link loss and reconnection only with a local operator
+  able to stop the rover. Isolated tests already exercise disconnects.
+- Exercise alternatives after an unreachable viewpoint, a failed return
+  followed by **Retry return**, and a case with no qualifying frontier.
+  Recheck short launches with edges but no eligible viewpoint and a return
+  that reveals new candidates. Avoid tuning to a single room.
+- Separate battery interruptions from navigation outcomes. Retain one-sided
+  pivots, the no-Spin behaviour tree and the existing directional stops.
 
-## Goal C — Power reliability (hardware)
+## Hardware and deployment backlog
 
-Pi 5 under-voltage under SLAM + Nav2 (4.68 V). See
-[hardware_guide.md §3](hardware_guide.md#3-power-architecture) and §7.
-Done when: `throttled=0x0` and 5 V rail ≥ 4.9 V through a 1 h Nav2 mission on battery.
-
-## Goal D — Housekeeping
-
-- Decide which WiFi interface to keep; disable the other (single LAN address).
-- Fix `utilities/test_sensors.py` pins (26/19, 6/13) and `test_imu.py` I2C speed (100 kHz).
-- Persist maps outside the container (mount a host `maps/` directory in
-  `docker-compose.yaml`).
-- Add `restart: unless-stopped` to the container (and decide whether the
-  SLAM launch should auto-start).
-- Remove or document the older `ugv_core.launch.py` and `odometry_mover.py`.
-- Delete `~/ugv_bot.pre-git` on the rover once confident.
-- Comment in `serial_bridge.py` header says accel limits 1.5/3.0; constants are 0.5/0.3.
-- Stop core dumps filling the SD card: add `ulimits: core: 0` to
-  `docker-compose.yaml` and/or find why nodes miss the 5 s SIGINT deadline
-  (system_documentation §10.19).
-- After a few weeks on the Nov 2026 image without problems, remove the
-  rollback image (`docker rmi ugv_bot:2026-02`, frees ~5.6 GB; disk was 75 %
-  full after the rebuild) and old build cache (`docker builder prune`).
-- **SLAM A/B test**: map the same room with `slam_precise_motion_check:=false`
-  and `:=true`, compare corners/wall straightness, then set the default in
-  `ugv_slam_launch.py` (and pass it from `ugvsession` if needed).
-
-## Goal E — Capability (from the v1.0 plans)
-
-- Rewrite `mission_executor` cleanly (Feb 2026 plan).
-- Frontier exploration — [manual preview](operator_console.md#frontier-preview)
-  tested while driving. [Explore](operator_console.md#frontier-exploration)
-  uses ordinary `G` goals in Supervised and Independent modes. Field-test
-  link loss, alternative destinations, return to map origin and coverage
-  reporting across layouts.
-- Better recovery in narrow corridors (arc-backup instead of straight backup).
-- [Onboard arbitration](drive_controller.md) stops on conflict and supports
-  [manual takeover](operator_console.md#switch-control-without-losing-the-map) during missions and exploration.
-- RTK GNSS: mount antenna above the LiDAR plane, enable `gps_link` in the URDF,
-  second EKF (map frame) + `navsat_transform`.
-- v2 hardware build ([hardware_guide.md §7](hardware_guide.md#7-recommendations-for-a-more-mature-v2-build)).
+- Investigate chassis power under load and [Pi under-voltage](hardware_guide.md#3-power-architecture)
+  separately. Repeat a sustained mapping and navigation test with rail
+  measurements and throttling history. The original batteries remain in use.
+- Align the legacy standalone sonar and IMU utilities with
+  [current wiring](wiring_reference.md) and the 100 kHz bus. Until then,
+  use the running ROS nodes for these checks.
+- Verify [workstation setup](laptop_setup.md) on a second machine and test
+  the GNOME Terminal path. A one-command deployment remains an idea.
+  [Current updates](operations.md#7-updating-the-rover-software) require a
+  fast-forward and rebuild for onboard code changes.
+- Record the ESP32 firmware version, preserve the matching recovery image
+  and provenance, and test the restore procedure. Review [slow shutdown
+  and LiDAR core dumps](system_documentation.md#103-shutdown-and-storage).
+- Evaluate SLAM precise motion checking with matched surveys. The launch
+  defaults to `slam_precise_motion_check:=false`. Keep saved GUI snapshots
+  backed up separately from container-local terminal exports.
+- Longer-term options include RTK GNSS, a second EKF and the
+  [next hardware design](hardware_guide.md#7-recommendations-for-a-more-mature-v2-build).

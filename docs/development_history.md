@@ -1,8 +1,11 @@
 # UGV02 Development History
 
-What changed, when, and why — so decisions are not re-litigated and lessons
-are not re-learned. Newest at the bottom of each phase. Add a dated line here
-whenever you change behaviour, calibration, hardware or the workflow.
+[Documentation index](README.md) · [Wi-Fi findings](#2026-12-26--pi-wi-fi-and-command-timeouts) · [Explore trials](#2026-12-28--clearance-recovery-and-standstill)
+
+This is a chronological record. Earlier settings describe the builds tested
+at the time. For current instructions use the [operator guide](operator_console.md),
+[drive controller](drive_controller.md) and [roadmap](roadmap.md). Add a
+dated entry when behaviour, calibration, hardware or workflow changes.
 
 ---
 
@@ -26,11 +29,15 @@ whenever you change behaviour, calibration, hardware or the workflow.
   `wheel_base` 0.185 → 0.175. EKF (robot_localization) introduced.
 - 2026-02-07: odometry recalibrated; `straight_test` and `square_test`;
   heading-hold (EKF yaw rate) for straight driving. Jerkiness in square tests.
+  The earlier project overview reported closure below 5 cm on 1 m square
+  tests. See [how to interpret closure](calibration_reference.md#geometry-and-interpretation)
+  before comparing this result with another surface or chassis.
 - 2026-02-09: jerkiness root cause — **manual teleop was publishing at the same
   time as the autonomous driver**. Rule: one `/cmd_vel` source at a time.
   `mission_executor` added.
-- Feb 2026 (wiring rev 2.0): ultrasonics rewired to GPIO26/19 and 6/13 and
-  moved from 5 V to the 3.3 V bus, after a 5 V-powered sensor failed.
+- February 2026 (wiring rev 2.0). The original GPIO17/27 and 16/20
+  connections were retired after a sensor failure. Both front sonars
+  moved to the [current 3.3 V wiring](wiring_reference.md#3-ultrasonic-sensors-rcwl-1601).
 - 2026-02-14: SLAM working. Key lesson: **SLAM leads, odometry follows** —
   fuse only odometry *velocities* in the EKF, never x/y. Magnetometer removed
   from fusion (motor interference caused crabbing). Teleop + EKF + SLAM +
@@ -144,11 +151,18 @@ no previous ROS setup).
 - Separated a temporary pause from disarming. Removed idle disarming and
   kept late packets from hiding the original stop reason. Increased the
   command timeout from 250 to 500 ms after repeated pauses. Local sensor
-  freshness remains 450 ms. The operator reported smoother driving.
+  freshness remained 450 ms. With fresh sensors, the simulated bridge
+  accepted a command at 499 ms and paused at 500 ms. A local relay test
+  confirmed that reconnecting required standstill and fresh input. Live
+  checks covered the camera, map, scan, pose, wheels, sonar, battery and
+  Pi health. The operator reported smoother driving. No physical braking
+  distance was measured.
 - Reduced FFmpeg frame buffering. Across 155 matching live frames, the
   revised decoder delivered frames a median 1.266 s earlier than the
-  original GUI decoder. Kept RTSP over TCP at 15 fps. This comparison
-  measures the change on the laptop and excludes the physical display.
+  original GUI decoder. The offscreen Qt monitor sustained 15 fps over
+  TCP. The median time from receiving an RGB frame to completing the
+  paint was 11 ms. These laptop measurements exclude physical display
+  latency. No video was retained.
 - Added the [console source and tests](../laptop/ugv02-console/README.md),
   simulated previews and setup instructions to the repository. The
   [printable driving reference](UGV02-driving-reference.pdf) covers
@@ -193,7 +207,7 @@ no previous ROS setup).
   and abort. Plans default to supervised radio loss and pause on failure.
 - Kept the existing drive checks, calibrated speed selection and Nav2
   configuration. Tested in an isolated Jazzy container with synthetic
-  telemetry and in-memory motors. Physical trials are pending.
+  telemetry and in-memory motors. This check used simulated inputs. Later field results are below.
 
 ### 2026-12-24 — M3.5 manual and mission handover
 
@@ -400,7 +414,7 @@ no previous ROS setup).
 - Verified both reload modes with Jazzy SLAM Toolbox 2.8.5 and simulated
   LiDAR, odometry and wheel status. Checked initial position, heading,
   tracking after motion, the save interlock and preservation of the source
-  files. Physical mapping and localisation tests are still pending.
+  files. These checks did not validate saved-map localisation on hardware.
 
 ### 2026-12-26 — Manual control and dashboard rendering
 
@@ -438,205 +452,24 @@ no previous ROS setup).
   test showed that a Python worker thread could delay manual input. Synthetic
   maps cover narrower passages, disconnected areas, rotated origins and
   stale updates. The operator confirmed the suggestions worked during a drive.
+  The onboard implementation in `3bd117b` then moved the analysis to the Pi.
+  The console now displays the Pi’s results.
 
-### 2026-12-27 — Supervised frontier exploration
+### 2026-12-27 — Early exploration experiments and sensor filtering
 
-- Moved frontier detection and ranking to one worker on the Pi. The laptop
-  displays matching results during manual mapping and supervised exploration.
-- Added [Explore](operator_console.md#supervised-exploration) to mission
-  control. The Pi checks short forward paths and a mapped route back to the
-  start. Exploration always requires supervision. Normal waypoint missions
-  retain their own radio, failure and recovery policies.
-- Tested with synthetic grids, the offscreen console and real Jazzy Nav2
-  servers in an isolated simulation. The first controller command can arrive
-  before path acceptance. The bridge discards that early command. Physical
-  verification of the onboard detector and autonomous motion remains open.
-
-### 2026-12-27 — Antenna reflections and indoor exploration clearance
-
-- Investigated **Low clearance** on a live map. Close LiDAR returns matched
-  occupied cells at previous rover positions. The external Wi-Fi antenna
-  stayed in place. The running SLAM Toolbox 2.8.5 node exposed no
-  `min_laser_range` setting.
-- Added [filtered scans for SLAM](drive_controller.md#stop-distances)
-  below 12 cm. Kept the original scan for drive protection, the local
-  costmap and display. Set exploration clearance to 30 cm for the original
-  chassis and tightened the path deviation limit to 7 cm.
-- Simulated the antenna in a room. The first stationary grid had an
-  unseen patch. The console now distinguishes **Unmapped nearby** from
-  **Low clearance**. After a short pass the floor was mapped without a
-  trail of false obstacles. Physical testing of the changes remains open.
-
-### 2026-12-27 — Right-angle turns and reverse exploration
-
-- Live scan pairs confirmed the antenna filter was removing the close
-  returns. After a Nav2 startup timeout and a relaunch, the rover reached
-  a frontier. On a later attempt Nav2 found three paths. One failed the
-  clearance check and the other two exceeded the former 45° turn limit.
-- Raised the [exploration turn limit](drive_controller.md#supervised-frontier-exploration)
-  to 90° inclusive. Explore checks forward options first, then permits a
-  checked reverse leg at up to 0.15 m/s by default. Each leg ends with
-  a stop and a new map check. The original 30 cm clearance and one-sided
-  pivot protection remain in place.
-- An angled reverse start in simulation produced a brief forward pivot.
-  Reverse exploration now keeps steering straight through the low-speed
-  part of the ramp. Isolated Nav2 tests verified reverse wheel direction,
-  rear obstruction and link loss. Physical testing of this change is pending.
-
-### 2026-12-27 — Adaptive exploration tracking
-
-- During a live turn the path still passed its clearance check, but the
-  rover centre moved over 7 cm from the path and Explore paused. The old
-  message combined tracking error and a blocked route.
-- Added [adaptive tracking](drive_controller.md#supervised-frontier-exploration)
-  on forward and reverse legs. The Pi measures distance to path segments
-  and allows 7–20 cm based on extra mapped space. The 30 cm clearance
-  and one-sided pivot protection are unchanged. The console now reports
-  the error and limit separately from a loss of route clearance.
-- On the same simulated open turn, the fixed limit paused the run.
-  Adaptive tracking allowed a peak error of about 14 cm and both legs
-  completed. Physical verification is pending.
-
-### 2026-12-27 — Shorter exploration legs before a blockage
-
-- After five successful drives, Explore rejected six proposed paths for
-  clearance near their ends. Three failed only at the final Nav2 point.
-- [Explore](drive_controller.md#supervised-frontier-exploration) now sends
-  only the continuous clear section from the rover, up to 1.50 m by
-  default. It stops and plans again on a fresh map. A new obstruction
-  on an active leg still causes a pause for operator intervention.
-- Offline replay found first legs of 1.44–1.48 m on all six paths. An isolated
-  Nav2 test verified the shortened drive, standstill and reassessment.
-  Physical testing of this change is pending.
-
-### 2026-12-27 — Fewer manual interventions during Explore
-
-- Two shortened legs completed on the rover. Three drives exceeded their
-  tracking limits. On one reverse start the previous selection excluded
-  two nearly straight paths because their endpoints were near old stops.
-- [Explore](operator_console.md#supervised-exploration) now prefers new
-  ground and gentler starts. It can shorten a leg near an earlier stop
-  or revisit familiar floor. Replaying the recorded plans selected a
-  1.02 m reverse leg ending 64 cm from the nearest old stop. The initial
-  turn estimate dropped from about 85° to 3°.
-- After a tracking error alone, Explore can brake and replan up to
-  three times on fresh maps. Isolated Nav2 tests verified continuation
-  after one simulated slip and a pause after repeated slips. The
-  clearance, tracking and pivot limits are unchanged. Physical testing
-  of this change is pending.
-
-### 2026-12-27 — Explore route choice and SLAM arrival checks
-
-- Three supervised runs confirmed automatic replanning after a tracking
-  error. They also showed repeated trips between familiar stops and six
-  reverse legs where Nav2 reported success outside Explore's arrival limit.
-- [Explore](drive_controller.md#supervised-frontier-exploration) now ranks
-  new destinations ahead of revisits in both directions. Replaying the
-  46 recorded decisions independently changed seven selections from a
-  familiar forward route to a new checked reverse route.
-- Nav2 now uses the latest SLAM correction for the checked endpoint.
-  Explore verifies [arrival](drive_controller.md#supervised-frontier-exploration)
-  after standstill. With the original recorded trajectories, three of the
-  six short finishes were inside the limit on the first settled map.
-  In an isolated Nav2 test, a 12 cm correction during reverse travel
-  reproduced the short finish with the old timestamp. The updated leg
-  finished within 24 cm of the same target.
-- A velocity conflict coincided with cancellation. The bridge now drops
-  a delayed pre-brake command from the expected controller while cancelling
-  an off-course leg. Tests verified that a second writer or motion sent
-  after braking still raises a conflict. Physical verification is pending.
-
-### 2026-12-27 — Nav2 frontier goals and straight recovery
-
-- [Explore](operator_console.md#supervised-exploration) now sends each
-  forward destination through the same Nav2 navigator as `G`. Nav2 can
-  replan while moving. The initial turn limit applies to goal selection.
-  The Pi checks mapped clearance, a connected exit and settled SLAM arrival.
-- The former square clearance check excluded viewpoints in a diagonal
-  90 cm corridor. The new radial check keeps 30 cm around the original
-  rover centre. A separate test showed a smoothed path cutting too close
-  to an inside wall. Explore can now stop beside the turn and reassess.
-- A [straight backup](drive_controller.md#supervised-frontier-exploration)
-  replaces reverse frontier following. The default is one 30 cm backup
-  at up to 0.15 m/s after checking the whole strip. Nav2 can request it
-  during recovery. Explore can also request it if no forward approach
-  works. The navigator now allows 250 ms for a cancellation result after
-  braking. A normal `G` recovery still requests 50 cm.
-- Isolated Jazzy tests reached a frontier in a diagonal 90 cm corridor
-  and rounded a 90° bend in two forward drives. Tests also checked a
-  changed map before reverse, a rear obstacle during reverse and loss
-  of supervision. Physical testing is pending.
-
-### 2026-12-27 — Let Nav2 handle large initial turns in Explore
-
-- After a straight backup, Explore rejected a clear path starting about
-  152° from the rover's heading. A separate `G` goal used the same initial
-  route and reached the origin. [Explore](drive_controller.md#supervised-frontier-exploration)
-  now uses the initial angle only to prefer gentler turns after prioritising
-  new ground. Removed the 90° cutoff and its `max_turn_deg` setting.
-- Replaying the recorded map, pose and path now selects a goal for Nav2.
-  In an isolated open-floor test Nav2 completed the 152° turn with forward
-  wheel commands. Clearance, exit, one-sided pivot and straight backup
-  checks are unchanged. Physical testing of the new selection is pending.
-
-### 2026-12-27 — Check short Explore movements past grid corners
-
-- A 158° approach ended when the 7 cm forward check left only 27 cm of
-  mapped clearance. Explore kept retrying the turn. No backup ran. In
-  replay, a 5 cm grid square would have blocked the backup because one
-  corner was 29.2 cm from an obstacle. The proposed centre line stayed
-  34.3 cm from that obstacle and at least 33.2 cm from all obstacles.
-- [Explore](drive_controller.md#supervised-frontier-exploration) now
-  checks the actual line for the forward lookahead and straight backup.
-  After two consecutive mapped stops ahead it can use the existing
-  single backup if a fresh map still shows the blockage. The 30 cm
-  clearance, exit check, replan limit and protective stops still apply.
-- All seven recorded retry maps passed the backup check. In an isolated
-  Jazzy simulation the rover stopped twice, backed up once, turned and
-  reached the frontier. Physical verification is pending.
-
-### 2026-12-27 — Repeat checked Explore recoveries and steer through near U-turns
-
-- At 20:32 the rover recovered once and reached three more goals. Later,
-  a path starting almost 177° behind it led to forward travel with
-  little steering, even after a backup. A separate `G` retry eventually
-  turned around after four longer Nav2 backups.
-- [Explore](drive_controller.md#supervised-frontier-exploration)
-  now allows up to three 30 cm backups between confirmed forward arrivals
-  or explicit resumes. Each repeat needs a forward attempt and a change
-  of 10 cm or 5° from that attempt's start and every earlier backup start.
-  Nav2 can steer towards a checked offset waypoint before a near U-turn.
-- A start with 30.7 cm of mapped clearance had a grid corner only 25.5 cm
-  from an obstacle. The Pi now checks a short link to the clear grid
-  from the actual pose, keeping the 30 cm margin and the original exit.
-- In isolated Nav2 simulations using the recorded grids, the clipped
-  start led to a confirmed arrival. Both U-turn cases reached a checked
-  goal after two backups each. Physical verification is pending.
-
-### 2026-12-27 — Check Nav2 starts, allow five Explore backups and brake earlier
-
-- Three apartment runs reached 22 forward goals. The second run finished
-  a U-turn with three automatic backups. In the first run a productive
-  turn stopped after two backups because ordinary replans ran out.
-- In the third run, two plans started at the same grid boundary. In
-  replay, the nearest cell corner had 29.15 cm of clearance while the
-  reconstructed first point had 36.06 cm. The Pi now checks this start
-  precisely and can join the first reachable point within 7 cm. Both
-  replayed paths passed with the original 30 cm margin.
-- [Supervised Explore](drive_controller.md#supervised-frontier-exploration)
-  allows five checked backups per confirmed arrival or explicit resume.
-  An ongoing recovery can recheck the forward approach after all three
-  ordinary replans. Repeats still require a forward attempt, measured
-  SLAM progress or a turn, standstill and a fresh map.
-- Nine 30 cm backups measured roughly 34–37 cm at rest in SLAM. The Pi
-  now reserves 7 cm for braking, requests 23 cm of reverse, checks the
-  full 30 cm strip and looks 14 cm ahead during forward travel. Replay
-  flagged both low-clearance stops earlier and left all 22 successful
-  approaches clear. Verify actual stopping distances on the rover.
+- Early Supervised Explore builds added a separate route checker, segmented
+  legs, tracking and arrival tolerances, special turn waypoints and a
+  limited number of short backups. Narrow starts and map corrections caused
+  repeated stops even when ordinary Nav2 goals worked. Those controls and
+  their pending tuning experiments were retired in `af08079`.
+- The external antenna produced close LiDAR returns. The retained
+  [SLAM filter](drive_controller.md#stop-distances) masks returns below
+  0.12 m on `/scan_slam`. The live safety feed, display and Nav2 local
+  costmap still use `/scan`. Viewpoint selection still uses connected floor.
 
 ### 2026-12-27 — Run Explore as successive G goals and return to map origin
 
-- [Explore](operator_console.md#supervised-exploration) now selects a full
+- [Explore](operator_console.md#frontier-exploration) now selects a full
   frontier viewpoint on a fresh grid and runs the same `G` step as an
   uploaded mission. Nav2 handles routing, arrival and recovery. Removed
   the extra path checks, turn waypoints, short backups and leg limit.
@@ -650,7 +483,7 @@ no previous ROS setup).
   an older confirmation cannot authorise automatic return.
 - Isolated Jazzy tests covered alternative selection, automatic return,
   retry after a failed return, normal Nav2 recovery, protective stops,
-  loss of supervision and manual takeover. Physical validation is pending.
+  loss of supervision and manual takeover. The field results below follow the later recovery update.
 
 ### 2026-12-27 — Independent Explore
 
@@ -663,5 +496,42 @@ no previous ROS setup).
   Map saving remains manual.
 - [Isolated Jazzy simulations](drive_controller.md#managed-mission-tests)
   verified disconnected exploration, recovery, both coverage outcomes,
-  return to origin and a protective stop. Physical testing of Independent
-  Explore is pending.
+  return to origin and a protective stop. A controlled physical disconnection remains to be verified.
+
+### 2026-12-28 — Clearance recovery and standstill
+
+- `d53b0d1` added short straight Nav2 clearance moves at selection time
+  and a fresh stop check during command handover. Early motion requests
+  are discarded. A new request after confirmed standstill can proceed.
+  The console puts the original pause reason before any current resume
+  blocker. See [Explore recovery](drive_controller.md#frontier-exploration).
+- Five full field runs reached 26 selected viewpoints and completed all five
+  automatic returns. No Explore pause occurred. Feedback showed stopped
+  wheels before all 85 observed drive acquisitions. Standalone moves of
+  approximately 10 cm back between waypoints and 5 cm forward at startup
+  both led to new goals. These are Nav2 travel estimates.
+- Each full run had remaining frontier edges when the Pi selected home,
+  consistent with incomplete coverage. Several separate short starts had
+  no eligible viewpoint. One return revealed new options while moving.
+  The current run kept its home goal, and a subsequent Explore could
+  use the new map. A return within tolerance can also end without motion.
+- Earlier chassis interruptions coincided with implausible wheel odometry.
+  [Task C](roadmap.md#task-c--chassis-odometry) remains open. These tests
+  did not establish battery reliability or verify radio loss on hardware.
+- Documentation review aligned the operator cards, system reference, setup,
+  mission examples and roadmap with this build. The offline check passed
+  131 drive, map, hardware and mission tests, five launcher tests and 126
+  console tests.
+
+### 2026-12-28 — Documentation structure
+
+- The [project README](../README.md) provides the starting point.
+  The [documentation index](README.md) links the operator, setup and
+  engineering guides. The [roadmap](roadmap.md) holds open work.
+- Consolidated GUI instructions, terminal procedures, component checks
+  and mission syntax. Moved [assistant instructions](../.claude/CLAUDE.md)
+  and folded the [camera sample note](../laptop/ugv02-console/README.md#camera-sample)
+  into the console README. Rover and console behaviour stayed unchanged.
+- The [wiring reference](wiring_reference.md) retains the installation
+  verified in November (rev 2.1). The December review (rev 2.2) checked
+  the IMU mounting, scanner port and network configuration.
