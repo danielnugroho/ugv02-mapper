@@ -20,7 +20,6 @@ class Settings:
     travel_clearance: float
     body_margin: float
     max_leg: float
-    max_turn_deg: float
     backup_distance: float
     reverse_speed: float
     path_deviation: float
@@ -37,11 +36,11 @@ class Settings:
                 positive(name, value)
         if type(self.max_replans) is not int or not 0 <= self.max_replans <= 3:
             raise ValueError('max_replans must be an integer from 0 to 3')
-        if (self.travel_clearance < self.frontier_clearance or self.max_turn_deg > 90
+        if (self.travel_clearance < self.frontier_clearance
                 or self.path_deviation >= self.travel_clearance or self.backup_distance > .50
                 or self.max_leg < self.frontier_min_distance
                 or type(self.max_legs) is not int or type(self.no_gain_limit) is not int):
-            raise ValueError('Check exploration clearance, leg, turn and retry limits')
+            raise ValueError('Check exploration clearance, leg, backup and retry limits')
 
     def for_radius(self, radius):
         """Reserve the footprint, base tracking error and body margin once."""

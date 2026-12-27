@@ -1,5 +1,5 @@
 """Supervised frontier goals and bounded, straight Nav2 recoveries."""
-from math import atan2, cos, dist, inf, isfinite, radians, remainder, sin, tau
+from math import atan2, cos, dist, inf, isfinite, remainder, sin, tau
 
 from .frontiers import SETTINGS
 from .rover_config import PROTECTION
@@ -25,7 +25,7 @@ def along_heading(pose, distance):
 
 
 def initial_turn(pose, leg):
-    """Compare the first steering demand at the controller's minimum lookahead."""
+    """Prefer gentler starts when ranking goals. Nav2 handles turns of any size."""
     x, y = next((p for p in leg if dist(pose[:2], p) >= HARDWARE.min_lookahead_dist), leg[-1])
     return abs(remainder(atan2(y-pose[1], x-pose[0]) - pose[2], tau))
 
@@ -37,7 +37,7 @@ def plan_matches(pose, path, target, limits):
 
 
 def checked_leg(view, pose, path, target, limits=SETTINGS, *, near_previous=None):
-    """Select a reachable forward viewpoint. Nav2 can replan en route to it."""
+    """Select a reachable viewpoint. Nav2 can replan en route to it."""
     if not plan_matches(pose, path, target, limits):
         return ()
     xy = pose[:2]
@@ -60,8 +60,6 @@ def checked_leg(view, pose, path, target, limits=SETTINGS, *, near_previous=None
             if dist(leg[i], xy) >= minimum and not near_previous(leg[i]):
                 leg = leg[:i+1]
                 break
-    if initial_turn(pose, leg) > radians(limits.max_turn_deg) + 1e-12:
-        return ()
     return tuple(leg)
 
 

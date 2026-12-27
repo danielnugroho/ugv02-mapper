@@ -295,11 +295,11 @@ Only the operator can resume a paused run.
    through clear cells to the original start. It requests up to three
    `ComputePathToPose` plans. Planning grants no drive authority.
 3. The Pi checks both ends of each plan and walks the cells crossed by
-   each segment. It keeps the clear beginning of a forward approach up
-   to `max_leg`. The first steering demand must fall within `max_turn_deg`.
-   It favours new ground, then gentler starts. It can shorten a leg to
-   avoid an earlier stop or revisit familiar floor if needed. When a
-   smoothed plan cuts too close to an inside corner to leave a useful
+   each segment. It keeps the clear beginning of the path up to `max_leg`.
+   A checked path can start in any direction, even directly behind the
+   rover. Explore favours new ground, then smaller initial turns. It can
+   shorten a leg to avoid an earlier stop or revisit familiar floor as
+   needed. If the plan cuts too close to an inside corner to leave a useful
    first leg, Explore can choose a point directly ahead and level with
    the viewpoint. Both perpendicular segments must be clear and long
    enough. The rover drives only to the corner and surveys again.
@@ -331,7 +331,7 @@ battery, sonar and LiDAR protections apply throughout.
 | `frontier_min_length`, `frontier_min_distance` | 0.50 m, 0.60 m | Minimum boundary size and viewpoint separation. A forward goal must be at least the larger of 0.60 m and twice the profile's XY tolerance away. |
 | `frontier_clearance`, `travel_clearance` | 0.30 m each | Free floor around the centre for manual hints and supervised travel respectively |
 | `body_margin` | 0.05 m | Extra room beyond body radius and position allowance |
-| `max_leg`, `max_turn_deg` | 1.50 m, 90° | Maximum initial path length and initial steering angle for choosing a forward goal |
+| `max_leg` | 1.50 m | Maximum length of the checked path used to select a goal |
 | `backup_distance`, `reverse_speed` | 0.30 m, 0.15 m/s | Single straight backup. Distance is limited to 0.50 m. The active reverse and Nav2 cruise speeds can lower the speed cap. |
 | `path_deviation` | 0.07 m | Planner endpoint and stationary position allowance, forward clearance check distance and backup alignment limit |
 | `max_replans` | 3 | Extra fresh surveys after an approach loses clearance, changes during planning or exceeds range. Use 0 to pause immediately. Nav2's own replanning is independent. |
@@ -499,19 +499,21 @@ measure physical braking, tyre slip or the rover’s actual turning radius.
 
 Explore tests cover two goals, front and rear sensor stops, loss of
 supervision, a blocked exit and manual takeover with explicit resume.
-`--explore-partial` checks a shortened goal. `--explore-turn` starts at an
-angle. `--explore-corridor` uses a diagonal 90 cm passage. `--explore-bend` checks
-two forward goals through a right-angle bend in a 90 cm passage.
+`--explore-partial` checks a shortened goal. `--explore-turn` starts 152°
+away from the first path on open floor and checks that Nav2 turns using
+forward wheel commands. `--explore-corridor` uses a diagonal 90 cm passage.
+`--explore-bend` checks two forward goals through a right-angle bend in a
+90 cm passage.
 `--explore-replan` injects 25 cm of lateral slip and checks that Nav2
 updates the path under the same goal. `--explore-correction` shifts
 `map → odom` by 12 cm and checks the settled target error.
 
 `--explore-recovery` forces Nav2 recovery and checks for a fresh map
 before and after straight reverse. `--explore-blocked-strip` changes the
-map while stopped to veto the backup. `--explore-reverse` places the only
-frontier behind the rover and verifies equal wheel speeds, the speed cap,
-standstill and zero arrival credit. Add `--explore-rear` or `--explore-link`
-to interrupt the backup.
+map while stopped to veto the backup. In `--explore-reverse` an uncertain
+cell leaves too little clear path for a forward goal. The test verifies
+equal wheel speeds, the speed cap, standstill and zero arrival credit.
+Add `--explore-rear` or `--explore-link` to interrupt the backup.
 
 A separate stress test started the synthetic obstacle run near x = 0.15 m,
 y = −0.001 m and yaw = 0.01 rad. The simulated rover circled and exceeded

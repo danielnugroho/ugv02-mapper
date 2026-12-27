@@ -375,18 +375,23 @@ as a goal, then check a fresh map before proceeding. It can also shorten
 a drive to avoid finishing within 60 cm of an earlier stop. It can revisit
 familiar floor when needed.
 
+**Can Explore choose a goal behind the rover?** Yes. Explore favours
+new ground, then gentler turns. Nav2 can steer towards a checked goal
+in any direction. The rover turns in a forward arc with one-sided pivot
+protection, so allow room for the turn. The goal's direction alone
+does not trigger a backup.
+
 **How does Explore handle a narrow corridor?** With the original chassis
 the Pi checks 30 cm from the rover centre in every direction, including
 in diagonal corridors. It checks for mapped floor back to the start.
 A centred rover in a straight 90 cm corridor has about 45 cm to each
 wall. Door frames, unknown cells, turning room and SLAM error still
-matter. The 90° limit applies when choosing the initial approach.
-Nav2 can change the route and heading during the drive. If the plan cuts
-a corner too closely, Explore can stop beside the turn first, check a
-fresh map and then approach the frontier.
+matter. Nav2 can change the route and heading during the drive. If the
+plan cuts a corner too closely, Explore can stop beside the turn first,
+check a fresh map and then approach the frontier.
 
 **When can the rover reverse?** Watch for **Backing up straight**.
-If Nav2 requests recovery, or no forward approach to a viewpoint works,
+If Nav2 requests recovery, or no checked approach to a viewpoint works,
 Explore can back straight up once. The default is 30 cm at up to 0.15 m/s.
 It checks the whole strip behind the rover on known floor and monitors
 clearance throughout. It stops, waits for a fresh map and chooses again.

@@ -75,7 +75,6 @@ ugv_serial_bridge:
       travel_clearance: 0.30         # from base_link, for both the approach and the way out
       body_margin: 0.05              # additional space beyond body radius and tracking error
       max_leg: 1.50                  # stop and survey again after each short section
-      max_turn_deg: 90.0             # forward approach selection only. Nav2 can steer around bends.
       backup_distance: 0.30          # one straight recovery before a fresh survey, at most 0.50 m
       reverse_speed: 0.15            # m/s ceiling for a supervised backup
       path_deviation: 0.07           # planner tolerance and backup tracking allowance inside the margin

@@ -122,7 +122,7 @@ def main():
     if corridor:
         yaw = math.pi/4
     if turn:
-        yaw = 1.25  # Open floor with a steep approach to the first path.
+        yaw = math.radians(152)  # The initial turn Explore declined in the apartment.
     peak_error = 0.
     last = start = time.monotonic()
     seen, previous, path_offset = set(), '', 0.
@@ -208,10 +208,13 @@ def main():
                         floor.data = [-1 if i >= 116 else 0 for j in range(160) for i in range(160)]
                         floor.data[80*160+102] = 50
                 elif reverse:
-                    # Only a rear frontier. Remove it once the rover has stopped.
+                    # An uncertain cell leaves too little clear approach for a
+                    # goal. A frontier behind the rover is now a valid goal.
                     if backup_end and not g.armed and not v and not w:
                         revealed = True
-                    floor.data = [-1 if not revealed and i < 50 else 0 for j in range(160) for i in range(160)]
+                    floor.data = [-1 if not revealed and i >= 116 else 0 for j in range(160) for i in range(160)]
+                    if not revealed:
+                        floor.data[80*160+93] = 50
                 elif bend:
                     # A 90 cm corridor turns left at x = 0.70 m.
                     floor.data = [100 if not (71 <= j < 89 and i < 103 or 85 <= i < 103 and j >= 71)
@@ -245,7 +248,9 @@ def main():
                 # Clear the temporary front obstacle when backup starts,
                 # even when the only command from the behaviour server is zero.
                 blocked = x >= (.76 if block_strip else .18) and 'drive/behavior' not in g.last_stamp
-                scan.ranges[180] = .32 if blocked else 9.
+                # A single beam can miss the local costmap's collision check.
+                for beam in range(170, 191) if explore_recovery else (180,):
+                    scan.ranges[beam] = .32 if blocked else 9.
             scans.publish(scan)
             a, b = TransformStamped(), TransformStamped()
             a.header.stamp = b.header.stamp = stamp
@@ -352,7 +357,7 @@ def main():
                     assert status['survey']['legs'] == 2 and seen == {'drive/nav2'}, status
                     if turn:
                         assert peak_error > SETTINGS.path_deviation, peak_error
-                        print(f'PASS open turn with {peak_error*100:.1f} cm peak tracking error.')
+                        print(f'PASS 152 degree start, forward navigation with {peak_error*100:.1f} cm lateral excursion.')
                     print('PASS two checked exploration legs and standstill after the last frontier.')
                     return
                 if lose_link and abs(x) > .15:

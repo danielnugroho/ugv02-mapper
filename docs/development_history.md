@@ -566,3 +566,15 @@ no previous ROS setup).
   and rounded a 90° bend in two forward drives. Tests also checked a
   changed map before reverse, a rear obstacle during reverse and loss
   of supervision. Physical testing is pending.
+
+### 2026-12-27 — Let Nav2 handle large initial turns in Explore
+
+- After a straight backup, Explore rejected a clear path starting about
+  152° from the rover's heading. A separate `G` goal used the same initial
+  route and reached the origin. [Explore](drive_controller.md#supervised-frontier-exploration)
+  now uses the initial angle only to prefer gentler turns after prioritising
+  new ground. Removed the 90° cutoff and its `max_turn_deg` setting.
+- Replaying the recorded map, pose and path now selects a goal for Nav2.
+  In an isolated open-floor test Nav2 completed the 152° turn with forward
+  wheel commands. Clearance, exit, one-sided pivot and straight backup
+  checks are unchanged. Physical testing of the new selection is pending.

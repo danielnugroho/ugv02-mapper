@@ -86,7 +86,7 @@ class DetectionTests(unittest.TestCase):
                     self.assertEqual(view.message, 'Unmapped nearby' if mark == '?' else 'Low clearance')
 
     def test_bad_limits_are_rejected(self):
-        for change in (dict(travel_clearance=.2), dict(max_turn_deg=0), dict(max_turn_deg=90.01),
+        for change in (dict(travel_clearance=.2),
                        dict(max_replans=-1), dict(max_replans=4), dict(max_replans=True), dict(max_replans=1.5),
                        dict(path_deviation=.5), dict(body_margin=0.), dict(reverse_speed=-.1),
                        dict(backup_distance=0.), dict(backup_distance=.51),
@@ -160,24 +160,35 @@ class SurveyTests(unittest.TestCase):
         self.s = Survey(self.pose)
         self.s.begin(10.)
 
-    def test_trim_and_reject_turns_reverse_short_and_misaligned_routes(self):
+    def test_trim_and_reject_short_and_misaligned_routes(self):
         leg = checked_leg(self.view, self.pose, self.path, self.goal)
         self.assertGreater(dist(self.pose[:2], leg[-1]), 1.)
         self.assertLessEqual(dist(self.pose[:2], leg[-1]), SETTINGS.max_leg)
         for path in (self.path[2:], self.path[:-2], (self.pose[:2], (.65, 1.05), self.goal),
                      (self.pose[:2], (1.35, 1.05), (1.35, 1.45), self.goal)):
             self.assertFalse(checked_leg(self.view, self.pose, path, self.goal))
-        self.assertFalse(checked_leg(self.view, (*self.pose[:2], pi), self.path, self.goal))
         self.assertFalse(checked_leg(self.view, self.pose, self.path[:4], self.path[3]))
 
-    def test_turn_limit_only_applies_to_initial_approach(self):
+    def test_sideways_and_bent_paths_are_eligible(self):
         for side in (-1, 1):
             y = self.pose[1] + side*.65
             path = (self.pose[:2], (1.05, y))
             self.assertEqual(checked_leg(self.view, self.pose, path, path[-1]), path)
-            self.assertFalse(checked_leg(self.view, self.pose, path, path[-1], replace(SETTINGS, max_turn_deg=45.)))
             around_corner = (self.pose[:2], (1.50, 1.05), (1.35, y))
             self.assertEqual(checked_leg(self.view, self.pose, around_corner, around_corner[-1]), around_corner)
+
+    def test_large_initial_turn_after_backup_goes_to_nav2(self):
+        for angle in (90.1, 152, -152, 180):
+            with self.subTest(angle=angle):
+                self.setUp()
+                pose = (*self.pose[:2], radians(angle))
+                self.io.map_pose.return_value = pose
+                self.io.explorer.latest = (11., replace(self.view, pose=pose))
+                self.s.backed_up = True
+                self.start_leg()
+                self.assertGreater(self.s.leg[-1][0], pose[0])
+                self.assertFalse(self.s.reverse)
+                self.io.back_up.assert_not_called()
 
     def interrupted_view(self, column, mark='#'):
         rows = ['.'*40+'?'*4]*21
@@ -317,23 +328,24 @@ class SurveyTests(unittest.TestCase):
         self.io.navigate.assert_not_called()
         self.io.back_up.assert_called_once_with(.30, .15)
 
-    def plan_rear_first(self):
+    def plan_rear_first(self, result='success'):
         # A higher-ranked rear frontier must wait for the forward candidate.
         rear = tuple((1.05-i*.05, 1.05) for i in range(14))
         self.view = replace(self.view, goals=(rear[-1], self.goal))
         self.io.explorer.latest = (11., self.view)
         self.assertIsNone(self.s.tick(self.io, 11.))
         self.io.plan_to.assert_called_once_with(rear[-1])
-        self.io.result, self.io.planned = 'success', rear
+        self.io.result, self.io.planned = result, rear
         self.assertIsNone(self.s.tick(self.io, 11.1))
         self.io.plan_to.assert_called_with(self.goal)
         self.io.navigate.assert_not_called()
         return rear
 
-    def test_forward_path_has_priority_and_cannot_reverse_mid_leg(self):
+    def test_gentler_start_wins_and_cannot_reverse_mid_leg(self):
         self.plan_rear_first()
         self.io.planned = self.path
         self.assertIsNone(self.s.tick(self.io, 11.2))
+        self.assertGreater(self.s.leg[-1][0], self.pose[0])
         self.io.navigate.assert_called_once_with(*self.s.leg[-1], None)
         self.io.back_up.assert_not_called()
         self.io.result = 'Nav2 aborted'
@@ -341,7 +353,7 @@ class SurveyTests(unittest.TestCase):
         self.io.back_up.assert_not_called()
 
     def no_forward(self):
-        self.plan_rear_first()
+        self.plan_rear_first('No path')
         self.io.result = 'No path'
         self.io.still.return_value = False
         self.assertIsNone(self.s.tick(self.io, 11.2))
@@ -460,6 +472,17 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(state, 'next')
         self.assertIn('clearance ahead', reason)
         self.assertEqual(self.s.legs, 0)
+
+    def test_turn_towards_rear_goal_checks_floor_in_front_of_rover(self):
+        # The path runs east, but the rover starts moving west into the turn.
+        pose = (*self.pose[:2], pi)
+        self.io.map_pose.return_value = pose
+        self.io.explorer.latest = (11., replace(self.interrupted_view(6), pose=pose))
+        self.start_leg()
+        state, reason = self.s.tick(self.io, 11.2)
+        self.assertEqual(state, 'next')
+        self.assertIn('clearance ahead', reason)
+        self.io.back_up.assert_not_called()
 
     def test_replanning_is_bounded_and_preserves_coverage(self):
         self.s.legs, self.s.stalled, self.s.area = 2, 2, self.view.area
