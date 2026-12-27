@@ -545,3 +545,24 @@ no previous ROS setup).
   a delayed pre-brake command from the expected controller while cancelling
   an off-course leg. Tests verified that a second writer or motion sent
   after braking still raises a conflict. Physical verification is pending.
+
+### 2026-12-27 — Nav2 frontier goals and straight recovery
+
+- [Explore](operator_console.md#supervised-exploration) now sends each
+  forward destination through the same Nav2 navigator as `G`. Nav2 can
+  replan while moving. The initial turn limit applies to goal selection.
+  The Pi checks mapped clearance, a connected exit and settled SLAM arrival.
+- The former square clearance check excluded viewpoints in a diagonal
+  90 cm corridor. The new radial check keeps 30 cm around the original
+  rover centre. A separate test showed a smoothed path cutting too close
+  to an inside wall. Explore can now stop beside the turn and reassess.
+- A [straight backup](drive_controller.md#straight-backup-during-exploration)
+  replaces reverse frontier following. The default is one 30 cm backup
+  at up to 0.15 m/s after checking the whole strip. Nav2 can request it
+  during recovery. Explore can also request it if no forward approach
+  works. The navigator now allows 250 ms for a cancellation result after
+  braking. A normal `G` recovery still requests 50 cm.
+- Isolated Jazzy tests reached a frontier in a diagonal 90 cm corridor
+  and rounded a 90° bend in two forward drives. Tests also checked a
+  changed map before reverse, a rear obstacle during reverse and loss
+  of supervision. Physical testing is pending.

@@ -3,7 +3,7 @@ from array import array
 from collections import deque
 from dataclasses import dataclass, replace
 from itertools import chain, islice
-from math import ceil, cos, floor, hypot, isfinite, sin
+from math import ceil, cos, floor, hypot, isfinite, isqrt, sin
 
 from .rover_config import BRIDGE, positive
 
@@ -21,12 +21,11 @@ class Settings:
     body_margin: float
     max_leg: float
     max_turn_deg: float
+    backup_distance: float
     reverse_speed: float
     path_deviation: float
-    max_path_deviation: float
     max_replans: int
     map_timeout_s: float
-    progress_timeout_s: float
     leg_timeout_s: float
     max_legs: int
     min_gain_m2: float
@@ -39,7 +38,7 @@ class Settings:
         if type(self.max_replans) is not int or not 0 <= self.max_replans <= 3:
             raise ValueError('max_replans must be an integer from 0 to 3')
         if (self.travel_clearance < self.frontier_clearance or self.max_turn_deg > 90
-                or not self.path_deviation <= self.max_path_deviation < self.travel_clearance
+                or self.path_deviation >= self.travel_clearance or self.backup_distance > .50
                 or self.max_leg < self.frontier_min_distance
                 or type(self.max_legs) is not int or type(self.no_gain_limit) is not int):
             raise ValueError('Check exploration clearance, leg, turn and retry limits')
@@ -66,23 +65,39 @@ class Preview:
     area: float = 0.
     pose: tuple = ()
 
-    def clear(self, point, *, extra_cells=0):
-        """Every reachable centre already has the required clearance on all sides."""
+    def grid_point(self, point):
+        _, _, res, ox, oy, yaw = self.geometry
+        dx, dy = point[0]-ox, point[1]-oy
+        return (cos(yaw)*dx+sin(yaw)*dy)/res, (cos(yaw)*dy-sin(yaw)*dx)/res
+
+    def clear(self, point):
+        """Every reachable cell already has the required clearance on all sides."""
+        return self.segment_clear(point, point)
+
+    def segment_clear(self, start, end):
+        """Walk every cell crossed by a line, even if it clips just a corner."""
         if not self.reachable:
             return False
-        w, h, res, ox, oy, yaw = self.geometry
-        dx, dy = point[0]-ox, point[1]-oy
-        x = floor((cos(yaw)*dx+sin(yaw)*dy)/res)
-        y = floor((cos(yaw)*dy-sin(yaw)*dx)/res)
-        k = extra_cells
-        if not (k <= x < w-k and k <= y < h-k):
+        w, h = self.geometry[:2]
+        u, v = self.grid_point(start)
+        a, b = self.grid_point(end)
+        x, y, tx, ty = floor(u), floor(v), floor(a), floor(b)
+        if not (0 <= x < w and 0 <= tx < w and 0 <= y < h and 0 <= ty < h):
             return False
-        stride = w+2
-        centre = (y+1)*stride+x+1
-        if not k:
-            return bool(self.reachable[centre])
-        return all(0 not in self.reachable[i-k:i+k+1]
-                   for i in range(centre-k*stride, centre+k*stride+1, stride))
+        sx, sy = (1 if a >= u else -1), (1 if b >= v else -1)
+        # Distance to the first vertical and horizontal cell edges.
+        dx = x+1-u if sx > 0 else u-x
+        dy = y+1-v if sy > 0 else v-y
+        while self.reachable[(y+1)*(w+2)+x+1]:
+            if x == tx and y == ty:
+                return True
+            if y == ty or (x != tx and dx*abs(b-v) < dy*abs(a-u)):
+                x += sx
+                dx += 1
+            else:
+                y += sy
+                dy += 1
+        return False
 
 
 def clusters(cells, offsets, minimum):
@@ -100,22 +115,30 @@ def clusters(cells, offsets, minimum):
 
 
 def approaches(known, start, stride, radius):
-    """Keep a square of known floor around each step of a coarse grid walk."""
-    clear = bytearray(len(known))
-    # Largest all-free square ending at the current cell. Mark its centre.
-    side = 2*radius+1
-    sizes = [0]*stride
-    for row in range(stride, len(known)-stride, stride):
-        diagonal = 0
-        for x in range(stride):
-            i = row+x
-            above = sizes[x]
-            sizes[x] = 1+min(above, diagonal, sizes[x-1]) if known[i] else 0
-            diagonal = above
-            if sizes[x] >= side:
-                clear[i-radius*(stride+1)] = 1
-
+    """Flood only floor with radial clearance, including in diagonal corridors."""
     steps = array('i', [-1])*len(known)
+    height = len(known)//stride
+    if min(stride, height) < 2*radius+3:  # Includes the closed border.
+        return steps
+    # Each byte is 0 or 1. A shift by 8 tests a whole row's neighbours.
+    # Work from the narrow outer slices of the disk to the widest centre.
+    rows = [int.from_bytes(known[i:i+stride], 'little') for i in range(0, len(known), stride)]
+    safe = rows.copy()
+    width = 0
+    for dy in range(radius, -1, -1):
+        # Nearest *edges* of two cells are one cell closer than their centres.
+        # Exclude every cell whose edge gap is strictly below the radius.
+        gap = max(0, dy-1)
+        span = 1 + isqrt(radius*radius - gap*gap - 1)
+        while width < span:
+            rows = [row & (row << 8) & (row >> 8) for row in rows]
+            width += 1
+        for y in range(radius, height-radius):
+            safe[y] &= rows[y-dy] & rows[y+dy]
+    clear = bytearray(len(known))
+    for y in range(radius, height-radius):
+        clear[y*stride:(y+1)*stride] = safe[y].to_bytes(stride, 'little')
+
     if clear[start]:
         steps[start] = 0
         queue = deque([start])

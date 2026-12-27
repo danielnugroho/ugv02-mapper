@@ -1,11 +1,11 @@
 """Onboard frontier analysis on synthetic ROS grids."""
 from dataclasses import replace
-from math import dist, pi
+from math import cos, dist, pi, radians, sin
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
-from ugv_bringup.exploration import Survey, checked_leg, closest_point, route_clear, tracking_limit
+from ugv_bringup.exploration import Survey, checked_leg, clear_prefix
 from ugv_bringup.frontiers import SETTINGS, Preview, detect
 
 
@@ -73,7 +73,6 @@ class DetectionTests(unittest.TestCase):
         limits = SETTINGS.for_radius(.18)
         self.assertAlmostEqual(limits.travel_clearance, .30)
         self.assertAlmostEqual(limits.path_deviation, .07)
-        self.assertAlmostEqual(limits.max_path_deviation, .20)
         self.assertAlmostEqual(SETTINGS.for_radius(.25).travel_clearance, .37)
         self.assertAlmostEqual(replace(SETTINGS, path_deviation=.20).for_radius(.18).travel_clearance, .43)
         pose = (.525, .525, 0.)
@@ -90,44 +89,63 @@ class DetectionTests(unittest.TestCase):
         for change in (dict(travel_clearance=.2), dict(max_turn_deg=0), dict(max_turn_deg=90.01),
                        dict(max_replans=-1), dict(max_replans=4), dict(max_replans=True), dict(max_replans=1.5),
                        dict(path_deviation=.5), dict(body_margin=0.), dict(reverse_speed=-.1),
-                       dict(max_path_deviation=.06), dict(max_path_deviation=.30),
-                       dict(max_leg=.2), dict(max_legs=2.5), dict(progress_timeout_s=float('nan'))):
+                       dict(backup_distance=0.), dict(backup_distance=.51),
+                       dict(max_leg=.2), dict(max_legs=2.5), dict(leg_timeout_s=float('nan'))):
             with self.assertRaises(ValueError):
                 replace(SETTINGS, **change)
 
+    def test_ninety_cm_corridor_is_usable_at_any_heading(self):
+        for angle in (0, 15, 30, 45, 60, 75, 90):
+            with self.subTest(angle=angle):
+                yaw = radians(angle)
+                c, s = cos(yaw), sin(yaw)
+                data = bytes(100 if abs((c*j-s*i)*.05) >= .45 else
+                             255 if (c*i+s*j)*.05 > 1.75 else 0
+                             for j in range(-60,61) for i in range(-60,61))
+                pose = (0., 0., yaw)
+                view = detect((121,121,.05,-3.025,-3.025,0.,data), pose, automatic=True)
+                self.assertEqual(len(view.goals), 1)
+                self.assertTrue(view.segment_clear(pose, view.goals[0]))
+                self.assertFalse(view.clear((-.2*s, .2*c)))
 
-class TrackingTests(unittest.TestCase):
-    def test_measure_to_segments_including_corners_duplicates_and_ends(self):
-        path = ((0., 0.), (0., 0.), (1., 0.), (1., 1.))
-        for xy, nearest in (((.5, .04), (.5, 0.)), ((.98, .4), (1., .4)),
-                            ((1.1, -.1), (1., 0.)), ((-.1, 0.), path[0]), ((1., 1.1), path[-1])):
-            point, error = closest_point(xy, path)
-            self.assertEqual(point, nearest)
-            self.assertAlmostEqual(error, dist(xy, nearest))
+    def test_even_a_short_corner_crossing_needs_clear_floor(self):
+        view = detect(sample(['.'*41]*41, .05), (.5,.5,0.), automatic=True)
+        cells = bytearray(view.reachable)
+        cells[(20+1)*43+20+1] = 0
+        view = replace(view, reachable=cells)
+        a, b = (.95, 1.051), (1.05, .951)
+        self.assertTrue(view.clear(a) and view.clear(b))
+        self.assertFalse(view.segment_clear(a, b))
+        self.assertFalse(view.segment_clear(b, a))
 
-    def test_only_complete_clear_rings_around_both_positions_count(self):
-        # On this 5 cm grid the path and rover centres lie in rows 20 and 22.
-        nearest, xy = (1.025, 1.025), (1.025, 1.125)
-        for mark in ('#', '?', '~'):
-            for offset, expected in ((7, .07), (8, .12), (9, .17), (10, .20)):
-                for row in (20-offset, 22+offset):
-                    rows = ['.'*41]*41
-                    rows[row] = '.'*20+mark+'.'*20
-                    view = detect(sample(rows, .05), (*xy, 0.), automatic=True)
-                    self.assertTrue(view.clear(xy) and view.clear(nearest))
-                    self.assertAlmostEqual(tracking_limit(view, xy, nearest), expected)
+    def test_corner_stop_only_when_both_sides_of_the_bend_are_clear(self):
+        rows = ['.'*35+'#'*4]*18 + ['#'*17+'.'*18+'#'*4]*14 + ['?'*39]*3
+        pose = (0., 0., 0.)
+        for obstacle in (None, (19, 9), (26, 17)):
+            with self.subTest(obstacle=obstacle):
+                floor = rows.copy()
+                if obstacle:
+                    x, y = obstacle
+                    floor[y] = floor[y][:x]+'#'+floor[y][x+1:]
+                grid = sample(floor, .05, (-.60, -.45, 0.))
+                target = (.675, .825)
+                view = detect(grid, pose, automatic=True)
+                path = (pose[:2], target)
+                leg = checked_leg(view, pose, path, target)
+                if obstacle:
+                    self.assertFalse(leg)
+                else:
+                    self.assertEqual(leg, (pose[:2], (.675, 0.)))
 
-    def test_rotated_map_edge_and_larger_body_preserve_base_clearance(self):
-        grid = sample(['.'*41]*41, .05, (3., -2., pi/2))
-        xy = (3.-.425, -2.+1.025)
-        pose = (*xy, 0.)
-        view = detect(grid, pose, SETTINGS.for_radius(.18), automatic=True)
-        self.assertAlmostEqual(tracking_limit(view, xy, xy), .17)
-        larger = detect(grid, pose, SETTINGS.for_radius(.25), automatic=True)
-        self.assertTrue(larger.clear(xy))
-        self.assertAlmostEqual(tracking_limit(larger, xy, xy), .07)
-        fixed = replace(SETTINGS, max_path_deviation=SETTINGS.path_deviation)
-        self.assertAlmostEqual(tracking_limit(view, xy, xy, fixed), .07)
+    def test_radial_clearance_uses_cell_edges_and_closed_map_borders(self):
+        for dx, dy, allowed in ((6, 6, True), (5, 5, False), (6, 4, False), (6, 5, True)):
+            for mark in ('#', '?', '~'):
+                rows = ['.'*41]*41
+                rows[20+dy] = '.'*(20+dx)+mark+'.'*(20-dx)
+                view = detect(sample(rows, .05), (.5,.5,0.), automatic=True)
+                self.assertEqual(view.clear((1.025,1.025)), allowed)
+                self.assertTrue(view.clear((.325,.325)))
+                self.assertFalse(view.clear((.275,.325)))
 
 
 class SurveyTests(unittest.TestCase):
@@ -136,7 +154,7 @@ class SurveyTests(unittest.TestCase):
         self.view = detect(sample(['.'*40+'?'*4]*21), self.pose, automatic=True)
         self.goal, = self.view.goals
         self.path = tuple((1.05+i*.05, 1.05) for i in range(round((self.goal[0]-1.05)/.05)+1))
-        self.io = Mock(nav_busy=False, result=None, planned=self.path)
+        self.io = Mock(nav_busy=False, result=None, planned=self.path, moving_forward=True)
         self.io.map_pose.return_value = self.pose
         self.io.explorer = SimpleNamespace(current=True, latest=(11., self.view))
         self.s = Survey(self.pose)
@@ -152,21 +170,14 @@ class SurveyTests(unittest.TestCase):
         self.assertFalse(checked_leg(self.view, (*self.pose[:2], pi), self.path, self.goal))
         self.assertFalse(checked_leg(self.view, self.pose, self.path[:4], self.path[3]))
 
-    def test_right_angle_approaches_and_bends_in_both_directions(self):
-        self.assertEqual(SETTINGS.max_turn_deg, 90.)
-        tighter = replace(SETTINGS, max_turn_deg=45.)
+    def test_turn_limit_only_applies_to_initial_approach(self):
         for side in (-1, 1):
             y = self.pose[1] + side*.65
-            for path in ((self.pose[:2], (1.05, y)),
-                         (self.pose[:2], (1.45, 1.05), (1.45, y))):
-                self.assertEqual(checked_leg(self.view, self.pose, path, path[-1]), path)
-                self.assertFalse(checked_leg(self.view, self.pose, path, path[-1], tighter))
-            past_perpendicular = (self.pose[:2], (1.049, y))
-            self.assertFalse(checked_leg(self.view, self.pose, past_perpendicular, past_perpendicular[-1]))
-
-        # Both segments point forward, but the change between them exceeds 90 degrees.
-        switchback = (self.pose[:2], (1.4, 1.55), (1.75, 1.05))
-        self.assertFalse(checked_leg(self.view, self.pose, switchback, switchback[-1]))
+            path = (self.pose[:2], (1.05, y))
+            self.assertEqual(checked_leg(self.view, self.pose, path, path[-1]), path)
+            self.assertFalse(checked_leg(self.view, self.pose, path, path[-1], replace(SETTINGS, max_turn_deg=45.)))
+            around_corner = (self.pose[:2], (1.50, 1.05), (1.35, y))
+            self.assertEqual(checked_leg(self.view, self.pose, around_corner, around_corner[-1]), around_corner)
 
     def interrupted_view(self, column, mark='#'):
         rows = ['.'*40+'?'*4]*21
@@ -177,34 +188,23 @@ class SurveyTests(unittest.TestCase):
         view = self.interrupted_view(32)
         expected = checked_leg(self.view, self.pose, self.path, self.goal)
         self.assertTrue(expected)
-        self.assertFalse(route_clear(view, self.pose[:2], self.path))
+        self.assertNotEqual(clear_prefix(view, self.pose[:2], self.path), self.path)
         self.assertEqual(checked_leg(view, self.pose, self.path, self.goal), expected)
         for bad in (float('nan'), float('inf')):
             path = self.path[:-2]+((bad, 1.05), self.goal)
             self.assertFalse(checked_leg(view, self.pose, path, self.goal))
         self.assertFalse(checked_leg(view, self.pose, self.path[:-2], self.goal))
 
-    def test_stop_before_first_unclear_segment_in_either_direction(self):
+    def test_stop_before_first_unclear_segment(self):
         # The planner points themselves are clear, but the segment between
         # the last two crosses the blocked area. Never skip over it.
         path = (self.pose[:2], (1.70, 1.05), (2.53, 1.05))
         for mark in ('#', '?', '~'):
             view = self.interrupted_view(21, mark)
             self.assertTrue(all(view.clear(p) for p in path))
-            self.assertFalse(route_clear(view, self.pose[:2], path))
-            for reverse in (False, True):
-                pose = (*self.pose[:2], pi if reverse else 0.)
-                self.assertEqual(checked_leg(view, pose, path, path[-1], reverse=reverse), path[:2])
-                self.assertFalse(checked_leg(view, pose, path[::2], path[-1], reverse=reverse))
-
-    def test_too_little_clear_floor_cannot_start_motion(self):
-        view = self.interrupted_view(19)
-        self.assertTrue(view.clear(self.goal))
-        self.io.explorer.latest = (11., view)
-        self.s.tick(self.io, 11.)
-        self.io.result = 'success'
-        self.assertIn('No clear', self.s.tick(self.io, 11.1)[1])
-        self.io.follow.assert_not_called()
+            self.assertFalse(view.segment_clear(path[1], path[2]))
+            self.assertEqual(checked_leg(view, self.pose, path, path[-1]), path[:2])
+            self.assertFalse(checked_leg(view, self.pose, path[::2], path[-1]))
 
     def test_shortened_leg_stops_and_discards_tail_before_new_plan(self):
         self.io.explorer.latest = (11., self.interrupted_view(24))
@@ -227,16 +227,16 @@ class SurveyTests(unittest.TestCase):
         self.io.still.return_value = True
         self.assertIsNone(self.s.tick(self.io, 14.1))
         self.assertEqual(self.io.plan_to.call_count, 2)
-        self.assertEqual(self.io.follow.call_count, 1)
+        self.assertEqual(self.io.navigate.call_count, 1)
         self.assertEqual(self.s.visited, [(2.05, 1.05)])
 
     def start_leg(self):
         self.assertIsNone(self.s.tick(self.io, 11.))
         self.io.plan_to.assert_called_once_with(self.goal)
-        self.io.follow.assert_not_called()
+        self.io.navigate.assert_not_called()
         self.io.result = 'success'
         self.assertIsNone(self.s.tick(self.io, 11.1))
-        self.io.follow.assert_called_once_with(self.s.leg, reverse=False)
+        self.io.navigate.assert_called_once_with(*self.s.leg[-1], None)
         self.io.result = None
 
     def test_no_motion_on_missing_stale_or_changed_map(self):
@@ -253,7 +253,7 @@ class SurveyTests(unittest.TestCase):
         self.io.explorer.current = True
         self.io.explorer.latest = (22., replace(self.view, goals=()))
         self.assertEqual(self.s.tick(self.io, 22.)[0], 'paused')
-        self.io.follow.assert_not_called()
+        self.io.navigate.assert_not_called()
 
     def test_no_path_tries_an_alternative_only_while_stopped(self):
         second = (self.goal[0], 1.75)
@@ -262,18 +262,19 @@ class SurveyTests(unittest.TestCase):
         self.io.result = 'No path'
         self.assertIsNone(self.s.tick(self.io, 11.1))
         self.io.plan_to.assert_called_with(second)
-        self.assertEqual(self.s.tick(self.io, 11.2)[0], 'paused')
-        self.io.follow.assert_not_called()
+        self.assertIsNone(self.s.tick(self.io, 11.2))
+        self.io.navigate.assert_not_called()
+        self.io.back_up.assert_called_once_with(.30, .15)
 
     def choose(self, *paths):
         self.io.explorer.latest = (11., replace(self.view, goals=tuple(p[-1] for p in paths)))
         self.assertIsNone(self.s.tick(self.io, 11.))
         for i, path in enumerate(paths):
             self.io.plan_to.assert_called_with(path[-1])
-            self.io.follow.assert_not_called()
+            self.io.navigate.assert_not_called()
             self.io.result, self.io.planned = 'success', path
             self.assertIsNone(self.s.tick(self.io, 11.1+i*.1))
-        self.io.follow.assert_called_once()
+        self.io.navigate.assert_called_once()
 
     def test_prefer_initial_steering_over_frontier_rank_or_endpoint_bearing(self):
         # The first goal lies almost straight ahead, but reaching it starts
@@ -282,33 +283,26 @@ class SurveyTests(unittest.TestCase):
         easy = (self.pose[:2], (1.45, 1.05), (1.65, 1.70))
         self.assertTrue(checked_leg(self.view, self.pose, sharp, sharp[-1]))
         self.choose(sharp, easy)
-        self.io.follow.assert_called_once_with(easy, reverse=False)
+        self.io.navigate.assert_called_once_with(*easy[-1], None)
 
-    def test_shorten_near_an_old_stop_and_prefer_straight_reverse(self):
-        self.pose = (2.55, 1.05, 0.)
-        self.io.map_pose.return_value = self.pose
-        self.view = replace(self.view, pose=self.pose)
-        sharp = (self.pose[:2], (2.45, 1.70))
-        straight = tuple((2.55-i*.05, 1.05) for i in range(44))
-        self.s.visited = [(1.17, 1.05)]
-        self.assertTrue(checked_leg(self.view, self.pose, sharp, sharp[-1], reverse=True))
-        self.choose(sharp, straight)
-        self.io.follow.assert_called_once_with(straight[:16], reverse=True)
+    def test_shorten_near_an_old_stop(self):
+        self.s.visited = [(2.55, 1.05)]
+        self.start_leg()
         self.assertFalse(self.s.near_previous(self.s.leg[-1]))
-        self.assertTrue(self.s.near_previous(straight[16]))
+        self.assertTrue(self.s.near_previous(self.path[len(self.s.leg)]))
 
     def test_new_viewpoint_preferred_but_familiar_is_a_fallback(self):
         familiar = (self.pose[:2], (1.80, 1.05))
         new = (self.pose[:2], (1.75, 1.70))
         self.s.visited = [familiar[-1]]
         self.choose(familiar, new)
-        self.io.follow.assert_called_once_with(new, reverse=False)
+        self.io.navigate.assert_called_once_with(*new[-1], None)
         self.s.begin(11.4)
         self.io.explorer.latest = (12., replace(self.view, goals=(familiar[-1],)))
         self.io.planned = familiar
         self.assertIsNone(self.s.tick(self.io, 12.))
         self.assertIsNone(self.s.tick(self.io, 12.1))
-        self.io.follow.assert_called_with(familiar, reverse=False)
+        self.io.navigate.assert_called_with(*familiar[-1], None)
 
     def test_stored_forward_option_rechecked_on_latest_map(self):
         second = (1.05, 1.70)
@@ -316,11 +310,12 @@ class SurveyTests(unittest.TestCase):
         self.s.tick(self.io, 11.)
         self.io.result = 'success'
         self.assertIsNone(self.s.tick(self.io, 11.1))
-        self.io.follow.assert_not_called()
+        self.io.navigate.assert_not_called()
         self.io.explorer.latest = (11.2, replace(self.interrupted_view(19), goals=(self.goal, second)))
         self.io.result = 'No path'
-        self.assertEqual(self.s.tick(self.io, 11.2)[0], 'paused')
-        self.io.follow.assert_not_called()
+        self.assertIsNone(self.s.tick(self.io, 11.2))
+        self.io.navigate.assert_not_called()
+        self.io.back_up.assert_called_once_with(.30, .15)
 
     def plan_rear_first(self):
         # A higher-ranked rear frontier must wait for the forward candidate.
@@ -332,175 +327,173 @@ class SurveyTests(unittest.TestCase):
         self.io.result, self.io.planned = 'success', rear
         self.assertIsNone(self.s.tick(self.io, 11.1))
         self.io.plan_to.assert_called_with(self.goal)
-        self.io.follow.assert_not_called()
+        self.io.navigate.assert_not_called()
         return rear
 
     def test_forward_path_has_priority_and_cannot_reverse_mid_leg(self):
         self.plan_rear_first()
         self.io.planned = self.path
         self.assertIsNone(self.s.tick(self.io, 11.2))
-        self.io.follow.assert_called_once_with(self.s.leg, reverse=False)
-        self.assertTrue(self.s.permits_motion(.1))
-        self.assertFalse(self.s.permits_motion(-.1))
+        self.io.navigate.assert_called_once_with(*self.s.leg[-1], None)
+        self.io.back_up.assert_not_called()
         self.io.result = 'Nav2 aborted'
         self.assertEqual(self.s.tick(self.io, 11.3)[0], 'paused')
-        self.assertEqual(self.io.follow.call_count, 1)
+        self.io.back_up.assert_not_called()
 
-    def test_new_reverse_beats_familiar_forward_but_forward_wins_equal_history(self):
-        forward = (self.pose[:2], (1.8, 1.05))
-        rear = (self.pose[:2], (.4, 1.20))
-        for history, expected in (([], forward), ([forward[-1]], rear),
-                                  ([forward[-1], rear[-1]], forward)):
-            with self.subTest(history=history):
-                self.setUp()
-                self.s.visited = history
-                self.choose(rear, forward)
-                self.io.follow.assert_called_once_with(expected, reverse=expected == rear)
-
-    def test_new_reverse_must_still_be_clear_to_beat_familiar_forward(self):
+    def no_forward(self):
         self.plan_rear_first()
-        self.s.visited = [self.goal]
-        self.io.planned = self.path
-        self.io.explorer.latest = (11.2, replace(self.interrupted_view(1), goals=self.view.goals))
-        self.assertIsNone(self.s.tick(self.io, 11.2))
-        self.io.follow.assert_called_once_with(self.s.leg, reverse=False)
-
-    def test_reverse_requires_checked_plan_then_standstill_and_fresh_map(self):
-        rear = self.plan_rear_first()
         self.io.result = 'No path'
         self.io.still.return_value = False
         self.assertIsNone(self.s.tick(self.io, 11.2))
-        self.io.follow.assert_not_called()
+        self.io.back_up.assert_not_called()
         self.io.still.return_value = True
+
+    def test_straight_backup_only_once_and_reassess_without_counting_arrival(self):
+        self.no_forward()
         self.assertIsNone(self.s.tick(self.io, 11.3))
-        self.io.follow.assert_called_once_with(rear, reverse=True)
-        self.assertIn('Reversing', self.s.status()['detail'])
-        self.assertTrue(self.s.permits_motion(-.15))
-        for invalid in (-.16, 0., .1, float('nan')):
-            self.assertFalse(self.s.permits_motion(invalid))
+        self.io.back_up.assert_called_once_with(.30, .15)
+        self.io.navigate.assert_not_called()
+        self.assertTrue(self.s.reverse)
+        self.assertEqual(self.s.leg, (self.pose[:2], (.75, 1.05)))
         self.io.result = None
-        self.io.map_pose.return_value = (rear[4][0], 1.1315, 0.)
+        self.io.map_pose.return_value = (.90, 1.05, 0.)
         self.assertIsNone(self.s.tick(self.io, 11.5))
-        self.io.map_pose.return_value = (*rear[-1], 0.)
+        self.io.map_pose.return_value = (.75, 1.05, 0.)
         self.io.result = 'success'
         self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
         self.s.begin(13.)
-        self.assertFalse(self.s.permits_motion(-.1))
+        self.assertFalse(self.s.reverse)
         self.assertIsNone(self.s.tick(self.io, 13.1))
         self.assertEqual(self.io.plan_to.call_count, 2)
-        self.assertEqual(self.io.follow.call_count, 1)
-
-    def test_recheck_reverse_clearance_after_forward_planning(self):
-        self.plan_rear_first()
-        rows = ['.'*40+'?'*4]*21
-        rows[10] = '.#'+rows[10][2:]
-        blocked = detect(sample(rows), self.pose, automatic=True)
-        self.io.explorer.latest = (11.2, replace(blocked, goals=self.view.goals))
+        self.io.explorer.latest = (14., replace(self.view, pose=self.io.map_pose.return_value, goals=(self.goal,)))
+        self.assertIsNone(self.s.tick(self.io, 14.))
         self.io.result = 'No path'
-        self.assertEqual(self.s.tick(self.io, 11.3)[0], 'paused')
-        self.io.follow.assert_not_called()
-
-    def test_reverse_cannot_mix_travel_directions_or_exceed_turn_limit(self):
-        goal = (.4, 1.35)
-        path = (self.pose[:2], goal)
-        self.assertTrue(checked_leg(self.view, self.pose, path, goal, reverse=True))
-        self.assertFalse(checked_leg(self.view, self.pose, path, goal,
-                                     replace(SETTINGS, max_turn_deg=15.), reverse=True))
-        mixed = (self.pose[:2], (1.2, 1.05), goal)
-        self.assertFalse(checked_leg(self.view, self.pose, mixed, goal, reverse=True))
-
-    def test_same_deviation_allowed_in_open_space_then_stopped_as_clearance_shrinks(self):
-        self.start_leg()
-        # The observed offset at cancellation was 8.15 cm.
-        self.io.map_pose.return_value = (1.05, 1.1315, 0.)
-        self.assertIsNone(self.s.tick(self.io, 11.2))
-        rows = ['.'*40+'?'*4]*21
-        rows[15] = '.'*10+'#'+rows[15][11:]
-        view = detect(sample(rows), self.io.map_pose.return_value, automatic=True)
-        self.io.explorer.latest = (12., view)
-        state, reason = self.s.tick(self.io, 12.)
-        self.assertEqual(state, 'next')
-        self.assertIn('Off course', reason)
-        self.assertIn('limit 7 cm', reason)
-        self.assertIn('Replanning 1/3', reason)
+        self.assertIn('after backup', self.s.tick(self.io, 14.1)[1])
         self.assertEqual((self.s.legs, self.s.visited), (0, []))
-        self.s.begin(13.)
-        self.assertIn('Replan 1/3', self.s.status()['detail'])
-        self.assertIsNone(self.s.tick(self.io, 13.1))
-        self.assertEqual(self.io.plan_to.call_count, 1)
-        self.assertFalse(self.s.leg)
-
-    def test_replans_are_bounded_even_when_fresh_maps_offer_no_path(self):
-        self.start_leg()
-        self.io.map_pose.return_value = (1.05, 1.26, 0.)
-        self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
-        for attempt in range(1, 4):
-            now = 12.+attempt
-            self.s.begin(now)
-            self.assertEqual(self.s.replans, attempt)
-            self.io.explorer.latest = (now, replace(self.view, pose=self.io.map_pose.return_value))
-            self.assertIsNone(self.s.tick(self.io, now))
-            self.io.result = 'No path'
-            state, reason = self.s.tick(self.io, now+.1)
-            self.assertEqual(state, 'next' if attempt < 3 else 'paused')
-        self.assertIn('Replan limit', reason)
-        self.assertEqual(self.io.follow.call_count, 1)
-        self.assertEqual((self.s.legs, self.s.visited), (0, []))
-        self.s.begin(18., resume=True)
-        self.assertEqual(self.s.replans, 0)
+        self.io.back_up.assert_called_once()
+        self.s.begin(15., resume=True)
+        self.assertFalse(self.s.backed_up)
         self.assertEqual(self.s.home, self.pose[:2])
 
-    def test_replanning_does_not_reset_coverage_or_count_a_failed_leg(self):
+    def test_unsafe_rear_strip_blocks_backup_before_and_during_motion(self):
+        for mark in ('#', '?', '~'):
+            for started in (False, True):
+                with self.subTest(mark=mark, started=started):
+                    self.setUp()
+                    self.no_forward()
+                    if started:
+                        self.assertIsNone(self.s.tick(self.io, 11.3))
+                        self.io.result = None
+                    # Within 30 cm of the backup's endpoint, clear of the start.
+                    view = replace(self.interrupted_view(5, mark), goals=self.view.goals)
+                    self.io.explorer.latest = (12., view)
+                    state, reason = self.s.tick(self.io, 12.)
+                    self.assertEqual(state, 'paused')
+                    self.assertIn('backup', reason)
+                    self.assertEqual(self.io.back_up.call_count, int(started))
+                    self.io.navigate.assert_not_called()
+
+    def test_never_back_up_on_stale_data_missing_goals_or_planner_failure(self):
+        for cause in ('stale', 'gone', 'Nav2 rejected the goal', 'Invalid exploration path'):
+            with self.subTest(cause=cause):
+                self.setUp()
+                self.no_forward()
+                if cause == 'stale':
+                    self.io.explorer.latest = (0., self.view)
+                elif cause == 'gone':
+                    self.io.explorer.latest = (12., replace(self.view, edges=(), goals=()))
+                else:
+                    self.io.result = cause
+                now = 10.+SETTINGS.map_timeout_s if cause == 'stale' else 12.
+                self.assertIn(self.s.tick(self.io, now)[0], ('paused','completed'))
+                self.io.back_up.assert_not_called()
+
+    def test_backup_uses_current_heading_and_stops_on_slam_limit_or_drift(self):
+        self.s.backup_requested = True
+        self.io.map_pose.return_value = (*self.pose[:2], pi/2)
+        self.assertIsNone(self.s.tick(self.io, 11.3))
+        self.assertEqual(self.s.leg[-1], (1.05, .75))
+        self.io.result = None
+        for p in ((1.13, .95, pi/2), (1.05, 1.05, pi)):
+            self.io.map_pose.return_value = p
+            self.assertEqual(self.s.tick(self.io, 11.5)[0], 'paused')
+        self.io.map_pose.return_value = (1.05, .74, pi/2)
+        self.assertEqual(self.s.tick(self.io, 11.6)[0], 'next')
+
+    def test_misaligned_plan_is_not_a_reason_to_reverse(self):
+        self.io.planned = self.path[6:]
+        self.assertIsNone(self.s.tick(self.io, 11.))
+        self.io.result = 'success'
+        self.assertEqual(self.s.tick(self.io, 11.1), ('paused', 'Invalid exploration path'))
+        self.io.back_up.assert_not_called()
+
+    def test_misaligned_candidate_does_not_hide_a_valid_approach(self):
+        self.plan_rear_first()
+        self.s.plans[0] = (self.view.goals[0], self.path[6:])
+        self.io.planned = self.path
+        self.assertIsNone(self.s.tick(self.io, 11.3))
+        self.io.navigate.assert_called_once_with(*self.s.leg[-1], None)
+        self.io.back_up.assert_not_called()
+
+    def test_detour_range_measured_from_this_goal_start(self):
+        self.start_leg()
+        self.io.map_pose.return_value = (2.65, 1.05, 0.)
+        state, reason = self.s.tick(self.io, 11.5)
+        self.assertEqual(state, 'next')
+        self.assertIn('range reached', reason)
+
+    def test_lateral_slip_turn_and_stale_old_route_do_not_cancel_a_safe_goal(self):
+        self.start_leg()
+        view = self.interrupted_view(17)
+        self.assertNotEqual(clear_prefix(view, self.pose[:2], self.s.leg), self.s.leg)
+        self.io.explorer.latest = (12., view)
+        self.io.map_pose.return_value = (1.15, 1.45, pi)
+        self.assertIsNone(self.s.tick(self.io, 12.))
+        self.io.navigate.assert_called_once_with(*self.s.leg[-1], None)
+        self.assertEqual(self.s.replans, 0)
+
+    def test_clearance_immediately_ahead_is_checked_during_a_detour(self):
+        self.start_leg()
+        self.io.explorer.latest = (12., self.interrupted_view(17))
+        self.io.map_pose.return_value = (1.36, 1.05, 0.)
+        state, reason = self.s.tick(self.io, 12.)
+        self.assertEqual(state, 'next')
+        self.assertIn('clearance ahead', reason)
+        self.assertEqual(self.s.legs, 0)
+
+    def test_replanning_is_bounded_and_preserves_coverage(self):
         self.s.legs, self.s.stalled, self.s.area = 2, 2, self.view.area
         self.start_leg()
-        self.io.map_pose.return_value = (1.05, 1.26, 0.)
-        self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
-        self.s.begin(13.)
+        for attempt in range(4):
+            now = 12.+attempt*2
+            self.io.explorer.latest = (now, self.interrupted_view(25))
+            state, reason = self.s.tick(self.io, now)
+            self.assertEqual(state, 'next' if attempt < 3 else 'paused')
+            if attempt < 3:
+                self.s.begin(now+1)
+                self.io.explorer.latest = (now+1, self.view)
+                self.s.tick(self.io, now+1)
+                self.io.result = 'success'
+                self.s.tick(self.io, now+1.1)
+                self.io.result = None
+        self.assertIn('Replan limit', reason)
         self.assertEqual((self.s.legs, self.s.stalled, self.s.area), (2, 2, self.view.area))
-        self.io.map_pose.return_value = self.pose
-        self.io.explorer.latest = (14., self.view)
-        self.s.tick(self.io, 14.)
-        self.io.result = 'success'
-        self.s.tick(self.io, 14.1)
-        self.io.map_pose.return_value = (*self.s.leg[-1], 0.)
-        self.assertEqual(self.s.tick(self.io, 15.)[0], 'next')
-        self.assertEqual((self.s.legs, self.s.replans), (2, 1))
-        self.s.begin(16.)
-        self.io.explorer.latest = (17., replace(self.view, pose=self.io.map_pose.return_value))
-        self.assertIn('coverage', self.s.tick(self.io, 17.)[1])
-        self.assertEqual((self.s.legs, self.s.replans), (3, 0))
-
-    def test_changed_route_reports_blockage_even_when_on_course(self):
-        self.start_leg()
-        rows = ['.'*40+'?'*4]*21
-        rows[10] = '.'*22+'#'+rows[10][23:]
-        self.io.explorer.latest = (12., detect(sample(rows), self.pose, automatic=True))
-        self.assertEqual(self.s.tick(self.io, 12.), ('paused', 'Exploration path no longer clear'))
-
-    def test_stalled_off_path_stale_and_failed_legs_stop(self):
-        self.start_leg()
-        self.assertIn('progress', self.s.tick(self.io, 11.2+SETTINGS.progress_timeout_s)[1])
-        self.assertIn('stale', self.s.tick(self.io, 11.+SETTINGS.map_timeout_s)[1])
-        self.io.map_pose.return_value = (1.05, 1.25, 0.)
-        self.assertIsNone(self.s.tick(self.io, 12.))
-        self.io.map_pose.return_value = (1.05, 1.26, 0.)
-        with patch('ugv_bringup.exploration.SETTINGS', replace(SETTINGS, max_replans=0)):
-            self.assertEqual(self.s.tick(self.io, 12.), ('paused', 'Off course by 21.0 cm (limit 20 cm)'))
-        self.assertIn('progress', self.s.tick(self.io, 11.2+SETTINGS.progress_timeout_s)[1])
-        self.io.result = 'Nav2 aborted'
-        self.assertEqual(self.s.tick(self.io, 12.)[0], 'paused')
+        self.assertEqual(self.s.replans, 3)
+        self.s.begin(19., resume=True)
         self.assertEqual(self.s.replans, 0)
-        self.assertEqual(self.io.follow.call_count, 1)
 
-    def test_driven_heading_limit_includes_90_degrees_across_yaw_wrap(self):
-        self.io.map_pose.return_value = (*self.pose[:2], pi/2)
+    def test_nav_timeout_stale_map_and_failed_goals_stop(self):
         self.start_leg()
-        for yaw in (0., -pi):
-            self.io.map_pose.return_value = (*self.pose[:2], yaw)
-            self.assertIsNone(self.s.tick(self.io, 12.))
-        for yaw in (-.0001, -pi+.0001):
-            self.io.map_pose.return_value = (*self.pose[:2], yaw)
-            self.assertEqual(self.s.tick(self.io, 12.), ('paused', 'Exploration turn limit reached'))
+        self.assertIn('stale', self.s.tick(self.io, 11.+SETTINGS.map_timeout_s)[1])
+        self.io.explorer.latest = (18., self.view)
+        self.assertIsNone(self.s.tick(self.io, 18.))  # Let the Nav2 progress checker recover.
+        self.io.explorer.latest = (133., self.view)
+        self.assertIn('timeout', self.s.tick(self.io, 133.)[1])
+        self.io.result = 'Nav2 aborted'
+        self.assertEqual(self.s.tick(self.io, 133.)[0], 'paused')
+        self.assertEqual(self.s.replans, 0)
+        self.assertEqual(self.io.navigate.call_count, 1)
+        self.io.back_up.assert_not_called()
 
     def test_standstill_requires_new_map_and_little_gain_pauses(self):
         self.start_leg()
@@ -517,19 +510,16 @@ class SurveyTests(unittest.TestCase):
         self.assertTrue(self.s.near_previous(endpoint))
         self.assertEqual(self.io.plan_to.call_count, 1)
 
-    def test_reverse_arrival_uses_settled_slam_pose_and_same_30_cm_limit(self):
+    def test_arrival_uses_settled_slam_pose_and_same_30_cm_limit(self):
         for at_success, settled in ((.33, .29), (.24, .31)):
             with self.subTest(settled=settled):
                 self.setUp()
-                rear = self.plan_rear_first()
-                self.io.result = 'No path'
-                self.assertIsNone(self.s.tick(self.io, 11.2))
+                self.start_leg()
                 self.io.result = 'success'
-                x, y = rear[-1]
+                x, y = self.s.leg[-1]
                 self.io.map_pose.return_value = (x+at_success, y, 0.)
                 self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
                 self.s.begin(13.)
-                self.assertFalse(self.s.permits_motion(-.1))
                 self.assertIn('Checking arrival', self.s.status()['detail'])
                 pose = (x+settled, y, 0.)
                 view = detect(sample(['.'*80+'?'*8]*42, .05), pose, automatic=True)
@@ -542,37 +532,23 @@ class SurveyTests(unittest.TestCase):
                 self.io.pose = (x+at_success, y, 0.)  # EKF disagrees in both cases.
                 state, reason = self.s.tick(self.io, 14.1)
                 if settled < .30:
-                    self.assertEqual((state, self.s.visited), ('completed', [rear[-1]]))
+                    self.assertEqual((state, self.s.visited), ('completed', [(x, y)]))
                 else:
                     self.assertEqual((state, self.s.visited), ('paused', []))
                     self.assertIn('ended short', reason)
-                self.assertEqual(self.io.follow.call_count, 1)
-                self.assertEqual(self.io.plan_to.call_count, 2)
-
-    def test_settled_pose_still_needs_clear_route_and_tracking(self):
-        for issue in ('blockage', 'tracking', 'heading'):
-            with self.subTest(issue=issue):
-                self.setUp()
-                self.start_leg()
-                x, y = self.s.leg[-1]
-                self.io.map_pose.return_value = (x, y, 0.)
-                self.io.result = 'success'
-                self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
-                self.s.begin(13.)
-                pose = (x, y+.21 if issue == 'tracking' else y, pi if issue == 'heading' else 0.)
-                view = self.interrupted_view(17) if issue == 'blockage' else self.view
-                self.io.map_pose.return_value = pose
-                self.io.explorer.latest = (14., replace(view, pose=pose))
-                state, reason = self.s.tick(self.io, 14.)
-                if issue == 'tracking':
-                    self.assertEqual(state, 'next')
-                    self.assertIn('Off course', reason)
-                    self.assertFalse(self.s.arrival)
-                else:
-                    self.assertEqual(state, 'paused')
-                    self.assertIn('turn limit' if issue == 'heading' else 'no longer clear', reason)
-                self.assertEqual((self.s.legs, self.s.visited), (0, []))
+                self.assertEqual(self.io.navigate.call_count, 1)
                 self.assertEqual(self.io.plan_to.call_count, 1)
+
+    def test_connected_exit_required_even_after_arrival(self):
+        self.start_leg()
+        self.io.result = 'success'
+        self.io.map_pose.return_value = (*self.s.leg[-1], pi)
+        self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
+        self.s.begin(13.)
+        view = detect(sample(['.'*17+'#'+'.'*22+'?'*4]*21), self.io.map_pose.return_value, automatic=True)
+        self.io.explorer.latest = (14., view)
+        self.assertIn('route back', self.s.tick(self.io, 14.)[1])
+        self.assertEqual(self.s.legs, 0)
 
     def test_run_limit_and_completion(self):
         self.start_leg()

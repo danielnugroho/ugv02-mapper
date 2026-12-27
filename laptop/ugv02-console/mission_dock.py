@@ -117,10 +117,10 @@ class MissionDock(QWidget):
             editor.pause()
             prompt = ('Start a new survey' if action == 'explore' else 'Resume from this position')
             if not self.ask('Allow supervised exploration?',
-                            f'{prompt} on {self.ui.host}? The Pi will choose short paths and may reverse '
-                            'towards new ground even when a familiar forward route is clear. '
-                            'Keep the area behind the rover clear.\n\n'
-                            'After going off course, the rover may stop, replan and move again automatically. '
+                            f'{prompt} on {self.ui.host}? Nav2 can change route as it drives to each viewpoint. '
+                            'For recovery or when no forward approach works, the rover may reverse '
+                            'a short distance in a straight line. Keep the area behind it clear.\n\n'
+                            'After stopping, the rover may replan and move again automatically. '
                             'Use Pause to keep it stopped.\n\n'
                             'This replaces any uploaded plan. Your editor draft stays on the laptop. '
                             'Loss of supervision pauses motion. There is no automatic return.\n\n'

@@ -1,115 +1,72 @@
-"""Supervised, short Nav2 paths. Only the mission supervisor can run a survey."""
-from itertools import pairwise
-from math import atan2, ceil, dist, inf, isfinite, pi, radians, remainder, tau
+"""Supervised frontier goals and bounded, straight Nav2 recoveries."""
+from math import atan2, cos, dist, inf, isfinite, radians, remainder, sin, tau
 
 from .frontiers import SETTINGS
+from .rover_config import PROTECTION
 from .utils.constants import HARDWARE
-
-
-def within_turn_limit(heading, reference, limit_deg):
-    """Use the shortest angle across ±π and allow roundoff at the inclusive limit."""
-    return abs(remainder(heading - reference, tau)) <= radians(limit_deg) + 1e-12
-
-
-def closest_point(xy, path):
-    """Project onto the finite segments of the current leg, including its ends."""
-    nearest = path[0]
-    best = dist(xy, nearest)
-    for (x, y), (u, v) in pairwise(path):
-        dx, dy = u-x, v-y
-        length_sq = dx*dx + dy*dy
-        if not length_sq:
-            continue
-        fraction = ((xy[0]-x)*dx + (xy[1]-y)*dy) / length_sq
-        t = max(0., min(1., fraction))
-        point = x+t*dx, y+t*dy
-        error = dist(xy, point)
-        if error < best:
-            nearest, best = point, error
-    return nearest, best
-
-
-def tracking_limit(view, xy, nearest, limits=SETTINGS):
-    """Allow extra error only for complete rings of clear cells at both positions."""
-    resolution = view.geometry[2]
-    limit = limits.path_deviation
-    cells = 0
-    while limit < limits.max_path_deviation:
-        cells += 1
-        if not (view.clear(xy, extra_cells=cells) and view.clear(nearest, extra_cells=cells)):
-            break
-        limit += resolution
-    return min(limit, limits.max_path_deviation)
 
 
 def clear_prefix(view, start, path, max_length=inf):
     """Keep consecutive Nav2 points only while each entire segment is clear."""
-    budget = 8192
     length = 0.
     for i, point in enumerate(path):
-        gap = dist(start, point)
-        if not isfinite(gap):
+        length += dist(start, point)
+        if not isfinite(length):
             return ()
-        length += gap
-        if length > max_length or not view.clear(point):
-            return path[:i]
-        count = max(1, ceil(gap/(view.geometry[2]*.5)))
-        budget -= count
-        if budget < 0:
-            return ()
-        dx, dy = point[0]-start[0], point[1]-start[1]
-        if any(not view.clear((start[0]+dx*j/count, start[1]+dy*j/count)) for j in range(1, count)):
+        if length > max_length or not view.segment_clear(start, point):
             return path[:i]
         start = point
     return path
 
 
-def route_clear(view, start, path):
-    """Once sent, the whole leg must remain clear until standstill."""
-    return len(clear_prefix(view, start, path)) == len(path)
+def along_heading(pose, distance):
+    x, y, yaw = pose
+    return x + distance*cos(yaw), y + distance*sin(yaw)
 
 
-def initial_turn(pose, leg, reverse):
+def initial_turn(pose, leg):
     """Compare the first steering demand at the controller's minimum lookahead."""
     x, y = next((p for p in leg if dist(pose[:2], p) >= HARDWARE.min_lookahead_dist), leg[-1])
-    heading = pose[2] + pi if reverse else pose[2]
-    return abs(remainder(atan2(y-pose[1], x-pose[0]) - heading, tau))
+    return abs(remainder(atan2(y-pose[1], x-pose[0]) - pose[2], tau))
 
 
-def checked_leg(view, pose, path, target, limits=SETTINGS, *, reverse=False, near_previous=None):
-    """Validate the plan, then select one clear leg in a single direction."""
+def plan_matches(pose, path, target, limits):
+    return (len(path) >= 2 and dist(path[0], pose[:2]) <= limits.path_deviation
+            and dist(path[-1], target) <= limits.path_deviation
+            and all(isfinite(x) and isfinite(y) for x, y in path))
+
+
+def checked_leg(view, pose, path, target, limits=SETTINGS, *, near_previous=None):
+    """Select a reachable forward viewpoint. Nav2 can replan en route to it."""
+    if not plan_matches(pose, path, target, limits):
+        return ()
     xy = pose[:2]
-    if not path or not all(isfinite(x) and isfinite(y) for x, y in path):
-        return ()
-    if not (dist(path[0], xy) <= limits.path_deviation and dist(path[-1], target) <= limits.path_deviation):
-        return ()
     leg = clear_prefix(view, xy, path, limits.max_leg)
     minimum = max(limits.frontier_min_distance, 2*HARDWARE.xy_goal_tolerance)
     if len(leg) < 2 or dist(leg[-1], xy) < minimum:
+        # A smoothed plan can clip the inside of an otherwise open corner.
+        # Try a goal straight ahead, abreast of the viewpoint. Check both
+        # sides of the bend, then let Nav2 plan only to the first stop.
+        ahead = (target[0]-xy[0])*cos(pose[2]) + (target[1]-xy[1])*sin(pose[2])
+        if minimum <= ahead <= limits.max_leg:
+            corner = along_heading(pose, ahead)
+            if (dist(corner, target) >= minimum and view.segment_clear(xy, corner)
+                    and view.segment_clear(corner, target)):
+                return xy, corner
         return ()
     # Prefer the longest useful section ending away from earlier stops.
-    # If all endpoints are familiar, keep the original as a fallback.
     if near_previous and near_previous(leg[-1]):
         for i in range(len(leg)-2, 0, -1):
             if dist(leg[i], xy) >= minimum and not near_previous(leg[i]):
                 leg = leg[:i+1]
                 break
-    # Average out cell stair-steps. Reject large initial turns and switchbacks.
-    initial = pose[2] + pi if reverse else pose[2]
-    base, previous = pose[:2], initial
-    for point in leg:
-        gap = dist(base, point)
-        if not gap or (gap < limits.path_deviation and point != leg[-1]):
-            continue
-        heading = atan2(point[1]-base[1], point[0]-base[0])
-        if not all(within_turn_limit(heading, ref, limits.max_turn_deg) for ref in (initial, previous)):
-            return ()
-        base, previous = point, heading
+    if initial_turn(pose, leg) > radians(limits.max_turn_deg) + 1e-12:
+        return ()
     return tuple(leg)
 
 
 class Survey:
-    """One confirmed survey. A pause discards the path, never the original exit."""
+    """One confirmed survey. A pause discards the goal, never the original exit."""
     def __init__(self, start):
         self.home = start[:2]
         self.legs = self.stalled = self.replans = 0
@@ -117,7 +74,7 @@ class Survey:
         self.arrival = ()
         self.visited = []
         self.leg = ()
-        self.reverse = False
+        self.reverse = self.backup_requested = self.backed_up = False
         self.target = None
         self.detail = ''
 
@@ -125,6 +82,7 @@ class Survey:
         if resume:
             self.stalled, self.area, self.arrival = 0, None, ()
             self.replans = 0
+            self.backup_requested = self.backed_up = False
         self.since = now
         self.leg, self.target = (), None
         self.reverse = False
@@ -136,7 +94,7 @@ class Survey:
         return dict(legs=self.legs, detail=prefix+self.detail, target=self.leg[-1] if self.leg else None)
 
     def replan(self, reason):
-        """Use the normal brake, cancellation and fresh-map cycle without counting a leg."""
+        """Brake and reassess on a fresh map without counting a leg."""
         if self.replans >= SETTINGS.max_replans:
             return 'paused', reason + ('. Replan limit reached' if self.replans else '')
         self.replans += 1
@@ -146,9 +104,9 @@ class Survey:
         """Return a stop transition or None. All motion stays under the usual gate."""
         if self.legs >= SETTINGS.max_legs:
             return 'completed', 'Exploration leg limit reached'
-        pose = io.map_pose(since=self.since) if self.arrival else io.map_pose()
+        pose = io.map_pose() if self.leg else io.map_pose(since=self.since)
         if not pose:
-            if self.arrival and now-self.since < SETTINGS.map_timeout_s:
+            if not self.leg and now-self.since < SETTINGS.map_timeout_s:
                 return
             return 'paused', 'Lost map position'
         latest = io.explorer.latest
@@ -161,12 +119,6 @@ class Survey:
             return 'paused', 'Exploration map stale'
         if view.message or not view.clear(pose) or not view.clear(self.home):
             return 'paused', view.message or 'Clear route back to start lost'
-        leg = self.leg or self.arrival
-        if leg:
-            if not within_turn_limit(pose[2], self.heading, SETTINGS.max_turn_deg):
-                return 'paused', 'Exploration turn limit reached'
-            if not route_clear(view, leg[0], leg):
-                return 'paused', 'Exploration path no longer clear'
         if self.leg:
             return self.follow(io, pose, view, now)
         if now-self.since >= SETTINGS.leg_timeout_s:
@@ -176,17 +128,15 @@ class Survey:
         if dist(pose[:2], view.pose[:2]) > SETTINGS.path_deviation:
             return 'paused', 'Position changed while planning'
         if self.arrival:
-            # Only a settled SLAM pose can confirm the exact endpoint sent to
-            # FollowPath, even when the planned route extended much farther.
-            self.arrival = ()
-            if dist(pose[:2], leg[-1]) > HARDWARE.xy_goal_tolerance + view.geometry[2]:
+            target, self.arrival = self.arrival, ()
+            if not view.clear(target):
+                return self.replan('Exploration target no longer clear')
+            if dist(pose[:2], target) > HARDWARE.xy_goal_tolerance + view.geometry[2]:
                 return 'paused', 'Exploration leg ended short of its target'
-            deviation = self.check_tracking(pose, view, leg)
-            if deviation:
-                return deviation
             self.replans = 0
+            self.backed_up = False
             self.legs += 1
-            self.visited.append(leg[-1])
+            self.visited.append(target)
             if self.legs >= SETTINGS.max_legs:
                 return 'completed', 'Exploration leg limit reached'
             self.stalled = self.stalled+1 if view.area-self.area < SETTINGS.min_gain_m2 else 0
@@ -196,7 +146,7 @@ class Survey:
                 return
             if io.result not in ('success', 'No path'):
                 return 'paused', io.result
-            self.plans.append((self.target, io.planned if io.result == 'success' else ()))
+            self.plans.append((self.target, io.planned if io.result == 'success' else None))
             self.target = None
         if self.area is None:
             self.area = view.area
@@ -204,6 +154,10 @@ class Survey:
             return 'completed', 'No reachable frontiers detected'
         if self.stalled >= SETTINGS.no_gain_limit:
             return 'paused', 'Too little new map coverage'
+        if not view.goals:
+            return 'paused', 'No accessible frontier viewpoint'
+        if self.backup_requested:
+            return self.start_backup(io, pose, view, now)
         if len(self.plans) < 3:
             for goal in view.goals:
                 if any(dist(goal, old) < SETTINGS.frontier_min_distance for old, _ in self.plans):
@@ -213,63 +167,80 @@ class Survey:
                 self.target = goal
                 self.detail = 'Checking a path'
                 return
-        # Prefer new ground in either direction before revisiting a stop.
-        # Equal scores keep the original frontier rank.
         options = []
-        for reverse in (False, True):
-            for target, path in self.plans:
-                leg = self.candidate(view, pose, target, path, reverse=reverse)
-                if leg:
-                    familiar = self.near_previous(target) or self.near_previous(leg[-1])
-                    options.append((familiar, reverse, initial_turn(pose, leg, reverse), leg))
-        if options:
-            _, reverse, _, leg = min(options, key=lambda option: option[:3])
-            return self.start_leg(io, pose, leg, now, reverse=reverse)
-        reason = 'No clear forward or reverse approach'
-        if self.replans:
-            return self.replan(reason)
-        return 'paused', reason + '. Check the map or reposition.'
-
-    def candidate(self, view, pose, target, path, *, reverse):
-        if not any(dist(target, goal) <= SETTINGS.path_deviation for goal in view.goals):
-            return ()
-        return checked_leg(view, pose, path, target, reverse=reverse, near_previous=self.near_previous)
-
-    def start_leg(self, io, pose, leg, now, *, reverse):
-        if not io.follow(leg, reverse=reverse):
-            return 'paused', 'Nav2 path controller unavailable'
-        self.leg, self.reverse = leg, reverse
-        self.detail = 'Reversing on checked path' if reverse else 'Following checked path'
-        self.heading = pose[2]
-        self.started = self.progress = now
-        self.best = dist(pose[:2], leg[-1])
+        evaluated = invalid = False
+        for target, path in self.plans:
+            if not any(dist(target, goal) <= SETTINGS.path_deviation for goal in view.goals):
+                continue
+            evaluated = True
+            if path is None:
+                continue
+            leg = checked_leg(view, pose, path, target, near_previous=self.near_previous)
+            if leg:
+                familiar = self.near_previous(target) or self.near_previous(leg[-1])
+                options.append((familiar, initial_turn(pose, leg), leg))
+            elif not plan_matches(pose, path, target, SETTINGS):
+                invalid = True
+        if not options:
+            if invalid:
+                return 'paused', 'Invalid exploration path'
+            if not evaluated:
+                return self.replan('Frontier viewpoints changed')
+            return self.start_backup(io, pose, view, now)
+        _, _, leg = min(options, key=lambda option: option[:2])
+        if not io.navigate(*leg[-1], None):
+            return 'paused', 'Nav2 goal unavailable'
+        self.leg, self.started = leg, now
+        self.detail = 'Navigating to frontier'
 
     def near_previous(self, point):
         return any(dist(point, old) < SETTINGS.frontier_min_distance for old in self.visited)
 
-    def permits_motion(self, linear):
-        """A nonzero command must match the direction of this checked leg."""
-        if not self.leg or not isfinite(linear):
-            return False
-        return -SETTINGS.reverse_limit(HARDWARE) <= linear < 0. if self.reverse else linear > 0.
+    def start_backup(self, io, pose, view, now):
+        """Only from rest, once between confirmed forward arrivals."""
+        self.backup_requested = False
+        if self.backed_up:
+            return 'paused', 'No forward approach after backup. Check the area.'
+        end = along_heading(pose, -SETTINGS.backup_distance)
+        if not view.segment_clear(pose, end):
+            return 'paused', 'No clear mapped space for a straight backup'
+        if not io.back_up(SETTINGS.backup_distance, SETTINGS.reverse_limit(HARDWARE)):
+            return 'paused', 'Nav2 backup unavailable'
+        self.leg = (pose[:2], end)
+        self.started = now
+        self.reverse = self.backed_up = True
+        self.detail = 'Backing up straight'
 
     def follow(self, io, pose, view, now):
-        if io.result == 'success':
-            self.arrival = self.leg
-            return 'next', 'Stopping to check arrival'
-        # A controller failure or a stalled drive must never trigger a retry.
-        if io.result:
+        if io.result and io.result != 'success':
             return 'paused', io.result + '. Check the area before resuming.'
-        remaining = dist(pose[:2], self.leg[-1])
-        if remaining < self.best - view.geometry[2]:
-            self.progress, self.best = now, remaining
-        if now-self.progress >= SETTINGS.progress_timeout_s or now-self.started >= SETTINGS.leg_timeout_s:
-            return 'paused', 'Exploration progress stopped or leg timed out'
-        return self.check_tracking(pose, view, self.leg)
-
-    def check_tracking(self, pose, view, leg):
-        nearest, error = closest_point(pose[:2], leg)
-        if error > SETTINGS.path_deviation:
-            limit = tracking_limit(view, pose[:2], nearest)
-            if error > limit + 1e-12:
-                return self.replan(f'Off course by {error*100:.1f} cm (limit {limit*100:g} cm)')
+        start, target = self.leg[0], self.leg[-1]
+        if self.reverse:
+            # Check both the approved strip and where the current heading
+            # would actually take us. SLAM can disagree with Nav2's odometry.
+            remaining = max(0., SETTINGS.backup_distance - dist(start, pose[:2]))
+            end = along_heading(pose, -remaining)
+            if (dist(end, target) > SETTINGS.path_deviation
+                    or not view.segment_clear(start, target)
+                    or not view.segment_clear(pose, end)):
+                return 'paused', 'Straight backup no longer clear or on course'
+            if io.result == 'success' or not remaining:
+                return 'next', 'Stopping to reassess after backup'
+            if now-self.started >= SETTINGS.leg_timeout_s:
+                return 'paused', 'Exploration backup timed out'
+            return
+        if self.backup_requested:
+            return 'next', 'Stopping to check space for Nav2 recovery'
+        if not view.clear(target):
+            return self.replan('Exploration target no longer clear')
+        if io.result == 'success':
+            self.arrival = target
+            return 'next', 'Stopping to check arrival'
+        if now-self.started >= PROTECTION.nav2_goal_timeout_s:
+            return 'paused', 'Nav2 timeout'
+        if dist(start, pose[:2]) > SETTINGS.max_leg + SETTINGS.path_deviation:
+            return self.replan('Exploration leg range reached')
+        # The path can change every second. Guard the actual direction of
+        # travel on every motor tick, independent of the original preview.
+        if io.moving_forward and not view.segment_clear(pose, along_heading(pose, SETTINGS.path_deviation)):
+            return self.replan('Mapped clearance ahead lost')

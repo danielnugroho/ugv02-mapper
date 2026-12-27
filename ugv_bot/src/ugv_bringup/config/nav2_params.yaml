@@ -106,12 +106,10 @@
 #   3. No "wait then replan" logic — the default BT never pauses to let
 #      the costmap stabilize before replanning.
 #
-#   Our custom BT recovery order (least disruptive first):
-#     1. Wait 3s → let obstacles settle in costmap → replan
-#     2. Backup 0.3m → create physical clearance → replan
-#     3. Clear all costmaps + wait 2s → nuclear reset → replan
-#     Total retries: 4 (not 6 — fail faster, conserve battery)
-#     NO SPIN — eliminated for brownout safety.
+#   The shared tree retries each planner or controller once after clearing
+#   its costmap. G then alternates backup with backup, clear and wait (2 s)
+#   for up to four retries. Explore checks a separate short backup before
+#   choosing a new goal. Neither mode requests spin recovery.
 # =============================================================================
 
 bt_navigator:
@@ -120,6 +118,10 @@ bt_navigator:
     global_frame: map
     robot_base_frame: base_link
     odom_topic: /odometry/filtered
+
+    # Allow the 10 Hz action servers to acknowledge cancellation after the
+    # bridge has braked. This affects the result wait only, in milliseconds.
+    default_cancel_timeout: 250
 
     # Custom behavior tree — tailored for UGV02 brownout constraints.
     # Place ugv02_nav_to_pose.xml in your config directory alongside
@@ -165,7 +167,7 @@ controller_server:
     # Plugin configuration
     progress_checker_plugins: ["progress_checker"]
     goal_checker_plugins: ["goal_checker"]
-    controller_plugins: ["FollowPath", "ExploreReverse"]
+    controller_plugins: ["FollowPath"]
 
     # --- PROGRESS CHECKER ---
     # Detects if the rover is stuck (not making progress toward the goal).
@@ -279,25 +281,6 @@ controller_server:
       allow_reversing: false                     # Normal missions and forward exploration
       max_robot_pose_search_dist: 10.0           # Max distance to search for robot on path
       use_interpolation: true                    # Interpolate between path poses
-
-    # Only selected for a checked reverse exploration leg. Launch caps both
-    # speeds using exploration.reverse_speed and the active hardware profile.
-    ExploreReverse:
-      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
-      allow_reversing: true
-      use_rotate_to_heading: false
-      desired_linear_vel: 0.15
-      min_approach_linear_velocity: 0.15
-      approach_velocity_scaling_dist: 0.8
-      use_velocity_scaled_lookahead_dist: true
-      lookahead_time: 3.0
-      min_lookahead_dist: 0.25
-      max_lookahead_dist: 1.5
-      use_collision_detection: true
-      max_allowed_time_to_collision_up_to_carrot: 1.0
-      use_cost_regulated_linear_velocity_scaling: true
-      regulated_linear_scaling_min_speed: 0.10
-      transform_tolerance: 0.2
 
 
 # =============================================================================
@@ -528,13 +511,12 @@ behavior_server:
     backup:
       plugin: "nav2_behaviors::BackUp"
       # Slow reverse to maintain odometry accuracy and avoid brownout.
-      # Custom BT uses backup_dist=0.3m, backup_speed=0.15 m/s.
+      # G requests 0.50 m at 0.15 m/s. Explore authorises its own shorter backup.
       time_allowance: 10.0
 
     wait:
       plugin: "nav2_behaviors::Wait"
-      # Custom BT uses wait_duration=3s (first recovery) and 2s (after
-      # costmap clearing). This time_allowance is the server-side max.
+      # The custom BT waits 2 s after clearing both costmaps.
       time_allowance: 10.0
 
 

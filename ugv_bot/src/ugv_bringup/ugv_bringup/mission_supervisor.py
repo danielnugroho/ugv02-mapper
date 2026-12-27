@@ -230,8 +230,8 @@ class Supervisor:
             self.io.brake()
         self.io.cancel()
         self.nav_sent = False
-        # An arrival needs a full settling interval after measured standstill.
-        self.settle = None if after == 'next' and self.survey and self.survey.arrival else now + c.SETTLE_TIME
+        # Each fresh survey, including recovery, starts after measured rest.
+        self.settle = None if after == 'next' and self.survey else now + c.SETTLE_TIME
 
     def fail(self, reason, now):
         self.last_failure = f'Step {self.index+1} · {reason}'
@@ -283,7 +283,7 @@ class Supervisor:
                     return
                 self.io.coast(now)
             if self.io.nav_busy or not self.io.still(now):
-                if self.after == 'next' and self.survey and self.survey.arrival:
+                if self.after == 'next' and self.survey:
                     self.settle = None
                 return
             if self.settle is None:

@@ -126,11 +126,12 @@ and check the connection log for success before stopping the launch.
 Both mapping modes provide [frontier hints](operator_console.md#frontier-preview)
 in manual control. With the matching Pi and console installed, use
 **Mission control → Explore** for [supervised exploration](operator_console.md#supervised-exploration).
-Each confirmation allows several short Nav2 drives. A checked reverse
-route towards new ground takes priority over a forward revisit. Keep the
-rover and the area behind it in sight and stay ready to stop it, including
-while it checks arrival on a fresh map between legs. Exploration pauses on
-loss of supervision. It leaves the map open for inspection and saving.
+Each confirmation allows successive Nav2 goals. The rover can adjust
+its route while moving. It can also back straight up for recovery
+(30 cm by default), then stop and reassess. Keep the rover and the
+area behind it in sight even while stopped between goals. Use **Pause**
+to keep it stopped. Loss of supervision pauses motion. The map stays
+open for inspection and saving.
 
 The console saves each version in its own directory under
 `/root/ros2_ws/src/.ugv02-maps/` in `ugv_brain`. The Pi stores that directory

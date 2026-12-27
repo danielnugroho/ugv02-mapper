@@ -628,9 +628,8 @@ class UGVSerialBridge(Node):
             correction = self.compute_heading_correction(ang)
             ang += correction
 
-        # A reverse exploration leg must never request the forward pivot below.
-        # Start and finish straight while the ramp crosses the pivot speed band.
-        if reverse_leg and abs(lin) < PIVOT_LINEAR_THRESHOLD:
+        # Explore backs up straight, including both ramps and any EKF correction.
+        if reverse_leg:
             ang = self.ramped_angular = 0.
 
         # =====================================================================

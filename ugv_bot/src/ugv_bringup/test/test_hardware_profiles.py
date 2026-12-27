@@ -85,13 +85,11 @@ class Profiles(unittest.TestCase):
         self.assertEqual(bridge,dict(wheel_base=.24,dist_scale=.005,nav2_steering_gain=1.4))
         self.assertEqual(nav['robot_radius'],'0.26')
         self.assertEqual(nav['desired_linear_vel'],'0.21')
-        reverse = 'controller_server.ros__parameters.ExploreReverse.'
-        self.assertEqual(nav[reverse+'desired_linear_vel'], '0.15')
+        from ugv_bringup.frontiers import SETTINGS
+        self.assertEqual(SETTINGS.reverse_limit(self.p), .15)
         for profile in (self.p._replace(speed_reverse=.08),
                         self.p._replace(desired_linear_vel=.08, min_approach_linear_velocity=.08)):
-            _, limited, _ = launch_settings(profile)
-            self.assertEqual(limited[reverse+'desired_linear_vel'], '0.08')
-            self.assertEqual(limited[reverse+'min_approach_linear_velocity'], '0.08')
+            self.assertEqual(SETTINGS.reverse_limit(profile), .08)
         self.assertEqual(validate(json.loads(env[SNAPSHOT])), self.p)
         code = """
 from ugv_bringup import mission_motion as motion

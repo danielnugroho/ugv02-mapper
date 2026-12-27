@@ -73,19 +73,19 @@ ranks viewpoints by boundary size, distance over known floor and heading.
 Manual suggestions are advisory. In **New map** and **Continue mapping**,
 choose **Mission control → Explore** to start
 [supervised exploration](../../docs/operator_console.md#supervised-exploration).
-The Pi checks 30 cm of mapped floor on each side of the original rover's
-centre and allows turns up to 90° per leg. It favours new ground, then
-forward travel, then gentler starts. **Reversing on checked path** can
-appear even when a forward route back to a familiar spot is clear. Watch
-behind the rover throughout the run. **Checking arrival on a fresh map**
-means the Pi is verifying the settled SLAM position before counting the
-leg and choosing another route.
-The raw scan overlay can still show close echoes that the Pi filters out
-of SLAM below 12 cm.
+The Pi checks for 30 cm of mapped clearance around the original rover's
+centre and a way out. It favours new ground and gentler starts. Nav2 can
+replan as it drives to each viewpoint, as for a `G` goal. **Backing up
+straight** means a short recovery (30 cm at up to 0.15 m/s by default).
+Watch behind the rover throughout the run. After a backup the rover
+stops and chooses again. **Checking arrival on a fresh map** means the Pi
+is verifying the settled SLAM position before counting a forward leg.
+The raw scan overlay can still show close echoes filtered out of SLAM
+below 12 cm.
+
 The laptop supplies explicit start and resume requests and the existing
-supervision heartbeat. The confirmation covers successive legs and up
-to three automatic replans after going off course. During **Replan 1/3**
-the rover can move again on a fresh map. Use **Pause** to keep it stopped.
+supervision heartbeat. A confirmation covers successive goals, automatic
+replanning and recovery. Use **Pause** to keep the rover stopped.
 
 See [onboard settings and tests](../../docs/drive_controller.md#supervised-frontier-exploration)
 for tuning in [rover_params.yaml](../../ugv_bot/src/ugv_bringup/config/rover_params.yaml).

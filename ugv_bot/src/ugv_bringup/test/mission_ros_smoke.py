@@ -29,16 +29,17 @@ def check_explore_cancellation(runtime):
     io.supervisor = s = Supervisor(io)
     s.survey = Survey((0., 0., 0.))
     s.survey.leg = ((0., 0.), (1., 0.))
-    io.kind, io.handle = 'follow_path', NS(cancel_goal_async=lambda: None)
+    io.kind, io.handle = 'navigate_to_pose', NS(cancel_goal_async=lambda: None)
     io.cancelling = io.cancel_sent = False
     now = time.monotonic()
     io.accepted_at = now-1.
-    s.stop('next', 'Off course', now)
+    s.stop('next', 'Mapped clearance ahead lost', now)
     assert io.cancel_sent and not gate.armed
 
-    def deliver(speed=.134, *, conflict=True, writers=1, source='drive/nav2', age=.054):
+    def deliver(speed=.134, *, conflict=True, writers=1, source='drive/nav2', age=.054, yaw=0.):
         msg = Twist()
         msg.linear.x = speed
+        msg.angular.z = yaw
         # Delivery 47 ms after the brake, normally sent 7 ms before it.
         stamp = gate.reset_stamp + round((.047-age)*1e9)
         gate.conflict_until = 0.
@@ -59,11 +60,32 @@ def check_explore_cancellation(runtime):
     deliver()
     io.foreign = set()
     s.survey.reverse = True
-    deliver(-.10, conflict=False)
-    deliver(-.16)
-    io.handle = None
+    io.kind = 'backup'
     deliver(-.10)
+    behavior = NS(node_name='behavior_server', node_namespace=io.node.get_namespace())
+    with patch.object(io.node, 'get_publishers_info_by_topic', return_value=[behavior]*3):
+        deliver(-.10, source='drive/behavior', conflict=False)
+        deliver(-.16, source='drive/behavior')
+        deliver(-.10, source='drive/behavior', yaw=.001)
+        deliver(.10, source='drive/behavior')
+        deliver(-.10, source='drive/behavior', writers=0)
+        io.handle = None
+        deliver(-.10, source='drive/behavior')
     print('PASS only in-flight commands from the cancelling Explore controller were discarded.')
+
+    # A recovery Twist can request a stop but it cannot authorise reverse.
+    io.gate = gate = Gate(c, 'ros')
+    io.kind, io.handle = 'navigate_to_pose', NS()
+    io.cancelling = io.cancel_sent = False
+    s.state, s.nav_sent, s.survey.reverse = 'running', True, False
+    msg = Twist()
+    msg.linear.x = -.15000000596046448
+    with patch.object(io.node, 'get_publishers_info_by_topic', return_value=[behavior]*3):
+        for io.recoveries, io.motion_actions in [(0, set()), (1, set()), (0, {'backup'}), (1, {'backup'})]:
+            io.velocity('drive/behavior', msg, time.time_ns(), now, .01, 1)
+            assert s.survey.backup_requested == bool(io.recoveries and io.motion_actions)
+            assert not gate.armed and gate.velocity == (0., 0.) and not gate.last_stamp
+    print('PASS a verified Nav2 recovery request never powered the wheels directly.')
 
 
 def main():

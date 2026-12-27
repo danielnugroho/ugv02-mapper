@@ -8,7 +8,7 @@ The rover runs ROS 2 Jazzy on a Raspberry Pi 5, with SLAM Toolbox for mapping, N
 
 - **Autonomous navigation** via Nav2 with SmacPlanner2D and Regulated Pure Pursuit controller
 - **SLAM mapping** using SLAM Toolbox with loop closure and graph optimization
-- **[Supervised frontier exploration](docs/operator_console.md#supervised-exploration)** with Pi-selected viewpoints, short Nav2 paths and manual takeover
+- **[Supervised frontier exploration](docs/operator_console.md#supervised-exploration)** with Pi-selected Nav2 goals, checked straight backups and manual takeover
 - **EKF sensor fusion** combining wheel odometry velocities with BNO085 IMU gyroscope
 - **Pre-programmed missions** with mixed relative (drive/turn) and absolute (Nav2 waypoint) commands
 - **WASD teleoperation** with real-time WebRTC video feed

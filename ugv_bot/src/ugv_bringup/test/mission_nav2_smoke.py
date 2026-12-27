@@ -31,7 +31,6 @@ def main():
     from sensor_msgs.msg import LaserScan
     from tf2_ros import TransformBroadcaster
     from ugv_bringup.mission_transport import SOCKET
-    from ugv_bringup.exploration import closest_point
     from ugv_bringup.frontiers import SETTINGS
     from ugv_bringup.profile_store import launch_settings
     from ugv_bringup.utils.constants import HARDWARE
@@ -48,16 +47,18 @@ def main():
     block_rear = '--explore-rear' in sys.argv
     interrupt = '--explore-takeover' in sys.argv
     correction = '--explore-correction' in sys.argv
-    reverse = '--explore-reverse' in sys.argv or correction
+    reverse = '--explore-reverse' in sys.argv
+    corridor = '--explore-corridor' in sys.argv
+    bend = '--explore-bend' in sys.argv
+    block_strip = '--explore-blocked-strip' in sys.argv
+    explore_recovery = '--explore-recovery' in sys.argv or block_strip
     turn = '--explore-turn' in sys.argv
     partial = '--explore-partial' in sys.argv
-    repeat_drift = '--explore-replan-limit' in sys.argv
-    drift = '--explore-replan' in sys.argv or repeat_drift
-    survey = ('--explore' in sys.argv or reverse or turn or partial or drift or lose_link or block_exit
-              or block_front or block_rear or interrupt)
+    drift = '--explore-replan' in sys.argv
+    survey = any(arg.startswith('--explore') for arg in sys.argv)
     requested_mission = requested_explore = requested_stage = False
     blocked_backup = '--blocked-backup' in sys.argv
-    recovery = '--recovery' in sys.argv or blocked_backup
+    recovery = '--recovery' in sys.argv or blocked_backup or explore_recovery
     # Use a straight leg for manual takeover and automatic recovery.
     goal = .9 if handover or recovery else 3.3
     rclpy.init(args=['--ros-args','--params-file','config/rover_params.yaml','-p','drive_mode:=manual','-p','publish_tf:=false'])
@@ -117,7 +118,9 @@ def main():
     peer.setblocking(False)
     x = y = 0.
     map_shift = 0.
-    yaw = .25 if reverse else 0.  # Exercise steering during the initial reverse ramp.
+    yaw = .25 if reverse else 0.  # Even off-axis, the backup must stay straight.
+    if corridor:
+        yaw = math.pi/4
     if turn:
         yaw = 1.25  # Open floor with a steep approach to the first path.
     peak_error = 0.
@@ -128,8 +131,11 @@ def main():
     last_grid = lost = 0.
     resumed = False
     revealed = False
-    shifted = set()
-    replanned = 0
+    shifted = None
+    backup_start = None
+    backup_end = None
+    new_paths = 0
+    recovery_stop = backup_stop = None
     try:
         while time.monotonic()-start < 43.:
             now = time.monotonic()
@@ -142,6 +148,16 @@ def main():
             if reverse:
                 assert -SETTINGS.reverse_limit(HARDWARE) - .001 <= v <= 0., (cmd, x, yaw)
                 assert max(cmd['L'], cmd['R']) <= 0., cmd
+            if survey and v < 0:
+                assert (reverse or explore_recovery) and not block_strip
+                assert w == 0 and v >= -SETTINGS.reverse_limit(HARDWARE) - .001, cmd
+                assert bridge.mission.kind == 'backup'
+                assert bridge.mission.supervisor.survey.reverse
+                if backup_start is None:
+                    backup_start = (x, y)
+                backup_end = (x, y)
+            if survey:
+                assert cmd['L'] * cmd['R'] >= 0., cmd
             if recovery:
                 assert v or not w, 'Expected both tracks stopped between changes of direction'
                 direction = 1 if v > 0 else -1 if v < 0 else 0
@@ -151,25 +167,23 @@ def main():
             yaw += w*dt
             supervisor = bridge.mission.supervisor
             g = bridge.gate
-            if correction and x < -.30:
-                # Keep wheel odometry continuous as SLAM moves the robot
-                # 12 cm farther from its original map target.
-                map_shift = .12
-            if drift and supervisor.survey and supervisor.nav_sent:
+            if explore_recovery and supervisor.survey:
                 run = supervisor.survey
-                if run.replans > replanned:
-                    assert run.legs == 0 and not g.armed and not v and not w
-                    assert bridge.mission.explorer.latest[0] >= run.since > max(shifted)
-                    replanned = run.replans
-                # Synthetic lateral slip on open floor. Exercise real cancellation
-                # and planning without sending a Resume request.
-                if abs(v) > .08 and run.started not in shifted and (repeat_drift or not shifted):
-                    y += .25 if y < .12 else -.25
-                    assert closest_point((x, y), run.leg)[1] > SETTINGS.max_path_deviation
-                    shifted.add(run.started)
+                if run.backup_requested and not g.armed and not v and not w:
+                    recovery_stop = recovery_stop or now
+                if run.reverse and v:
+                    assert recovery_stop and bridge.mission.explorer.latest[0] >= run.since > recovery_stop
+                if backup_end and not g.armed and not v and not w:
+                    backup_stop = backup_stop or now
+                if backup_end and v > 0:
+                    assert backup_stop and bridge.mission.explorer.latest[0] >= run.since > backup_stop
+            if correction and x > .30:
+                map_shift = -.12  # Wheel odometry is 12 cm ahead of the SLAM pose.
+            if drift and supervisor.survey and supervisor.nav_sent and v > .08 and not shifted:
+                shifted = supervisor.survey.started
+                y += .25  # A new route is needed, without cancelling the goal.
             if turn and supervisor.nav_sent and supervisor.survey:
-                _, error = closest_point((x, y), supervisor.survey.leg)
-                peak_error = max(peak_error, error)
+                peak_error = max(peak_error, abs(y))
             if g.key:
                 seen.add(g.owner)
             for k, val in dict(chassis=12., moving=bool(v or w), laser_front=True,
@@ -194,12 +208,29 @@ def main():
                         floor.data = [-1 if i >= 116 else 0 for j in range(160) for i in range(160)]
                         floor.data[80*160+102] = 50
                 elif reverse:
-                    # A single rear frontier disappears as the rover backs towards it.
-                    floor.data = [-1 if x > -.6 and i < 50 else 0 for j in range(160) for i in range(160)]
+                    # Only a rear frontier. Remove it once the rover has stopped.
+                    if backup_end and not g.armed and not v and not w:
+                        revealed = True
+                    floor.data = [-1 if not revealed and i < 50 else 0 for j in range(160) for i in range(160)]
+                elif bend:
+                    # A 90 cm corridor turns left at x = 0.70 m.
+                    floor.data = [100 if not (71 <= j < 89 and i < 103 or 85 <= i < 103 and j >= 71)
+                                  else -1 if y < .42 and j >= 103 else 0
+                                  for j in range(160) for i in range(160)]
+                elif corridor:
+                    # A 90 cm wide diagonal passage with a frontier at 1.75 m.
+                    scale = .05/math.sqrt(2.)
+                    floor.data = [100 if abs(i-j)*scale >= .45 else
+                                  -1 if x < .60 and (i+j-159)*scale > 1.75 else 0
+                                  for j in range(160) for i in range(160)]
                 else:
                     end = 116 if x < .8 else 144 if x < 2. else 160
                     floor.data = [100 if block_exit and x >= .65 and i == 80 else -1 if i >= end else 0
                                   for j in range(160) for i in range(160)]
+                    if block_strip and recovery_stop:
+                        # At rest the robot and the exit are clear, but a
+                        # newly unknown cell is too close to the backup.
+                        floor.data[80*160+int((x+4.-.40)/.05)] = -1
                 grid.publish(floor)
             m = Odometry()
             m.header.stamp, m.header.frame_id, m.child_frame_id = stamp, 'odom', 'base_link'
@@ -213,7 +244,7 @@ def main():
             if recovery:
                 # Clear the temporary front obstacle when backup starts,
                 # even when the only command from the behaviour server is zero.
-                blocked = x >= .18 and 'drive/behavior' not in g.last_stamp
+                blocked = x >= (.76 if block_strip else .18) and 'drive/behavior' not in g.last_stamp
                 scan.ranges[180] = .32 if blocked else 9.
             scans.publish(scan)
             a, b = TransformStamped(), TransformStamped()
@@ -227,6 +258,8 @@ def main():
             for _ in range(16):
                 executor.spin_once(timeout_sec=.0003)
             while paths:
+                if shifted and supervisor.survey and supervisor.survey.started == shifted:
+                    new_paths += 1
                 for pose in paths.pop().poses:
                     path_offset = max(path_offset, abs(pose.pose.position.y))
             try:
@@ -244,13 +277,14 @@ def main():
             if status['switching']:
                 assert not g.armed and not g.ramp_direction
             elif survey and status['mode'] == 'mission':
-                assert 'drive/behavior' not in seen
-                if not reverse:
+                if not (reverse or explore_recovery):
+                    assert 'drive/behavior' not in seen
                     assert v >= 0
                 if partial and supervisor.nav_sent:
                     leg, plan = supervisor.survey.leg, bridge.mission.planned
                     assert leg == plan[:len(leg)] and leg[-1][0] < .85 < plan[-1][0]
-                if state == 'idle' and not requested_explore and not status['inhibit'] and now-start > 5:
+                if (state == 'idle' and not requested_explore and not status['inhibit'] and now-start > 5
+                        and bridge.mission.client.server_is_ready() and not bridge.mission.explore_inhibit()):
                     assert status['can_explore']
                     requested_explore = True
                     request.update(action='explore')
@@ -264,10 +298,10 @@ def main():
                         request.update(action='resume')
                 elif state == 'paused':
                     assert not g.armed and not bridge.mission.nav_busy and not v and not w, status
-                    if repeat_drift:
-                        assert 'Replan limit' in status['reason'] and status['survey']['legs'] == 0, status
-                        assert replanned == SETTINGS.max_replans == len(shifted)-1
-                        print('PASS repeated drift stopped after', replanned, 'automatic replans.')
+                    if block_strip:
+                        assert recovery_stop and 'No clear mapped space' in status['reason'], status
+                        assert not backup_start and seen == {'drive/nav2'}, seen
+                        print('PASS fresh map vetoed Nav2 recovery before any reverse motion.')
                         return
                     assert ((block_exit and 'route back' in status['reason']) or
                             (block_front and 'Front blocked' in status['reason']) or
@@ -277,29 +311,47 @@ def main():
                     return
                 if state == 'completed':
                     if drift:
-                        assert not repeat_drift and len(shifted) == replanned == 1
-                        assert supervisor.survey.replans == 0
-                        print('PASS off-course brake, fresh map, new plan and automatic continuation.')
+                        assert shifted and new_paths and supervisor.survey.replans == 0
+                        print('PASS Nav2 updated its plan after 25 cm of lateral slip.')
+                    if bend:
+                        assert not g.armed and y >= .42 and .50 < x < .90, (x, y, status)
+                        assert status['survey']['legs'] == 2 and seen == {'drive/nav2'}, status
+                        corner, goal = supervisor.survey.visited
+                        assert abs(corner[0]-goal[0]) < .06 and abs(corner[1]) < .05
+                        print('PASS Nav2 rounded the corner in a 90 cm corridor with two forward goals.')
+                        return
+                    if corridor:
+                        assert not g.armed and x >= .60 and abs(x-y) < .12, status
+                        assert status['survey']['legs'] == 1 and seen == {'drive/nav2'}, status
+                        print('PASS Nav2 reached a frontier in a diagonal 90 cm corridor.')
+                        return
+                    if correction:
+                        target = supervisor.survey.visited[-1]
+                        error = math.dist((x+map_shift, y), target)
+                        assert map_shift and error <= HARDWARE.xy_goal_tolerance + floor.info.resolution, error
+                        print(f'PASS mid-leg SLAM correction, settled map error {error*100:.1f} cm.')
                     if partial:
                         assert revealed and not g.armed and not v and not w, status
                         assert status['survey']['legs'] == 1 and seen == {'drive/nav2'}, status
                         print('PASS shortened leg, standstill and fresh map before reassessment.')
                         return
-                    if reverse:
-                        assert not block_rear and not g.armed and not v and not w and x < -.6, status
-                        assert status['survey']['legs'] == 1 and seen == {'drive/nav2'}, status
-                        if correction:
-                            target, = supervisor.survey.visited
-                            error = math.dist((x+map_shift, y), target)
-                            assert map_shift and error <= HARDWARE.xy_goal_tolerance + floor.info.resolution, error
-                            print(f'PASS mid-leg SLAM correction, settled map error {error*100:.1f} cm.')
-                        print('PASS checked reverse path, standstill and fresh map after the last frontier.')
+                    if reverse or explore_recovery:
+                        assert backup_start and backup_end and not g.armed and not v and not w, status
+                        assert abs(math.dist(backup_start, backup_end)-SETTINGS.backup_distance) < .04
+                        if reverse:
+                            assert not block_rear and revealed and status['survey']['legs'] == 0
+                            assert seen == {'drive/behavior'} and yaw == .25, seen
+                            print('PASS straight backup, standstill and fresh map without a frontier arrival.')
+                            return
+                        assert directions[:6] == [0, 1, 0, -1, 0, 1], directions
+                        assert status['survey']['legs'] == 2 and seen == {'drive/nav2','drive/behavior'}, status
+                        print('PASS Nav2 recovery, checked straight backup, stop and new forward goal.')
                         return
                     assert not (lose_link or block_exit or block_front or block_rear or g.armed) and x >= 2.
                     assert not interrupt or resumed
                     assert status['survey']['legs'] == 2 and seen == {'drive/nav2'}, status
                     if turn:
-                        assert SETTINGS.path_deviation < peak_error <= SETTINGS.max_path_deviation, peak_error
+                        assert peak_error > SETTINGS.path_deviation, peak_error
                         print(f'PASS open turn with {peak_error*100:.1f} cm peak tracking error.')
                     print('PASS two checked exploration legs and standstill after the last frontier.')
                     return

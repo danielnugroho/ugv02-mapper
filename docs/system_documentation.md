@@ -388,7 +388,9 @@ in ForceSuccess** (so a blocked backup does not abort the recovery), and Wait
 For a managed `G` goal, the [drive controller](drive_controller.md#nav2-recovery-handover)
 waits for the outgoing Nav2 server to command zero and for the wheels to
 stop before the other server can move the rover. The same rule applies
-when returning to path following after backup.
+when returning to path following after backup. For a supervised frontier
+goal, the Pi intercepts a reverse request and checks a separate
+[short straight backup](drive_controller.md#straight-backup-during-exploration).
 
 ### 7.2 Sending goals
 
@@ -656,13 +658,13 @@ and [ROS recovery](drive_controller.md#recover-from-a-stop).
 In mapping sessions the Pi [detects frontiers](drive_controller.md#supervised-frontier-exploration)
 and publishes display hints on `/ugv/frontiers`. Manual driving remains
 operator-controlled. After explicit [Explore](operator_console.md#supervised-exploration)
-confirmation, the supervisor compares Nav2 paths and follows short sections
-with continued operator supervision. It prefers a checked reverse path to
-new ground over a forward revisit. The Pi verifies each
+confirmation, the supervisor checks short approaches, mapped clearance
+and a route to the original start. It sends each forward destination to
+the same Nav2 navigator as a `G` goal. The Pi verifies each
 [arrival in the SLAM map](drive_controller.md#arrival-in-the-slam-map)
-after standstill. After a tracking error it can stop
-and replan up to three times on fresh maps. A lost link or a protective
-stop pauses exploration until the operator intervenes.
+after standstill. Recovery or lack of a forward approach can trigger a
+single checked straight backup, followed by a fresh survey. A lost link
+or protective stop pauses exploration until the operator intervenes.
 
 ---
 

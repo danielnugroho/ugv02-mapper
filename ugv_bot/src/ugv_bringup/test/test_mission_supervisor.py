@@ -117,7 +117,7 @@ class Sequencing(unittest.TestCase):
         self.s.stage(plan([['D',1.]], radio='independent', failure='skip'))
         self.io.explorer = SimpleNamespace(latest=None)
         self.io.explore_inhibit = lambda: ''
-        self.io.map_pose = lambda: self.io.pose
+        self.io.map_pose = lambda **kw: self.io.pose
         self.tick()
         self.s.request('explore', self.now)
         self.assertIsNone(self.s.plan)
@@ -156,7 +156,9 @@ class Sequencing(unittest.TestCase):
         self.io.explore_inhibit = Mock(return_value='')
         self.io.explorer = SimpleNamespace(latest=None, current=True)
         self.io.plan_to = Mock(return_value=True)
-        self.io.follow = Mock(return_value=True)
+        self.io.navigate = Mock(return_value=True)
+        self.io.moving_forward = True
+        self.io.back_up = Mock(return_value=True)
         self.tick()
         self.s.request('explore', self.now)
         grid = (44, 21, .1, 0., 0., 0., (bytes(40)+bytes([255])*4)*21)
@@ -204,7 +206,7 @@ class Sequencing(unittest.TestCase):
         self.tick()
         self.assertEqual((survey.legs, survey.visited), (1, [goal]))
         self.assertEqual(self.io.plan_to.call_count, 2)
-        self.assertEqual(self.io.follow.call_count, 1)
+        self.io.navigate.assert_called_once_with(*goal, None)
 
     def test_interrupted_arrival_is_discarded_on_resume(self):
         self.start_explore_leg()
@@ -221,18 +223,21 @@ class Sequencing(unittest.TestCase):
         self.assertEqual(self.s.survey.visited, [])
         self.assertFalse(self.s.nav_sent)
 
-    def off_course_stop(self):
+    def lost_clearance_stop(self):
         self.start_explore_leg()
-        self.io.pose = (1.25, 1.26, 0.)
+        raw = bytearray(self.floor[-1])
+        raw[10*44+25] = 100
+        grid = (*self.floor[:-1], bytes(raw))
+        self.io.explorer.latest = (self.now, detect(grid, self.io.pose, automatic=True))
         self.tick()
         self.assertEqual((self.s.state, self.s.after), ('stopping', 'next'))
         self.assertTrue(self.io.cancelled)
         self.assertFalse(self.s.nav_sent)
         self.assertEqual(self.io.target, (0., 0.))
-        self.assertIn('Off course', self.s.reason)
+        self.assertIn('target no longer clear', self.s.reason)
 
     def test_explore_replan_waits_for_terminal_cancel_stillness_and_a_new_map(self):
-        self.off_course_stop()
+        self.lost_clearance_stop()
         self.tick()
         self.assertEqual(self.s.state, 'stopping')
         self.io.nav_busy, self.io.result = False, 'Nav2 cancelled'
@@ -242,22 +247,54 @@ class Sequencing(unittest.TestCase):
         self.io.explorer.latest = (self.now, view)
         self.io.stationary = True
         self.tick()
+        self.assertEqual(self.s.state, 'stopping')
+        self.tick()
         self.assertEqual(self.s.state, 'running')
         self.tick()
         self.assertEqual(self.io.plan_to.call_count, 1)
-        self.assertEqual(self.io.follow.call_count, 1)
+        self.assertEqual(self.io.navigate.call_count, 1)
         self.io.explorer.latest = (self.now, view)
         self.tick()
         self.assertEqual(self.io.plan_to.call_count, 2)
         self.assertEqual(self.s.survey.home, (1.05, 1.05))
         self.assertIn('Replan 1/3', self.s.status(self.now)['survey']['detail'])
 
+    def test_recovery_rechecks_new_map_before_any_reverse(self):
+        for blocked in (True, False):
+            with self.subTest(blocked=blocked):
+                self.setUp()
+                self.start_explore_leg()
+                self.s.survey.backup_requested = True
+                self.tick()
+                self.assertTrue(self.io.cancelled)
+                self.assertFalse(self.s.nav_sent)
+                self.assertEqual(self.io.target, (0., 0.))
+                self.io.nav_busy, self.io.result = False, 'Nav2 cancelled'
+                self.tick()
+                self.io.stationary = True
+                self.tick()
+                self.tick()
+                self.tick()
+                self.io.back_up.assert_not_called()
+                raw = bytearray(self.floor[-1])
+                if blocked:
+                    raw[10*44+5] = 100
+                view = detect((*self.floor[:-1], bytes(raw)), self.io.pose, automatic=True)
+                self.io.explorer.latest = (self.now, view)
+                self.tick()
+                if blocked:
+                    self.io.back_up.assert_not_called()
+                    self.assertEqual(self.s.after, 'paused')
+                else:
+                    self.io.back_up.assert_called_once_with(.30, .15)
+                    self.assertTrue(self.s.nav_sent and self.s.survey.reverse)
+
     def test_explore_replan_never_overrides_a_stop_during_cancellation(self):
         for cause in ('Front blocked', 'Rear blocked', 'Nav2 aborted', 'Lost pose',
                       'disconnect', 'pause', 'manual', 'abort'):
             with self.subTest(cause=cause):
                 self.setUp()
-                self.off_course_stop()
+                self.lost_clearance_stop()
                 if cause in ('pause', 'manual', 'abort'):
                     self.s.request(cause, self.now)
                 elif cause == 'disconnect':
@@ -276,7 +313,7 @@ class Sequencing(unittest.TestCase):
                 self.tick()
                 self.assertEqual(self.s.state, 'aborted' if cause == 'abort' else 'paused')
                 self.assertEqual(self.io.plan_to.call_count, 1)
-                self.assertEqual(self.io.follow.call_count, 1)
+                self.assertEqual(self.io.navigate.call_count, 1)
 
     def test_resume_uses_remaining_distance(self):
         self.start([['D',1.]])
