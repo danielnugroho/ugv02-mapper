@@ -31,6 +31,7 @@ def main():
     from sensor_msgs.msg import LaserScan
     from tf2_ros import TransformBroadcaster
     from ugv_bringup.mission_transport import SOCKET
+    from ugv_bringup.exploration import closest_point
     from ugv_bringup.frontiers import SETTINGS
     from ugv_bringup.profile_store import launch_settings
     from ugv_bringup.utils.constants import HARDWARE
@@ -47,7 +48,9 @@ def main():
     block_rear = '--explore-rear' in sys.argv
     interrupt = '--explore-takeover' in sys.argv
     reverse = '--explore-reverse' in sys.argv
-    survey = '--explore' in sys.argv or reverse or lose_link or block_exit or block_front or block_rear or interrupt
+    turn = '--explore-turn' in sys.argv
+    survey = ('--explore' in sys.argv or reverse or turn or lose_link or block_exit
+              or block_front or block_rear or interrupt)
     requested_mission = requested_explore = False
     blocked_backup = '--blocked-backup' in sys.argv
     recovery = '--recovery' in sys.argv or blocked_backup
@@ -110,6 +113,9 @@ def main():
     peer.setblocking(False)
     x = y = 0.
     yaw = .25 if reverse else 0.  # Exercise steering during the initial reverse ramp.
+    if turn:
+        yaw = 1.25  # Open floor with a steep approach to the first path.
+    peak_error = 0.
     last = start = time.monotonic()
     seen, previous, path_offset = set(), '', 0.
     directions = []
@@ -135,6 +141,10 @@ def main():
                     directions.append(direction)
             x, y = x+v*math.cos(yaw)*dt, y+v*math.sin(yaw)*dt
             yaw += w*dt
+            supervisor = bridge.mission.supervisor
+            if turn and supervisor.nav_sent and supervisor.survey:
+                _, error = closest_point((x, y), supervisor.survey.leg)
+                peak_error = max(peak_error, error)
             g = bridge.gate
             if g.key:
                 seen.add(g.owner)
@@ -231,6 +241,9 @@ def main():
                     assert not (lose_link or block_exit or block_front or block_rear or g.armed) and x >= 2.
                     assert not interrupt or resumed
                     assert status['survey']['legs'] == 2 and seen == {'drive/nav2'}, status
+                    if turn:
+                        assert SETTINGS.path_deviation < peak_error <= SETTINGS.max_path_deviation, peak_error
+                        print(f'PASS open turn with {peak_error*100:.1f} cm peak tracking error.')
                     print('PASS two checked exploration legs and standstill after the last frontier.')
                     return
                 if lose_link and abs(x) > .15:

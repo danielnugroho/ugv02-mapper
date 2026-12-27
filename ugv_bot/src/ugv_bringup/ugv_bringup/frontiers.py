@@ -23,6 +23,7 @@ class Settings:
     max_turn_deg: float
     reverse_speed: float
     path_deviation: float
+    max_path_deviation: float
     map_timeout_s: float
     progress_timeout_s: float
     leg_timeout_s: float
@@ -34,12 +35,13 @@ class Settings:
         for name, value in vars(self).items():
             positive(name, value)
         if (self.travel_clearance < self.frontier_clearance or self.max_turn_deg > 90
-                or self.path_deviation >= self.travel_clearance or self.max_leg < self.frontier_min_distance
+                or not self.path_deviation <= self.max_path_deviation < self.travel_clearance
+                or self.max_leg < self.frontier_min_distance
                 or type(self.max_legs) is not int or type(self.no_gain_limit) is not int):
             raise ValueError('Check exploration clearance, leg, turn and retry limits')
 
     def for_radius(self, radius):
-        """Reserve the footprint, worst permitted tracking error and body margin once."""
+        """Reserve the footprint, base tracking error and body margin once."""
         required = radius + self.path_deviation + self.body_margin
         return replace(self, travel_clearance=max(self.travel_clearance, required))
 
@@ -60,15 +62,23 @@ class Preview:
     area: float = 0.
     pose: tuple = ()
 
-    def clear(self, point):
-        """Membership also checks connectivity to the rover through wide floor."""
+    def clear(self, point, *, extra_cells=0):
+        """Every reachable centre already has the required clearance on all sides."""
         if not self.reachable:
             return False
         w, h, res, ox, oy, yaw = self.geometry
         dx, dy = point[0]-ox, point[1]-oy
         x = floor((cos(yaw)*dx+sin(yaw)*dy)/res)
         y = floor((cos(yaw)*dy-sin(yaw)*dx)/res)
-        return 0 <= x < w and 0 <= y < h and bool(self.reachable[(y+1)*(w+2)+x+1])
+        k = extra_cells
+        if not (k <= x < w-k and k <= y < h-k):
+            return False
+        stride = w+2
+        centre = (y+1)*stride+x+1
+        if not k:
+            return bool(self.reachable[centre])
+        return all(0 not in self.reachable[i-k:i+k+1]
+                   for i in range(centre-k*stride, centre+k*stride+1, stride))
 
 
 def clusters(cells, offsets, minimum):

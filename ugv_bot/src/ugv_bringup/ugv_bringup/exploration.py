@@ -1,4 +1,5 @@
 """Supervised, short Nav2 paths. Only the mission supervisor can run a survey."""
+from itertools import pairwise
 from math import atan2, ceil, dist, isfinite, pi, radians, remainder, tau
 
 from .frontiers import SETTINGS
@@ -8,6 +9,37 @@ from .utils.constants import HARDWARE
 def within_turn_limit(heading, reference, limit_deg):
     """Use the shortest angle across ±π and allow roundoff at the inclusive limit."""
     return abs(remainder(heading - reference, tau)) <= radians(limit_deg) + 1e-12
+
+
+def closest_point(xy, path):
+    """Project onto the finite segments of the current leg, including its ends."""
+    nearest = path[0]
+    best = dist(xy, nearest)
+    for (x, y), (u, v) in pairwise(path):
+        dx, dy = u-x, v-y
+        length_sq = dx*dx + dy*dy
+        if not length_sq:
+            continue
+        fraction = ((xy[0]-x)*dx + (xy[1]-y)*dy) / length_sq
+        t = max(0., min(1., fraction))
+        point = x+t*dx, y+t*dy
+        error = dist(xy, point)
+        if error < best:
+            nearest, best = point, error
+    return nearest, best
+
+
+def tracking_limit(view, xy, nearest, limits=SETTINGS):
+    """Allow extra error only for complete rings of clear cells at both positions."""
+    resolution = view.geometry[2]
+    limit = limits.path_deviation
+    cells = 0
+    while limit < limits.max_path_deviation:
+        cells += 1
+        if not (view.clear(xy, extra_cells=cells) and view.clear(nearest, extra_cells=cells)):
+            break
+        limit += resolution
+    return min(limit, limits.max_path_deviation)
 
 
 def route_clear(view, start, path):
@@ -176,9 +208,13 @@ class Survey:
     def follow(self, io, pose, view, now):
         if not within_turn_limit(pose[2], self.heading, SETTINGS.max_turn_deg):
             return 'paused', 'Exploration turn limit reached'
-        if (not route_clear(view, self.leg[0], self.leg)
-                or min(dist(pose[:2], p) for p in self.leg) > SETTINGS.path_deviation):
-            return 'paused', 'Exploration path no longer clear or on course'
+        if not route_clear(view, self.leg[0], self.leg):
+            return 'paused', 'Exploration path no longer clear'
+        nearest, error = closest_point(pose[:2], self.leg)
+        if error > SETTINGS.path_deviation:
+            limit = tracking_limit(view, pose[:2], nearest)
+            if error > limit + 1e-12:
+                return 'paused', f'Off course by {error*100:.1f} cm (limit {limit*100:g} cm)'
         remaining = dist(pose[:2], self.leg[-1])
         if io.result == 'success':
             if remaining > HARDWARE.xy_goal_tolerance + view.geometry[2]:

@@ -482,3 +482,17 @@ no previous ROS setup).
   Reverse exploration now keeps steering straight through the low-speed
   part of the ramp. Isolated Nav2 tests verified reverse wheel direction,
   rear obstruction and link loss. Physical testing of this change is pending.
+
+### 2026-12-27 — Adaptive exploration tracking
+
+- During a live turn the path still passed its clearance check, but the
+  rover centre moved over 7 cm from the path and Explore paused. The old
+  message combined tracking error and a blocked route.
+- Added [adaptive tracking](drive_controller.md#adaptive-path-tracking)
+  on forward and reverse legs. The Pi measures distance to path segments
+  and allows 7–20 cm based on extra mapped space. The 30 cm clearance
+  and one-sided pivot protection are unchanged. The console now reports
+  the error and limit separately from a loss of route clearance.
+- On the same simulated open turn, the fixed limit paused the run.
+  Adaptive tracking allowed a peak error of about 14 cm and both legs
+  completed. Physical verification is pending.

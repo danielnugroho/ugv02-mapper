@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from ugv_bringup.exploration import Survey, checked_leg
+from ugv_bringup.exploration import Survey, checked_leg, closest_point, tracking_limit
 from ugv_bringup.frontiers import SETTINGS, Preview, detect
 
 
@@ -73,6 +73,7 @@ class DetectionTests(unittest.TestCase):
         limits = SETTINGS.for_radius(.18)
         self.assertAlmostEqual(limits.travel_clearance, .30)
         self.assertAlmostEqual(limits.path_deviation, .07)
+        self.assertAlmostEqual(limits.max_path_deviation, .20)
         self.assertAlmostEqual(SETTINGS.for_radius(.25).travel_clearance, .37)
         self.assertAlmostEqual(replace(SETTINGS, path_deviation=.20).for_radius(.18).travel_clearance, .43)
         pose = (.525, .525, 0.)
@@ -88,9 +89,44 @@ class DetectionTests(unittest.TestCase):
     def test_bad_limits_are_rejected(self):
         for change in (dict(travel_clearance=.2), dict(max_turn_deg=0), dict(max_turn_deg=90.01),
                        dict(path_deviation=.5), dict(body_margin=0.), dict(reverse_speed=-.1),
+                       dict(max_path_deviation=.06), dict(max_path_deviation=.30),
                        dict(max_leg=.2), dict(max_legs=2.5), dict(progress_timeout_s=float('nan'))):
             with self.assertRaises(ValueError):
                 replace(SETTINGS, **change)
+
+
+class TrackingTests(unittest.TestCase):
+    def test_measure_to_segments_including_corners_duplicates_and_ends(self):
+        path = ((0., 0.), (0., 0.), (1., 0.), (1., 1.))
+        for xy, nearest in (((.5, .04), (.5, 0.)), ((.98, .4), (1., .4)),
+                            ((1.1, -.1), (1., 0.)), ((-.1, 0.), path[0]), ((1., 1.1), path[-1])):
+            point, error = closest_point(xy, path)
+            self.assertEqual(point, nearest)
+            self.assertAlmostEqual(error, dist(xy, nearest))
+
+    def test_only_complete_clear_rings_around_both_positions_count(self):
+        # On this 5 cm grid the path and rover centres lie in rows 20 and 22.
+        nearest, xy = (1.025, 1.025), (1.025, 1.125)
+        for mark in ('#', '?', '~'):
+            for offset, expected in ((7, .07), (8, .12), (9, .17), (10, .20)):
+                for row in (20-offset, 22+offset):
+                    rows = ['.'*41]*41
+                    rows[row] = '.'*20+mark+'.'*20
+                    view = detect(sample(rows, .05), (*xy, 0.), automatic=True)
+                    self.assertTrue(view.clear(xy) and view.clear(nearest))
+                    self.assertAlmostEqual(tracking_limit(view, xy, nearest), expected)
+
+    def test_rotated_map_edge_and_larger_body_preserve_base_clearance(self):
+        grid = sample(['.'*41]*41, .05, (3., -2., pi/2))
+        xy = (3.-.425, -2.+1.025)
+        pose = (*xy, 0.)
+        view = detect(grid, pose, SETTINGS.for_radius(.18), automatic=True)
+        self.assertAlmostEqual(tracking_limit(view, xy, xy), .17)
+        larger = detect(grid, pose, SETTINGS.for_radius(.25), automatic=True)
+        self.assertTrue(larger.clear(xy))
+        self.assertAlmostEqual(tracking_limit(larger, xy, xy), .07)
+        fixed = replace(SETTINGS, max_path_deviation=SETTINGS.path_deviation)
+        self.assertAlmostEqual(tracking_limit(view, xy, xy, fixed), .07)
 
 
 class SurveyTests(unittest.TestCase):
@@ -109,7 +145,7 @@ class SurveyTests(unittest.TestCase):
         leg = checked_leg(self.view, self.pose, self.path, self.goal)
         self.assertGreater(dist(self.pose[:2], leg[-1]), 1.)
         self.assertLessEqual(dist(self.pose[:2], leg[-1]), SETTINGS.max_leg)
-        for path in (self.path[5:], self.path[:-5], (self.pose[:2], (.65, 1.05), self.goal),
+        for path in (self.path[2:], self.path[:-2], (self.pose[:2], (.65, 1.05), self.goal),
                      (self.pose[:2], (1.35, 1.05), (1.35, 1.45), self.goal)):
             self.assertFalse(checked_leg(self.view, self.pose, path, self.goal))
         self.assertFalse(checked_leg(self.view, (*self.pose[:2], pi), self.path, self.goal))
@@ -214,6 +250,9 @@ class SurveyTests(unittest.TestCase):
         self.assertTrue(self.s.permits_motion(-.15))
         for invalid in (-.16, 0., .1, float('nan')):
             self.assertFalse(self.s.permits_motion(invalid))
+        self.io.result = None
+        self.io.map_pose.return_value = (rear[4][0], 1.1315, 0.)
+        self.assertIsNone(self.s.tick(self.io, 11.5))
         self.io.map_pose.return_value = (*rear[-1], 0.)
         self.io.result = 'success'
         self.assertEqual(self.s.tick(self.io, 12.)[0], 'next')
@@ -242,12 +281,35 @@ class SurveyTests(unittest.TestCase):
         mixed = (self.pose[:2], (1.2, 1.05), goal)
         self.assertFalse(checked_leg(self.view, self.pose, mixed, goal, reverse=True))
 
+    def test_same_deviation_allowed_in_open_space_then_stopped_as_clearance_shrinks(self):
+        self.start_leg()
+        # The observed offset at cancellation was 8.15 cm.
+        self.io.map_pose.return_value = (1.05, 1.1315, 0.)
+        self.assertIsNone(self.s.tick(self.io, 11.2))
+        rows = ['.'*40+'?'*4]*21
+        rows[15] = '.'*10+'#'+rows[15][11:]
+        view = detect(sample(rows), self.io.map_pose.return_value, automatic=True)
+        self.io.explorer.latest = (12., view)
+        state, reason = self.s.tick(self.io, 12.)
+        self.assertEqual(state, 'paused')
+        self.assertIn('Off course', reason)
+        self.assertIn('limit 7 cm', reason)
+
+    def test_changed_route_reports_blockage_even_when_on_course(self):
+        self.start_leg()
+        rows = ['.'*40+'?'*4]*21
+        rows[10] = '.'*22+'#'+rows[10][23:]
+        self.io.explorer.latest = (12., detect(sample(rows), self.pose, automatic=True))
+        self.assertEqual(self.s.tick(self.io, 12.), ('paused', 'Exploration path no longer clear'))
+
     def test_stalled_off_path_stale_and_failed_legs_stop(self):
         self.start_leg()
         self.assertIn('progress', self.s.tick(self.io, 11.2+SETTINGS.progress_timeout_s)[1])
         self.assertIn('stale', self.s.tick(self.io, 11.+SETTINGS.map_timeout_s)[1])
-        self.io.map_pose.return_value = (1.05, 1.13, 0.)
-        self.assertIn('course', self.s.tick(self.io, 12.)[1])
+        self.io.map_pose.return_value = (1.05, 1.25, 0.)
+        self.assertIsNone(self.s.tick(self.io, 12.))
+        self.io.map_pose.return_value = (1.05, 1.26, 0.)
+        self.assertEqual(self.s.tick(self.io, 12.), ('paused', 'Off course by 21.0 cm (limit 20 cm)'))
         self.io.map_pose.return_value = self.pose
         for result in ('success', 'Nav2 aborted'):
             self.io.result = result

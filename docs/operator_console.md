@@ -366,11 +366,19 @@ guarantee an exit or drive itself home.**
 The green target marks the end of the leg. The rover will stop there
 and inspect the next map before choosing again.*
 
+**How far can the rover stray from the path?** Explore allows 7 cm in
+tight spaces and up to 20 cm on open floor, in either direction. The Pi
+checks for extra mapped room around the rover and the nearest part of
+the path as it drives. The original chassis still requires 30 cm of
+clearance. [Tracking settings and examples](drive_controller.md#adaptive-path-tracking)
+
 | What the strip reports | What to do |
 |---|---|
 | **Unmapped nearby** | Inspect the area. If clear, use manual control to observe the missing patch from another position. If the original start is still unmapped, abort the paused run and start **Explore** again on known floor. SLAM keeps running. |
 | **No clear forward or reverse approach** | None of the suggested paths passed all checks. A sharp bend or narrow section farther along a path can rule it out even when the floor beside the rover is clear. Inspect the map before repositioning. |
 | **Low clearance** | Check for obstacles or uncertain cells near the rover. Both directions require the same clearance. |
+| **Exploration path no longer clear** | Part of the planned leg has lost mapped clearance. Inspect the whole leg, including any newly unmapped area, before resuming. |
+| **Off course by 8.2 cm (limit 7 cm)** | The first number is the distance from the path. The second is the current limit. Check the map alignment and turning room. If necessary, face the rover towards a clearer approach before resuming. |
 | **Exploration turn limit reached** | Heading changed by more than 90° from the start of the leg. Check the pose and available turning room before resuming. |
 | **Clear route back to start lost** | Stop and inspect the route behind the rover. Check for an obstruction or map shift. Clear the exit before considering another run. |
 | **Supervision lost**, stale map or a protective stop | Verify physical standstill. Restore the link, check pose and sensors, then decide whether to resume. Reconnecting alone never resumes exploration. |

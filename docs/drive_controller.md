@@ -339,7 +339,8 @@ one-sided pivot, battery, sonar and LiDAR limits still apply.
 | `body_margin` | 0.05 m | Extra room beyond body radius and permitted departure from the planned path |
 | `max_leg`, `max_turn_deg` | 1.50 m, 90° | Maximum leg length and turn in either direction. The angle must be positive and at most 90°. The same limit applies to measured heading change from the start of the leg. |
 | `reverse_speed` | 0.15 m/s | Maximum linear speed on a reverse exploration leg. The profile's reverse speed and Nav2 cruise speed can lower this cap. |
-| `path_deviation` | 0.07 m | Limit departure from the path and mismatch at the planner endpoints |
+| `path_deviation` | 0.07 m | Base tracking tolerance. Also limits planner endpoint mismatch and movement while planning. |
+| `max_path_deviation` | 0.20 m | Upper limit for tracking on open floor. Set equal to `path_deviation` for a fixed limit. Keep below `travel_clearance`. |
 | `map_timeout_s`, `progress_timeout_s` | 8 s, 6 s | Stop on an old grid or failure to approach the endpoint by a grid cell |
 | `leg_timeout_s` | 20 s | Deadline for planning and a separate deadline for driving one leg |
 | `min_gain_m2`, `no_gain_limit` | 0.10 m², 3 legs | Pause after consecutive legs with little growth in known map area |
@@ -352,6 +353,28 @@ each way from the centre cell, a 13 × 13 square. The same check applies
 along the path and the route back. A larger chassis may therefore leave
 fewer possible approaches. Completion also occurs when no qualifying
 boundaries remain. If boundaries exist but no approach passes, the Pi pauses.
+
+#### Adaptive path tracking
+
+On forward and reverse legs, Explore measures the shortest distance from
+the rover centre to the line segments between Nav2 path points. When the
+error exceeds 7 cm, the Pi checks for extra mapped room around **both**
+the rover and the nearest point on the path. Each complete ring of cells
+that passes the existing clearance and connectivity checks at both locations
+adds one cell width to the tolerance, up to `max_path_deviation`.
+
+| Extra clear rings at both locations on a 5 cm grid | Allowed tracking error |
+|---|---:|
+| None | 7 cm |
+| One | 12 cm |
+| Two | 17 cm |
+| Three or more | 20 cm |
+
+An obstacle, uncertain cell, unknown space or map edge breaks a ring.
+The allowance shrinks again as the rover approaches a narrow area. The
+30 cm minimum still applies to the rover, planned route and way back.
+The higher limit applies only while tracking a leg. Planner checks,
+sensor stops and one-sided pivot protection stay in effect.
 
 ### Nav2 recovery handover
 
@@ -417,6 +440,7 @@ python3 -B test/mission_nav2_smoke.py --recovery
 python3 -B test/mission_nav2_smoke.py --blocked-backup
 python3 -B test/mission_nav2_smoke.py
 python3 -B test/mission_nav2_smoke.py --explore
+python3 -B test/mission_nav2_smoke.py --explore-turn
 python3 -B test/mission_nav2_smoke.py --explore-reverse
 python3 -B test/mission_nav2_smoke.py --explore-reverse --explore-rear
 python3 -B test/mission_nav2_smoke.py --explore-reverse --explore-link
@@ -446,6 +470,9 @@ measure physical braking, tyre slip or the rover’s actual turning radius.
 The exploration scenarios check two successive legs, front and rear sensor stops,
 loss of supervision, a newly blocked exit and manual takeover with explicit
 resume. The forward scenarios check that no reverse motion occurs.
+`--explore-turn` starts at an angle on open floor and checks that the rover
+can exceed the base tracking tolerance, stay within the open-floor limit
+and complete both legs.
 `--explore-reverse` places the only frontier behind the rover at a slight
 angle. It checks the signed wheel commands, speed cap, standstill and fresh
 map. Combine it with `--explore-rear` or `--explore-link` to check a stop
