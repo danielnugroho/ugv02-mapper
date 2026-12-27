@@ -269,6 +269,18 @@ class RosDriveTest(unittest.TestCase):
         self.g = Gate(TUNING, 'ros')
         update(self.g, 1.)
 
+    def test_reposition_room_reserves_directional_stops_and_expires(self):
+        g = self.g
+        self.assertEqual(g.straight_room(1.), (1.-STOPS.lidar_front, 1.-STOPS.lidar_rear))
+        g.sample('right_sonar', STOPS.sonar+.1, 1.01)
+        self.assertAlmostEqual(g.straight_room(1.02)[0], .1)
+        g.sample('laser_front', False, 1.03)
+        self.assertEqual(g.straight_room(1.04), (0., 1.-STOPS.lidar_rear))
+        g.sample('laser_rear', False, 1.05)
+        self.assertEqual(g.straight_room(1.06), (0., 0.))
+        update(g, 1.07)
+        self.assertEqual(g.straight_room(2.), (0., 0.))
+
     def request(self, now, lin=.30, ang=0., source='drive/mission', age=0., writers=1, managed=False):
         stamp = int((now - age) * 1e9)
         self.g.ros_command(source, lin, ang, stamp, now, age, writers, managed_nav2=managed)
@@ -301,6 +313,49 @@ class RosDriveTest(unittest.TestCase):
                 self.assertEqual(self.request(1.18, speed, source=new, age=.05, managed=True), ZERO)
                 self.assertEqual(self.request(1.2, speed, source=new, managed=True), (speed, 0.))
                 self.assertEqual(self.g.owner, new)
+
+    def test_coasting_after_initial_zero_waits_for_fresh_stop_and_new_request(self):
+        for old, new, speed in [('drive/nav2', 'drive/behavior', -.15),
+                                ('drive/behavior', 'drive/nav2', .30)]:
+            self.setUp()
+            self.coast_nav2(old)
+            self.g.track_ramp(0., 0.)
+            self.g.sample('moving', False, 1.05)
+            self.assertFalse(self.g.armed)
+            self.g.sample('moving', True, 1.06)
+            self.assertEqual(self.request(1.07, speed, source=new, managed=True), ZERO)
+            self.assertFalse(self.g.paused)
+            self.assertEqual(self.request(1.13, speed, source=new, managed=True), ZERO)
+            self.g.sample('moving', False, 1.15)
+            self.assertEqual(self.g.check(1.16), ZERO)
+            self.assertEqual(self.request(1.18, speed, source=new, age=.04, managed=True), ZERO)
+            self.assertEqual(self.request(1.20, speed, source=new, managed=True), (speed, 0.))
+
+    def test_standstill_wait_never_renews_or_clears_a_protective_stop(self):
+        self.g.sample('moving', True, 1.01)
+        self.request(1.02, -.15, source='drive/behavior', managed=True)
+        deadline = self.g.until
+        update(self.g, 1.31, moving=True)
+        self.request(1.4, -.15, source='drive/behavior', managed=True)
+        self.assertEqual(self.g.until, deadline)
+        self.assertEqual(self.g.check(deadline), ZERO)
+        self.assertEqual(self.g.reason, 'Command timed out')
+        update(self.g, deadline+.01)
+        self.assertEqual(self.request(deadline+.02, -.15, source='drive/behavior', managed=True), ZERO)
+        self.assertTrue(self.g.paused)
+        for name, value, reason in [('chassis', None, 'Waiting for chassis'),
+                                    ('moving', None, 'Waiting for standstill'),
+                                    ('power', 8, 'Pi thermal limit')]:
+            self.setUp()
+            self.g.sample('moving', True, 1.01)
+            self.g.sample(name, value, 1.02)
+            self.assertEqual(self.request(1.03, -.15, source='drive/behavior', managed=True), ZERO)
+            self.assertTrue(self.g.paused)
+            self.assertEqual(self.g.reason, reason)
+        self.setUp()
+        self.g.sample('moving', True, 1.01)
+        self.request(1.03, -.15, source='drive/mission')
+        self.assertTrue(self.g.paused)
 
     def test_failed_backup_zero_cannot_cancel_or_restart_a_coasting_goal(self):
         self.coast_nav2()

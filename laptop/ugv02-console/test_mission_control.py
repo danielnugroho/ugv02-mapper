@@ -126,6 +126,22 @@ class LiveMission(unittest.TestCase):
         self.assertEqual(e.document,draft)
         self.assertFalse(e.work.isHidden())
 
+    def test_pause_reason_survives_changing_readiness(self):
+        d = self.dock
+        for run in (dict(plan=None, revision='survey', step=0,
+                         survey=dict(radio='independent', legs=2, detail='Navigating to frontier')),
+                    dict(plan=dict(radio='supervised', failure='pause', steps=[['G', 1, 1]]),
+                         revision='plan')):
+            self.status('paused', reason='Front blocked', inhibit='Waiting for standstill', **run)
+            self.assertTrue(d.note.text().startswith('Front blocked'))
+            self.assertIn('Waiting for standstill', d.note.text())
+            self.assertFalse(d.buttons['resume'].isEnabled())
+            self.status('paused', reason='Front blocked', inhibit='Front blocked', **run)
+            self.assertEqual(d.note.text(), 'Front blocked')
+            self.status('paused', reason='Front blocked', **run)
+            self.assertEqual(d.note.text(), 'Front blocked')
+            self.assertTrue(d.buttons['resume'].isEnabled())
+
     def test_independent_explore_warns_before_ack_and_rejoins_without_resuming(self):
         d, link = self.dock, self.link
         self.status('idle', plan=None, can_explore=True)

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock
 
 from ugv_bringup.exploration import Survey
-from ugv_bringup.frontiers import SETTINGS, Preview, detect
+from ugv_bringup.frontiers import MAX_REPOSITION, SETTINGS, Preview, detect
 
 
 def sample(rows, resolution=.1, origin=(0., 0., 0.)):
@@ -91,6 +91,47 @@ class DetectionTests(unittest.TestCase):
                 self.assertEqual(view.clear(pose), offset == 7)
                 if offset == 6:
                     self.assertEqual(view.message, 'Unmapped nearby' if mark == '?' else 'Low clearance')
+
+    def test_straight_exits_restore_full_clearance_on_either_heading(self):
+        rows = ['.'*42+'?']*41
+        rows[25] = '.'*20+'#'+'.'*21+'?'
+        for yaw in (0., pi):
+            pose = (1.025, 1., yaw)
+            view = detect(sample(rows, .05), pose, automatic=True)
+            self.assertEqual(view.message, 'Low clearance')
+            self.assertFalse(view.goals)
+            self.assertTrue(view.moves[0] > 0 > view.moves[1])
+            for distance in view.moves:
+                self.assertLessEqual(abs(distance), MAX_REPOSITION)
+                end = view.straight_exit(pose, distance)
+                self.assertTrue(view.linked_cell(end))
+                self.assertFalse(detect(sample(rows, .05), (*end, yaw), automatic=True).message)
+            self.assertFalse(detect(sample(rows, .05), pose).moves)
+        # Only moving away from the corner will work from this offset.
+        for yaw, sign in ((0., -1), (pi, 1)):
+            view = detect(sample(rows, .05), (.925, 1., yaw), automatic=True)
+            self.assertEqual(len(view.moves), 1)
+            self.assertGreater(sign * view.moves[0], 0.)
+
+    def test_no_move_through_tight_floor_unknown_cells_or_an_unmapped_start(self):
+        pose = (1.025, 1., 0.)
+        for mark in ('?', '#', '~'):
+            rows = ['.'*42+'?']*41
+            rows[25] = '.'*20+mark+'.'*21+'?'
+            if mark == '?':
+                view = detect(sample(rows, .05), pose, automatic=True)
+                self.assertEqual(view.message, 'Unmapped nearby')
+                self.assertFalse(view.moves)
+            rows[25] = '.'*20+'#'+'.'*21+'?'
+            rows[20] = '.'*16+mark+'.'*7+mark+'.'*17+'?'
+            view = detect(sample(rows, .05), pose, automatic=True)
+            self.assertEqual(view.message, 'Low clearance')
+            self.assertFalse(view.moves)
+            rows[20] = '.'*42+'?'
+            self.assertFalse(detect(sample(rows, .05), pose, SETTINGS.for_radius(.22), True).moves)
+            self.assertFalse(detect(sample(rows, .05), (1.025,1.025,0.), automatic=True).moves)
+        rows[25] = '#'*42+'?'
+        self.assertFalse(detect(sample(rows, .05), pose, automatic=True).moves)
 
     def test_bad_limits_are_rejected(self):
         for change in (dict(travel_clearance=.2),

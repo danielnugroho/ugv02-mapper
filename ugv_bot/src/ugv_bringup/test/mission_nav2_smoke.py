@@ -44,6 +44,9 @@ def main():
     radio = 'independent' if '--explore-independent' in sys.argv else 'supervised'
     block_front = '--explore-front' in sys.argv
     block_rear = '--explore-rear' in sys.argv
+    exit_collision = '--explore-clear-alternate' in sys.argv
+    exit_sign = (1 if '--explore-clear-front' in sys.argv else
+                 -1 if '--explore-clear-rear' in sys.argv or exit_collision else 0)
     interrupt = '--explore-takeover' in sys.argv
     incomplete = '--explore-incomplete' in sys.argv
     corridor = '--explore-corridor' in sys.argv
@@ -134,15 +137,31 @@ def main():
             yaw = math.pi/4
     start_x = x
     goals = []
+    moves = []
     navigate = bridge.mission.navigate
+    reposition = bridge.mission.reposition
+
+    def record_move(distance):
+        assert not goals
+        if exit_collision and not moves:
+            assert distance > 0
+        else:
+            assert exit_sign*distance > 0 and len(moves) == int(exit_collision)
+        assert not bridge.mission.nav_busy and not bridge.gate.armed
+        moves.append(distance)
+        return reposition(distance)
 
     def record_goal(gx, gy, bearing):
         if survey:
             assert bearing is None and not bridge.mission.nav_busy and not bridge.gate.armed
+            if exit_sign and not goals:
+                assert moves and (x-start_x)*exit_sign >= abs(moves[-1]), (x, moves)
+                assert not bridge.mission.supervisor.survey.visited
             goals.append((gx, gy))
         return navigate(gx, gy, bearing)
 
     bridge.mission.navigate = record_goal
+    bridge.mission.reposition = record_move
     last = start = time.monotonic()
     seen, previous, path_offset = set(), '', 0.
     directions = []
@@ -168,6 +187,8 @@ def main():
                 backup_end = (x, y)
             if survey:
                 assert cmd['L'] * cmd['R'] >= 0., cmd
+                if exit_sign and not goals and (v or w):
+                    assert not w and v*exit_sign > 0 and bridge.gate.owner == 'drive/behavior', cmd
             if recovery:
                 assert v or not w, 'Expected both tracks stopped between changes of direction'
                 direction = 1 if v > 0 else -1 if v < 0 else 0
@@ -186,8 +207,12 @@ def main():
                 y += .25  # Nav2 should replan without replacing the G.
             if g.key:
                 seen.add(g.owner)
+            # For an independent clearance move, disconnect while reversing
+            # before injecting the obstacle, even if the first status lags.
+            obstruct_rear = (block_rear and backup_start is not None
+                             and (not exit_sign or radio != 'independent' or bool(lost)))
             for k, val in dict(chassis=12., moving=bool(v or w), laser_front=True,
-                               laser_rear=not (block_rear and backup_start is not None),
+                               laser_rear=not obstruct_rear,
                                sonar_front=not (block_front and x-start_x >= .25), front=3., rear=3.,
                                left_sonar=3., right_sonar=3.).items():
                 g.sample(k, val, now)
@@ -211,6 +236,11 @@ def main():
                     # must not be shortened, cancelled or replaced.
                     end = 64 if x < -2.9 else 88 if x < -1.7 else 160
                     floor.data = [-1 if i >= end else 0 for j in range(160) for i in range(160)]
+                    if exit_sign:
+                        # A side obstacle inside the selection margin. Only
+                        # one straight direction increases the separation.
+                        column = 21 if exit_collision else 20 if exit_sign > 0 else 23
+                        floor.data[85*160+column] = 100
                 grid.publish(floor)
             m = Odometry()
             m.header.stamp, m.header.frame_id, m.child_frame_id = stamp, 'odom', 'base_link'
@@ -221,6 +251,10 @@ def main():
             # The Jazzy controller reads /odom for velocity-scaled lookahead.
             wheel_odom.publish(m)
             scan.header.stamp = stamp
+            if exit_collision:
+                # The live costmap alone sees an obstacle in the first exit.
+                for beam in range(170, 191):
+                    scan.ranges[beam] = .23 if len(moves) < 2 else 9.
             if recovery and not explore_recovery:
                 # Clear the temporary front obstacle when backup starts,
                 # even when the only command from the behaviour server is zero.
@@ -273,8 +307,12 @@ def main():
                     assert status['survey']['radio'] == radio
                     # In the recovery case the tracks slip before any travel.
                     # Disconnect before the first backup, while driving forward.
-                    if radio == 'independent' and not lost and v > 0.:
-                        assert state == 'running' and len(goals) == 1 and backup_start is None
+                    if radio == 'independent' and not lost and v:
+                        assert state == 'running'
+                        if exit_sign:
+                            assert moves and not goals
+                        else:
+                            assert len(goals) == 1 and backup_start is None
                         lost = now
                         peer.close()
                         peer = None
@@ -294,7 +332,7 @@ def main():
                     assert ((block_front and 'Front blocked' in status['reason']) or
                             (block_rear and backup_start and 'Rear blocked' in status['reason']) or
                             (lose_link and 'Supervision lost' in status['reason'])), status
-                    assert len(goals) == 1, goals
+                    assert len(goals) == (0 if exit_sign else 1), goals
                     print('PASS', radio, 'exploration stopped:', status['reason'])
                     return
                 if state == 'completed':
@@ -316,6 +354,10 @@ def main():
                         assert directions[:6] == [0, 1, 0, -1, 0, 1], directions
                         assert backup_start and math.dist(backup_start, backup_end) > .4
                         assert seen == {'drive/nav2','drive/behavior'}, seen
+                    if exit_sign:
+                        assert len(moves) == 1+int(exit_collision)
+                        assert seen == {'drive/nav2','drive/behavior'}, seen
+                        print('PASS straight clearance move:', moves)
                     print('PASS', radio, 'G goals and return to origin:', goals, expected)
                     return
                 if lose_link and x-start_x > .15:

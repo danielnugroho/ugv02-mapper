@@ -90,8 +90,8 @@ workstation and Pi checkouts in sync if the UPS wiring changes.
   outputs use `/drive/nav2` and `/drive/behavior`. An active source owns
   the wheels through normal ramp-down. Competing velocity sources inhibit
   movement. Each input expects one publisher except `/drive/behavior`.
-  The three configured Nav2 plugins share a single `behavior_server`.
-  The controller checks that all three publishers belong to that one
+  The four configured Nav2 plugins share a single `behavior_server`.
+  The controller checks that all four publishers belong to that one
   server. A [managed Nav2 goal](#nav2-recovery-handover) can transfer
   control at standstill. Close any idle keyboard publisher before
   starting autonomy.
@@ -324,7 +324,27 @@ deadline or sensor checks. Starting and resuming always require a fresh link.
    run. The operator must resume explicitly. A paused return retries only
    `G 0 0`. A failed return stays paused for retry, manual takeover or abort.
 
-**Clearance applies to viewpoint selection.** The detector excludes map
+**Low clearance between goals.** If a nearby obstacle prevents the
+detector from finding a clear starting cell, it checks straight paths
+forward and back in map resolution steps, up to 0.50 m. It chooses the
+shortest usable move, preferring forward for a tie. The destination must
+meet the full clearance requirement. At departure, a cell already inside
+the selection margin can use up to the tracking allowance. The path must
+keep at least the body radius plus body margin and cannot approach that
+cell any more closely. The live ranges must also leave room for the move
+beyond their respective stop distances.
+
+The Pi sends a single Nav2 `DriveOnHeading` or `BackUp` action at the
+profile's slow drive speed, capped by its speed for that direction.
+Nav2 checks the local costmap. The Pi rechecks the remaining straight
+path against the map and keeps the drive protections active. After a
+successful move, a rejected goal or a predicted collision it waits for
+standstill and a fresh survey. Each direction gets at most one attempt
+before a normal selection or explicit resume. A clearance move earns no
+viewpoint credit. If no move qualifies, Explore pauses with coverage
+undecided. A protective stop always requires operator recovery.
+
+**Clearance during a G goal.** The detector excludes map
 edges, obstacles, uncertain cells and unknown floor when finding connected
 viewpoints. A clipped start needs a clear link to an adjacent clear cell
 centre. Once a goal is active, ordinary Nav2 costmaps and the shared
@@ -359,8 +379,10 @@ active. The bridge checks both server identities and publisher counts.
    the ramp alone can take 600 ms. The 500 ms command deadline still applies.
 3. Once the output reaches zero, the bridge waits for fresh wheel feedback
    confirming standstill. Only a new command published after that stop can
-   move the rover. A missing stop confirmation times out even if requests
-   keep arriving.
+   move the rover. If a wheel reports motion again before the next
+   command, the bridge holds zero and waits for a fresh stop with the
+   same deadline. A missing stop confirmation times out even if requests
+   keep arriving. A protective pause still requires explicit resume.
 
 Simultaneous motion requests or a motion command from an unexpected
 publisher still trigger **Other velocity source**. An obstacle stop, pause,
@@ -413,6 +435,10 @@ python3 -B test/mission_nav2_smoke.py --explore-turn
 python3 -B test/mission_nav2_smoke.py --explore-return
 python3 -B test/mission_nav2_smoke.py --explore-replan
 python3 -B test/mission_nav2_smoke.py --explore-corridor
+python3 -B test/mission_nav2_smoke.py --explore-clear-front
+python3 -B test/mission_nav2_smoke.py --explore-clear-rear --explore-independent
+python3 -B test/mission_nav2_smoke.py --explore-clear-alternate
+python3 -B test/mission_nav2_smoke.py --explore-clear-rear --explore-independent --explore-rear
 python3 -B test/mission_nav2_smoke.py --explore-recovery
 python3 -B test/mission_nav2_smoke.py --explore-front
 python3 -B test/mission_nav2_smoke.py --explore-rear

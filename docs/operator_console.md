@@ -367,8 +367,22 @@ recovers as for an uploaded `G`. The actual route can pass closer to walls.
 The ordinary drive protections remain active. The rover cannot guarantee
 a way back if an obstacle appears or the map changes.
 
+Between goals, **Low clearance** can trigger a straight move forward or
+backward of up to 50 cm. The Pi checks the mapped path and live ranges,
+then asks Nav2 to move to a position with full clearance. It checks a
+fresh map afterward. Each direction can be tried once before the next
+normal goal or an explicit resume. The map preview can also show **Low
+clearance** during a running goal. That preview alone does not interrupt Nav2.
+
+During a normal change of direction the rover waits for fresh feedback
+from both wheels and continues automatically on a new command. When the
+strip says **Paused**, it shows the original reason first. A second
+message such as **Waiting for standstill** explains why Resume is
+temporarily unavailable. The **Session → Connection log** records the pause.
+
 | What the strip reports | What happens next |
 |---|---|
+| **Low clearance · Moving forward** or **Moving back** | Keep both directions clear. The rover is repositioning and can continue automatically. |
 | **Waiting for a fresh map** | The rover waits at rest for the next SLAM grid and pose. It can move again automatically. |
 | **Navigating to frontier** | Nav2 drives to the selected viewpoint. A new suggestion on the map does not replace an active goal. |
 | **Trying another viewpoint** | A previous goal failed. The Pi can try another destination and reconsider a failed one after a successful visit reveals new space. |
@@ -376,7 +390,7 @@ a way back if an obstacle appears or the map changes.
 | **Coverage complete · Returned to origin** | No qualifying frontiers remained on connected floor. Unknown patches can remain behind walls, in small gaps or outside the mapped area. |
 | **Coverage incomplete · Returned to origin** | Frontiers remained but the Pi ran out of eligible viewpoints. Check the map for missing areas. You can reposition manually and start a new run. |
 | **Return to origin failed** | The run pauses. Inspect the route, then use **Retry return**, **Take manual control** or **Abort**. |
-| **Unmapped nearby**, **Low clearance** or a missing map or pose | Check the live scan and map. If needed, observe the floor from another position under manual control. |
+| **No safe straight move available**, **Unmapped nearby** or a missing map or pose | Explore pauses. Check the live scan and map. If needed, observe the floor from another position under manual control. |
 | **Supervision lost** or a protective stop | Confirm standstill and resolve the cause. Only the operator may resume. |
 
 After the run, inspect the map and use **Session → Save map** to

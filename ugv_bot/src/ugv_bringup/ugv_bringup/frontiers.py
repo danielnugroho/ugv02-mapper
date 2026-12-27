@@ -10,6 +10,7 @@ from .rover_config import BRIDGE, positive
 FREE_LIMIT = 35  # Same three occupancy bands as the map display.
 UNKNOWN = 255    # ROS -1 as an unsigned image index.
 MAX_DOTS = 4096  # Bound the work sent back to the instrument panel.
+MAX_REPOSITION = .50  # Same upper bound per request as the Nav2 G backup.
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ class Preview:
     pose: tuple = ()
     known: bytes = b''
     clearance: float = 0.
+    moves: tuple = ()  # Signed distances, only for a low-clearance start.
 
     def grid_point(self, point):
         _, _, res, ox, oy, yaw = self.geometry
@@ -85,7 +87,7 @@ class Preview:
             if self.line_clear(point, centre):
                 return k, centre
 
-    def line_clear(self, start, end):
+    def line_clear(self, start, end, *, start_allowance=0.):
         """Check a short motion directly against the edges of non-free cells."""
         if not self.known or not self.reachable:
             return False
@@ -103,10 +105,36 @@ class Preview:
             row = (j+1)*(w+2)+1  # known includes a one-cell closed border.
             index = self.known.find(0, row+left, row+right)
             while index >= 0:
-                if near_cell(x-(index-row), y-j, a-x, b-y, r):
+                u, v = x-(index-row), y-j
+                required = r
+                if start_allowance:
+                    # Only an existing encroachment may use the tracking
+                    # allowance. Never approach that cell more closely or
+                    # spend the footprint and body margin.
+                    gap = hypot(max(-u, 0., u-1), max(-v, 0., v-1))
+                    required = max(r-start_allowance/res, min(gap, r))
+                if near_cell(u, v, a-x, b-y, required):
                     return False
                 index = self.known.find(0, index+1, row+right)
         return True
+
+    def straight_exit(self, pose, distance, allowance=SETTINGS.path_deviation):
+        """Validate the swept body and a destination with full selection clearance."""
+        end = pose[0]+distance*cos(pose[2]), pose[1]+distance*sin(pose[2])
+        if self.linked_cell(end, allowance) and self.line_clear(pose, end, start_allowance=allowance):
+            return end
+
+    def exits(self, pose, allowance):
+        """Find the nearest clear floor along each track direction, in grid increments."""
+        resolution = self.geometry[2]
+        options = []
+        for sign in (1, -1):
+            for step in range(1, ceil(MAX_REPOSITION/resolution)+1):
+                distance = sign*min(step*resolution, MAX_REPOSITION)
+                if self.straight_exit(pose, distance, allowance):
+                    options.append(distance)
+                    break
+        return tuple(sorted(options, key=abs))
 
     def segment_clear(self, start, end):
         """Walk every cell crossed by a line, even if it clips just a corner."""
@@ -282,6 +310,11 @@ def detect(grid, pose, settings=SETTINGS, automatic=False):
         blocked = any(FREE_LIMIT <= v < UNKNOWN
                       for row in range(max(0, y-radius), min(h, y+radius+1))
                       for v in data[row*w+max(0, x-radius):row*w+min(w, x+radius+1)])
+        if automatic and blocked:
+            # No frontier flood is possible here. Retain the floor masks
+            # locally for straight exits only. Never advertise them as goals.
+            return replace(floor_map, edges=edges, message='Low clearance', pose=pose,
+                           moves=floor_map.exits(pose, settings.path_deviation))
         return Preview(edges, message='Low clearance' if blocked else 'Unmapped nearby')
 
     steps = approaches(clear, seed[0], stride)

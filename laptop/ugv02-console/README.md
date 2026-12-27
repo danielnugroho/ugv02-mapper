@@ -80,8 +80,11 @@ requires matching laptop and Pi software.
 The Pi ranks all eligible viewpoints and shows up to three on the map.
 The green marker shows the active goal. Nav2 handles ordinary `G` goals,
 including automatic replanning and repeated recovery backups of up to
-50 cm per request. After stopping, the Pi checks a fresh map. It can
-try other viewpoints when a goal fails.
+50 cm per request. Between goals, the rover can move straight ahead
+or back to restore clearance, up to 50 cm per request. After stopping,
+the Pi checks a fresh map. It can try other viewpoints when a goal fails.
+While paused, the strip shows the original cause before any temporary
+reason that Resume is unavailable.
 
 A single confirmation also covers the automatic return to map origin
 (`G 0 0`) when no eligible viewpoints remain. The strip distinguishes

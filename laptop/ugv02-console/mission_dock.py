@@ -9,7 +9,8 @@ from paint import AMBER, MINT, RED
 
 EXPLORE_ROUTE = ('The rover uses G goals and can try other viewpoints. It returns to map origin '
                  '(G 0 0) even with incomplete coverage. The origin can differ from this position.')
-EXPLORE_SAFETY = ('Nav2 may reverse repeatedly, up to 50 cm per request. Keep the area behind the '
+EXPLORE_SAFETY = ('For clearance the rover can move straight ahead or back between goals. '
+                  'Nav2 may reverse repeatedly, up to 50 cm per request. Keep the area behind the '
                   'rover clear. Use level ground and block stairs and drop-offs. Watch the rover '
                   'and keep the physical power cutoff accessible.')
 
@@ -278,9 +279,6 @@ class MissionDock(QWidget):
             detail = f"{survey['radio'].title()} · {legs} {'viewpoint' if legs == 1 else 'viewpoints'} reached"
             if state == 'running':
                 detail += ' · '+survey['detail']
-            elif s.get('cancelling') and s.get('reason'):
-                # The lower strip is reserved for the cancellation warning.
-                detail += '    /    '+s['reason']
         if plan:
             step = plan['steps'][s['step']-1]
             count = len(plan['steps']) - int(plan['steps'][-1][0] == 'R')
@@ -292,6 +290,9 @@ class MissionDock(QWidget):
             if s.get('relative') is not None and state == 'paused' and not s.get('deferred'):
                 detail = (f"Step {s['step']}/{count}    /    {self.remaining(s, step)} remaining"
                           f"    /    Pass {s['lap']}    /    {plan['radio'].title()}")
+        if s.get('cancelling') and s.get('reason'):
+            # The lower strip is reserved for the cancellation warning.
+            detail += '    /    '+s['reason']
         self.detail.setText(detail)
         self.detail.setToolTip(detail)
         idle = ('Choose Explore or upload a plan in Missions.' if s.get('can_explore')
@@ -319,8 +320,12 @@ class MissionDock(QWidget):
         elif manual:
             note = link.error or ('Reposition in Monitor. Return to mission control when ready.' if link.active
                                   else 'Drive in Monitor. Select Mission control to upload or run a plan.')
-        elif paused and not (s.get('inhibit') or link.error) and s.get('reason') == 'Manual takeover':
-            note = 'Choose how to continue from this pose.'
+        elif paused and s.get('reason'):
+            # Readiness can change while the original pause stays in force.
+            reasons = dict.fromkeys(filter(None, (s['reason'], s.get('inhibit'), link.error)))
+            note = '  ·  '.join(reasons)
+            if note == 'Manual takeover':
+                note += '  ·  Choose how to continue from this pose.'
         elif plan and not link.active and self.ui.editing and plan != draft:
             note = 'Draft differs from rover.  '+note
         elif state == 'running' and not s.get('last_failure'):

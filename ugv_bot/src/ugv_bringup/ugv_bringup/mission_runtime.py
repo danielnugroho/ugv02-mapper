@@ -10,7 +10,7 @@ import time
 
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import PoseStamped
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import BackUp, DriveOnHeading, NavigateToPose
 from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.time import Time
@@ -19,6 +19,7 @@ from tf2_ros import Buffer, TransformListener, TransformException
 
 from .drive_policy import NAV2_SERVERS, SENSORS
 from .frontier_observer import FrontierObserver
+from .frontiers import MAX_REPOSITION
 from .map_store import SELECTION
 from .mission_supervisor import Supervisor
 from .mission_transport import MissionSocket
@@ -38,16 +39,21 @@ class MissionRuntime:
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, node)
         self.odom = node.create_subscription(Odometry, c.TOPIC_ODOM_FILTERED, self.on_odom, 1)
+        self.action = 'navigate_to_pose'
         self.client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
+        self.behaviors = {}
         self.explorer = None
         if self.slam['mode'] in ('new', 'continue'):
             self.explorer = FrontierObserver(node)
+            self.behaviors = {name: ActionClient(node, kind, name)
+                              for name, kind in (('backup', BackUp), ('drive_on_heading', DriveOnHeading))}
         self.foreign = set()
         self.motion_actions = set()
         self.action_status = [
             node.create_subscription(GoalStatusArray, action+'/_action/status',
                                      self.watch_goals(action), qos_profile_action_status_default)
-            for action in ('navigate_to_pose', 'navigate_through_poses', 'follow_path', 'backup', 'spin')]
+            for action in ('navigate_to_pose', 'navigate_through_poses', 'follow_path',
+                           'backup', 'drive_on_heading', 'spin')]
         self.supervisor = Supervisor(self, 'manual' if self.gate.manual else 'mission')
         self.transport = MissionSocket(self.supervisor)
 
@@ -56,25 +62,26 @@ class MissionRuntime:
             active = {bytes(s.goal_info.goal_id.uuid) for s in msg.status_list
                       if s.status in (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING,
                                       GoalStatus.STATUS_CANCELING)}
-            if action in ('follow_path', 'backup', 'spin'):
+            if action in ('follow_path', 'backup', 'drive_on_heading', 'spin'):
                 # A navigator may report a terminal result while its child
                 # action is still cancelling. Wait for both before handover.
                 if active:
                     self.motion_actions.add(action)
                 else:
                     self.motion_actions.discard(action)
-                if not self.supervisor.survey or not self.supervisor.active:
+                if (action != 'drive_on_heading'
+                        and (not self.supervisor.survey or not self.supervisor.active)):
                     self.foreign.discard(action)
                     return
                 # NavigateToPose owns the controller and recovery actions.
                 # During a replan, FollowPath can briefly have a pending goal
                 # while the previous one is still executing.
-                if ((self.handle or self.sending)
+                if (self.action == 'navigate_to_pose' and (self.handle or self.sending)
                         and ((action == 'follow_path' and len(active) <= 2)
                              or (action == 'backup' and len(active) <= 1))):
                     self.foreign.discard(action)
                     return
-            if action == 'navigate_to_pose':
+            if action == self.action:
                 if self.handle:
                     active.discard(bytes(self.handle.goal_id.uuid))
                 elif self.sending:
@@ -184,9 +191,15 @@ class MissionRuntime:
             self.gate.ros_command(source, msg.linear.x, msg.angular.z, stamp, now, age, writers)
             return
         s = self.supervisor
+        straight = self.action != 'navigate_to_pose'
         permitted = (s.mode == 'mission' and not s.switching and not self.nav_error and not self.foreign
-                     and s.state == 'running' and s.nav_sent and self.handle is not None and not self.cancelling)
+                     and s.state == 'running' and s.nav_sent and not self.cancelling
+                     and (self.handle is not None or (straight and self.sending)))
         linear, angular = msg.linear.x, msg.angular.z
+        if permitted and straight:
+            # A straight behaviour owns no controller, turn or other behaviour.
+            permitted = (source == 'drive/behavior' and not angular
+                         and (linear <= 0 if self.action == 'backup' else linear >= 0))
         valid = False
         if permitted and source in NAV2_SERVERS and writers == 1:
             endpoints = self.node.get_publishers_info_by_topic(source)
@@ -199,7 +212,7 @@ class MissionRuntime:
             return
         # Drop any command that predates acceptance, including an early
         # publication by an action server. Never apply or queue it.
-        if age < 0 or now-age < self.accepted_at:
+        if self.handle is None or age < 0 or now-age < self.accepted_at:
             return
         self.gate.ros_command(source, linear, angular, stamp, now, age, writers, managed_nav2=True)
 
@@ -210,12 +223,30 @@ class MissionRuntime:
         if yaw is None:
             return False
         goal = NavigateToPose.Goal(pose=self.waypoint(x, y, yaw))
+        return self.send_goal('navigate_to_pose', self.client, goal)
+
+    def reposition(self, distance):
+        """Short, signed motion along the current heading, never a turning G."""
+        forward = distance > 0
+        action = 'drive_on_heading' if forward else 'backup'
+        client = self.behaviors.get(action)
+        if (not 0 < abs(distance) <= MAX_REPOSITION or self.nav_busy
+                or not client or not client.server_is_ready()):
+            return False
+        goal = DriveOnHeading.Goal() if forward else BackUp.Goal()
+        goal.target.x = distance
+        goal.speed = min(c.DRIVE_SLOW_SPEED, c.SPEED_FORWARD if forward else c.SPEED_REVERSE)
+        goal.time_allowance.sec = math.ceil(2*abs(distance)/goal.speed + c.SETTLE_TIME)
+        return self.send_goal(action, client, goal)
+
+    def send_goal(self, action, client, goal):
+        self.action = action
         self.result = self.remaining = None
         self.pending_ids = set()
         self.sending = True
         self.cancelling = self.cancel_sent = False
         try:
-            future = self.client.send_goal_async(goal, feedback_callback=self.feedback)
+            future = client.send_goal_async(goal, feedback_callback=self.feedback)
             future.add_done_callback(self.accepted)
         except Exception as exc:
             self.uncertain(exc)
@@ -232,8 +263,11 @@ class MissionRuntime:
 
     def feedback(self, msg):
         if self.handle and msg.goal_id == self.handle.goal_id:
-            distance = msg.feedback.distance_remaining
-            self.remaining = distance if math.isfinite(distance) else None
+            if self.action == 'navigate_to_pose':
+                distance = msg.feedback.distance_remaining
+            else:
+                distance = abs(self.supervisor.survey.move) - msg.feedback.distance_traveled
+            self.remaining = max(0., distance) if math.isfinite(distance) else None
 
     def uncertain(self, exc):
         # A transport exception is not proof that the action has ended.
@@ -247,7 +281,7 @@ class MissionRuntime:
             self.sending = False
             self.pending_ids.discard(bytes(handle.goal_id.uuid))
             if self.pending_ids:
-                self.foreign.add('navigate_to_pose')
+                self.foreign.add(self.action)
                 self.gate.conflict(time.monotonic())
             if not handle.accepted:
                 self.result = 'Nav2 rejected the goal'
@@ -270,6 +304,9 @@ class MissionRuntime:
             self.result = {GoalStatus.STATUS_SUCCEEDED:'success',
                            GoalStatus.STATUS_CANCELED:'Nav2 cancelled',
                            GoalStatus.STATUS_ABORTED:'Nav2 aborted'}[status]
+            if self.action != 'navigate_to_pose' and status == GoalStatus.STATUS_ABORTED:
+                if response.result.error_code == response.result.COLLISION_AHEAD:
+                    self.result = 'Nav2 collision ahead'
             self.handle = None
             self.remaining = None
         except Exception as exc:
@@ -285,15 +322,19 @@ class MissionRuntime:
                 self.uncertain(exc)
 
     def update(self, now):
+        s = self.supervisor
+        epoch = s.epoch
         if self.gate.manual and (self.foreign or self.motion_actions):
             self.gate.conflict(now)
         self.transport.poll(now)
         if self.explorer:
-            s = self.supervisor
             mode = 'manual' if s.mode == 'manual' else 'survey' if s.survey and s.active else ''
             pose = self.map_pose() if mode else None
             self.explorer.update(mode, pose, now)
-        self.supervisor.tick(now)
+        s.tick(now)
+        if s.epoch != epoch and s.state == 'stopping' and s.after == 'paused':
+            name = 'Explore' if s.survey else 'Mission'
+            self.node.get_logger().info(f'{name} pause requested · {s.reason}')
         self.transport.report(now)
 
     def close(self):

@@ -276,12 +276,12 @@ class UGVSerialBridge(Node):
     def drive_writer_count(self, topic):
         if topic != 'drive/behavior':
             return self.count_publishers(topic)
-        # In Jazzy each configured behaviour (spin, backup and wait) opens
+        # In Jazzy each behaviour (spin, backup, wait, drive_on_heading) opens
         # its own publisher. They belong to one Nav2 recovery server. Fail
         # closed on incomplete discovery, a duplicate server or another writer.
         server = ('behavior_server', self.get_namespace())
         writers = self.get_publishers_info_by_topic(topic)
-        if (len(writers) == 3
+        if (len(writers) == 4
                 and all((p.node_name, p.node_namespace) == server
                         and p.topic_type == 'geometry_msgs/msg/Twist' for p in writers)
                 and self.get_node_names_and_namespaces().count(server) == 1):

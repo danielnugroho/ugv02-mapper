@@ -1,5 +1,5 @@
-"""Choose one ordinary G destination at a time, only between navigation goals."""
-from math import dist
+"""Choose one G at a time, with bounded straight clearance moves between goals."""
+from math import copysign, dist
 
 from .frontiers import SETTINGS
 
@@ -13,11 +13,16 @@ class Survey:
         self.coverage = None
         self.target = None
         self.detail = ''
+        self.move = 0.
+        self.tried = set()
 
-    def begin(self, now):
+    def begin(self, now, *, resume=False):
         """Resume a return to the map origin, or survey again from rest."""
         self.since = now
         self.target = None
+        self.move = 0.
+        if resume:
+            self.tried.clear()
         self.detail = 'Waiting for a fresh map'
 
     def status(self):
@@ -27,16 +32,20 @@ class Survey:
     def select(self, io, now):
         """Set a target, wait for fresh inputs, or report a reason to pause."""
         latest = io.explorer.latest
+        pose = io.map_pose(since=self.since)
         if (not latest or not io.explorer.current or not self.since <= latest[0] <= now
-                or now-latest[0] >= SETTINGS.map_timeout_s or not io.map_pose(since=self.since)):
+                or now-latest[0] >= SETTINGS.map_timeout_s or not pose):
             if now-self.since >= SETTINGS.map_timeout_s:
                 return 'Waiting for a fresh exploration map and pose'
             return
         if io.nav_busy or not io.still(now):
             return
         view = latest[1]
+        if view.message == 'Low clearance' and self.coverage is None:
+            return self.select_exit(io, now, view, pose)
         if view.message:
             return view.message
+        self.tried.clear()
         if self.coverage is None:
             # A successful visit which uncovered more floor can open a new
             # approach. Mere map refreshes must never reset failed attempts.
@@ -57,8 +66,46 @@ class Survey:
         self.target = (0., 0.)
         self.detail = f'Returning to origin · Coverage {self.coverage}'
 
+    def select_exit(self, io, now, view, pose):
+        """Choose once per direction until a normal survey or explicit resume."""
+        if view.moves:
+            front, rear = io.gate.straight_room(now)
+            for distance in view.moves:
+                forward = distance > 0
+                if forward in self.tried or abs(distance) >= (front if forward else rear):
+                    continue
+                # The map worker's pose can differ from the current transform.
+                target = view.straight_exit(pose, distance)
+                if not target:
+                    continue
+                self.tried.add(forward)
+                self.move, self.target = distance, target
+                direction = 'forward' if forward else 'back'
+                self.detail = f'Low clearance · Moving {direction} {abs(distance):.2f} m'
+                return
+        return 'Low clearance · No safe straight move available'
+
+    def check_exit(self, io, now, origin):
+        """Recheck the remaining straight path as SLAM and wheel odometry change."""
+        latest = io.explorer.latest
+        pose = io.map_pose()
+        if not latest or not 0 <= now-latest[0] < SETTINGS.map_timeout_s or not pose:
+            return 'Clearance move lost map or pose'
+        travelled = dist(origin[:2], io.pose[:2])
+        left = max(0., abs(self.move)-travelled)
+        end = latest[1].straight_exit(pose, copysign(left, self.move))
+        if not end or dist(end, self.target) > SETTINGS.path_deviation:
+            return 'Clearance move lost its clear path'
+        return ''
+
     def finish(self, result):
         """Decide what follows this G after cancellation and standstill."""
+        if self.move:
+            if result == 'success':
+                return 'next', 'Clearance move finished'
+            if result in ('Nav2 collision ahead', 'Nav2 rejected the goal'):
+                return 'next', f'{result} · Rechecking clearance'
+            return 'paused', f'Clearance move failed · {result}'
         if self.coverage:
             if result == 'success':
                 return 'completed', f'Coverage {self.coverage} · Returned to origin'

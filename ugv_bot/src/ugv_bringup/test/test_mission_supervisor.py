@@ -48,6 +48,12 @@ class FakeIO:
         self.nav_busy = True
         return True
 
+    def reposition(self, distance):
+        self.move = distance
+        self.result = None
+        self.nav_busy = True
+        return True
+
     def cancel(self):
         self.cancelled = self.nav_busy
 
@@ -173,6 +179,98 @@ class Sequencing(unittest.TestCase):
         self.assertFalse(self.s.nav_sent)
         self.tick()
         self.tick()
+
+    def start_tight(self, room=(1., 1.), radio='supervised'):
+        data = bytearray(44*42)
+        data[26*44+20] = 100
+        grid = (44, 42, .05, 0., 0., 0., data)
+        view = detect(grid, (1.05, 1.05, 0.), automatic=True)
+        self.assertTrue(view.moves[0] > 0 > view.moves[1])
+        self.io.gate = Mock()
+        self.io.gate.straight_room.return_value = room
+        self.start_explore(view, radio)
+        self.io.navigate.assert_not_called()
+        return view
+
+    def test_clearance_move_uses_live_direction_then_new_map_before_g(self):
+        view = self.start_tight((.05, 1.), 'independent')
+        self.assertEqual(self.io.move, view.moves[1])
+        self.assertIn('Moving back', self.s.status(self.now)['survey']['detail'])
+        self.connected = False
+        self.s.lost(self.now)
+        self.io.pose = (.95, 1.05, 0.)
+        self.tick()
+        self.assertFalse(self.io.cancelled)
+        self.finish_goal('success')
+        self.assertFalse(self.s.nav_sent)
+        self.assertEqual(self.s.survey.visited, [])
+        self.assertEqual(self.s.survey.failed, [])
+        self.assertIsNone(self.s.survey.coverage)
+        self.tick()
+        self.io.navigate.assert_not_called()
+        self.fresh_map(Preview(goals=((2., 1.),)))
+        self.io.navigate.assert_called_once_with(2., 1., None)
+        self.finish_goal('success')
+        self.fresh_map(Preview())
+        self.assertEqual(self.io.goal, (0., 0., None))
+        self.finish_goal('success')
+        self.assertEqual((self.s.state, self.s.survey.visited), ('completed', [(2., 1.)]))
+
+    def test_avoid_repeating_clearance_moves_and_require_explicit_resume(self):
+        view = self.start_tight()
+        self.assertEqual(self.io.move, view.moves[0])
+        self.finish_goal('Nav2 collision ahead')
+        self.fresh_map(view)
+        self.assertEqual(self.io.move, view.moves[1])
+        self.finish_goal('success')
+        self.io.explorer.latest = (self.now, view)
+        self.tick()
+        self.tick()
+        self.assertEqual(self.s.state, 'paused')
+        self.assertIn('Low clearance', self.s.reason)
+        self.assertIsNone(self.s.survey.coverage)
+        self.s.request('resume', self.now)
+        self.fresh_map(view)
+        self.assertEqual(self.io.move, view.moves[0])
+
+    def test_no_unchecked_clearance_moves_after_input_changes(self):
+        for reason in ('Front blocked', 'Waiting for chassis', 'Supervision lost',
+                       'Operator pause', 'lost its clear path', 'lost map or pose'):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.start_tight()
+                if reason == 'Supervision lost':
+                    self.s.lost(self.now)
+                elif reason == 'Operator pause':
+                    self.s.request('pause', self.now)
+                elif reason == 'lost its clear path':
+                    self.io.explorer.latest = self.now, Preview(message='Unmapped nearby')
+                elif reason == 'lost map or pose':
+                    self.io.explorer.latest = None
+                else:
+                    self.io.problem = reason
+                self.tick()
+                self.assertTrue(self.io.cancelled)
+                self.assertEqual(self.s.state, 'stopping')
+                self.io.nav_busy, self.io.problem = False, ''
+                self.tick()
+                self.tick()
+                self.assertEqual(self.s.state, 'paused')
+                self.assertIn(reason, self.s.reason)
+                self.io.navigate.assert_not_called()
+
+    def test_both_directions_blocked_stays_paused_with_no_goal(self):
+        self.start_explore(Preview(goals=((2., 1.),)))
+        self.finish_goal('success')
+        self.io.gate = Mock()
+        self.io.gate.straight_room.return_value = (0., 0.)
+        self.io.explorer.latest = self.now, Preview(message='Low clearance', moves=(.2, -.2))
+        self.tick()
+        self.tick()
+        self.assertEqual(self.s.state, 'paused')
+        self.assertIn('No safe straight move', self.s.reason)
+        self.assertFalse(hasattr(self.io, 'move'))
+        self.assertIsNone(self.s.survey.coverage)
 
     def test_independent_explore_continues_after_timeout_and_disconnect(self):
         view = Preview(edges=((0., 1.),), goals=((2., 3.), (4., 5.)))

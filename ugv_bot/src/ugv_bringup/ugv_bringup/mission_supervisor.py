@@ -173,7 +173,7 @@ class Supervisor:
                 self.index = self.skipped = 0
                 self.lap, self.last_failure = 1, ''
             self.reset_step()
-            self.survey.begin(now)
+            self.survey.begin(now, resume=action == 'resume')
             self.transition('running')
             return
         if self.state == 'waiting' and action == 'continue':
@@ -328,10 +328,19 @@ class Supervisor:
         if op == 'G':
             # Uploaded goals, frontier viewpoints and the return to origin
             # share dispatch, timing, navigation feedback and cancellation.
+            move = self.survey.move if self.survey else 0.
             if not self.nav_sent:
-                x, y, *bearing = self.survey.target if self.survey else self.row[1:]
-                self.nav_sent = self.io.navigate(x, y, bearing[0] if bearing else None)
+                if move:
+                    self.nav_sent = self.io.reposition(move)
+                else:
+                    x, y, *bearing = self.survey.target if self.survey else self.row[1:]
+                    self.nav_sent = self.io.navigate(x, y, bearing[0] if bearing else None)
             result = self.io.result if self.nav_sent else 'Nav2 goal unavailable'
+            if move and not result:
+                reason = self.survey.check_exit(self.io, now, self.origin)
+                if reason:
+                    self.stop('paused', reason, now)
+                    return
             if not result and self.elapsed >= NAV_TIMEOUT:
                 result = 'Nav2 timeout'
             if result:

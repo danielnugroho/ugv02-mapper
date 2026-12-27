@@ -494,10 +494,12 @@ behavior_server:
     costmap_topic: local_costmap/costmap_raw
     footprint_topic: local_costmap/published_footprint
 
-    # Available recovery behaviors.
-    # All three are registered so the action servers exist for any BT
-    # that might reference them. Our custom BT only uses backup and wait.
-    behavior_plugins: ["spin", "backup", "wait"]
+    # The G tree uses backup and wait. Between goals Explore can request
+    # drive_on_heading or backup directly, with local collision checking.
+    behavior_plugins: ["spin", "backup", "wait", "drive_on_heading"]
+
+    drive_on_heading:
+      plugin: "nav2_behaviors::DriveOnHeading"
 
     spin:
       plugin: "nav2_behaviors::Spin"

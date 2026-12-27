@@ -139,6 +139,18 @@ class Gate:
             return 'Rear blocked'
         return ''
 
+    def straight_room(self, now):
+        """Remaining travel before a directional stop, using fresh ranges."""
+        self.refresh(now)
+        front = rear = 0.
+        if self.front_ok:
+            front = min(self.get('front', now) - self.stops.lidar_front,
+                        self.get('left_sonar', now) - self.stops.sonar,
+                        self.get('right_sonar', now) - self.stops.sonar)
+        if self.rear_ok:
+            rear = self.get('rear', now) - self.stops.lidar_rear
+        return front, rear
+
     def lock(self, reason='Stopped'):
         if self.manual and self.armed:
             self.inputs.pop('moving', None)
@@ -332,13 +344,24 @@ class Gate:
         if not self.armed:
             if neutral:
                 return
-            fault = self.inhibit(now)
+            coasting = (managed_nav2 and source in NAV2_SERVERS
+                        and self.get('moving', now) is True)
+            fault = self.fault(now) if coasting else self.inhibit(now)
             self.owner = source
             self.armed = True
             if fault:
                 # Do not let a command held through startup start the tracks
                 # as soon as the last missing sensor comes online.
                 self.pause(fault, now)
+                return
+            if coasting:
+                # The previous owner can release on the first zero sample
+                # and a wheel can still coast on the next. Hold only zero
+                # until a fresh stop, with the same deadline as a handover.
+                # check() will discard all requests published before then.
+                self.nav2_handover = True
+                self.velocity = ZERO
+                self.until = now - age + LEASE
                 return
             self.reason = ''
         self.key = ('' if neutral else 'Q' if abs(angular) >= abs(linear)

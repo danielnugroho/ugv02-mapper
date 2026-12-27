@@ -104,6 +104,10 @@ class StockParity(unittest.TestCase):
             self.assertEqual(b.frames[-1], s.frames[-1], (intent, self.now))
 
     def test_behavior_server_plugins_are_one_writer(self):
+        from yaml import safe_load
+        nav = safe_load((PKG/'config'/'nav2_params.yaml').read_text())
+        plugins = nav['behavior_server']['ros__parameters']['behavior_plugins']
+        self.assertCountEqual(plugins, ['spin', 'backup', 'wait', 'drive_on_heading'])
         bridge = self.stock
         server = ('behavior_server', '/')
         plugin = NS(node_name=server[0], node_namespace=server[1], topic_type='geometry_msgs/msg/Twist')
@@ -111,12 +115,13 @@ class StockParity(unittest.TestCase):
         bridge.get_namespace = lambda: '/'
         bridge.count_publishers = lambda topic: 3
         self.assertEqual(bridge.drive_writer_count('cmd_vel'), 3)
+        expected_writers = [plugin]*len(plugins)
         for writers, nodes, expected in (
-                ([plugin]*3, [server], 1),
-                ([plugin]*3, [server, server], 0),
-                ([plugin]*2, [server], 0),
-                ([plugin]*3+[foreign], [server], 0),
-                ([plugin, plugin, foreign], [server], 0),
+                (expected_writers, [server], 1),
+                (expected_writers, [server, server], 0),
+                (expected_writers[:-1], [server], 0),
+                (expected_writers+[foreign], [server], 0),
+                (expected_writers[:-1]+[foreign], [server], 0),
                 ([foreign], [server], 0)):
             with self.subTest(writers=writers, nodes=nodes):
                 bridge.get_publishers_info_by_topic = lambda topic: writers
