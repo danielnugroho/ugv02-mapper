@@ -17,6 +17,17 @@ def main():
     if (set(os.listdir('/sys/class/net')) != {'lo'} or Path('/dev/ttyAMA0').exists()
             or os.getenv('UGV_ISOLATED_TEST') != '1'):
         raise SystemExit('Use a disposable container with --network none and no rover devices')
+    from ament_index_python.packages import get_package_prefix
+
+    program = Path(get_package_prefix('ugv_bringup'))/'lib/ugv_bringup/slam_scan_filter'
+    with subprocess.Popen([program, '--ros-args', '--params-file', 'config/rover_params.yaml']) as scan_filter:
+        try:
+            exercise('--antenna' in sys.argv)
+        finally:
+            scan_filter.terminate()
+
+
+def exercise(antenna):
     import rclpy
     from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped
     from lifecycle_msgs.srv import ChangeState
@@ -48,6 +59,7 @@ def main():
     tf.header.frame_id, tf.child_frame_id = 'odom', 'base_link'
     tf.transform.rotation.w = 1.
     readings = {}
+    node.create_subscription(LaserScan, '/scan_slam', lambda m: readings.update(filtered=m), 1)
     node.create_subscription(PoseWithCovarianceStamped, '/pose',
                              lambda m: readings.update(pose=m.pose.pose), 1)
     node.create_subscription(OccupancyGrid, '/map', lambda m: readings.update(grid=m.info), 1)
@@ -76,6 +88,10 @@ def main():
             c, s = math.cos(angle), math.sin(angle)
             scan.ranges.append(min(((3.5 if c > 0 else -1.8)-x)/c if abs(c) > 1e-6 else 10.,
                                    ((2. if s > 0 else -2.5)-y)/s if abs(s) > 1e-6 else 10.))
+        # Reproduce the external antenna in raw scanner coordinates.
+        if antenna:
+            for deg in range(69, 85):
+                scan.ranges[180+deg] = .107 if deg < 72 else .07
         scans.publish(scan)
 
     def wait(condition, timeout=10):
@@ -125,7 +141,11 @@ def main():
                     done = lifecycle.call_async(request)
                     wait(done.done)
                     assert done.result().success
-                wait(lambda: 'pose' in readings and 'grid' in readings)
+                wait(lambda: 'pose' in readings and 'grid' in readings and 'filtered' in readings)
+                filtered = readings['filtered']
+                assert filtered.header.frame_id == 'laser' and len(filtered.ranges) == 361
+                assert all(math.isnan(filtered.ranges[180+deg]) == antenna for deg in range(69, 85))
+                assert math.isfinite(filtered.ranges[180])
                 p = readings['pose']
                 pose = [p.position.x, p.position.y, 2*math.atan2(p.orientation.z, p.orientation.w)]
                 print(mode, 'expected', start, 'received', pose)
@@ -139,7 +159,13 @@ def main():
                         return observer.current and observer.latest[0] > since
 
                     wait(fresh_grid)
-                    assert observer.latest[1].clear(pose)
+                    if antenna and mode == 'new':
+                        # The first stationary scan has a shadow. It must not
+                        # turn into occupied cells or an approved path.
+                        assert observer.latest[1].message == 'Unmapped nearby'
+                        assert not observer.latest[1].clear(pose)
+                    else:
+                        assert observer.latest[1].clear(pose)
                 parked = False
                 if mode == 'new':
                     snapshot('Moving')
@@ -156,6 +182,15 @@ def main():
                 assert all(abs(a-b) < .12 for a, b in zip(origin, start)), origin
                 assert readings['pose'].position.x > start[0]+distance*.5
                 if mode == 'new':
+                    # A short manual pass reveals the floor. Reflections from
+                    # earlier poses must not leave an obstacle trail behind.
+                    p = readings['pose']
+                    pose = [p.position.x, p.position.y, 2*math.atan2(p.orientation.z, p.orientation.w)]
+                    since = time.monotonic()
+                    wait(fresh_grid)
+                    assert observer.latest[1].clear(pose)
+                    assert all(observer.latest[1].clear((i*.1, 0.)) for i in range(2, 12))
+                    print('Clear mapped route after travel, antenna enabled', antenna)
                     snapshot(name)
                     original = fingerprints(FOLDER/name)
                 elif mode == 'continue':

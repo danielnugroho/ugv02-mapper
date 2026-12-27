@@ -131,7 +131,7 @@ current spikes cannot reset the computer.
 
 | Sensor | Interface | Notes |
 |---|---|---|
-| Slamtec RPLidar C1 | USB (CP2102N, `10c4:ea60`) → `/dev/rplidar`, 460800 baud | ~10 Hz, DenseBoost mode. SLAM uses 0.15–8.0 m. Mounted rotated 180° (cable to the rear) in the URDF |
+| Slamtec RPLidar C1 | USB (CP2102N, `10c4:ea60`) → `/dev/rplidar`, 460800 baud | ~10 Hz, DenseBoost mode. SLAM uses 0.12–8.0 m. Mounted rotated 180° (cable to the rear) in the URDF |
 | Adafruit BNO085 | I2C `0x4A` @ 100 kHz | 50 Hz on `/imu/data`. Mounted Y-forward, rotated −90° about Z in software. Magnetometer **not** fused (motor interference) |
 | 2× RCWL-1601 ultrasonic | GPIO (left trig 26/echo 19, right trig 6/echo 13), **3.3 V supply** | Front-left/right, angled outward ±0.26 rad in the URDF; 0.02–4.0 m |
 | Raspberry Pi Global Shutter Camera (IMX296) + 6 mm lens | CSI CAM0 | Streamed by MediaMTX (WebRTC `:8889/cam`, RTSP `:8554/cam`) |
@@ -241,6 +241,7 @@ ugv_bot/src/ugv_bringup/
 | `ugv_serial_bridge` | ESP32 UART, odometry, shared [drive controller](drive_controller.md), combined safety flags | `dist_scale` 0.01003, `wheel_base` 0.175, `publish_tf` false, heading correction off in SLAM, ramps 0.5 m/s² and 0.3 m/s² |
 | `bno085_imu` | `/imu/data` 50 Hz, `/imu/mag`, `/imu/healthy`; re-init on errors (threshold 10, max 3, cooldown 10 s) | `i2c_address` 0x4A |
 | `laser_safety` | Front/rear clear flags and min distances per sector | Below 0.30 m front or 0.15 m rear, ±30° zone. WiFi antenna at 70° ±5° ignored below 0.20 m |
+| `slam_scan_filter` | Copies `/scan` to `/scan_slam` for SLAM Toolbox | `min_range` 0.12 m in all directions |
 | `virtual_bumper` | Ultrasonic distances, front clear flag | At or below 0.15 m, max range 4.0 m, 10 Hz |
 | `wasd_teleop` | `/cmd_vel` from keyboard | W/S 0.3 m/s, A/D arc 0.15 m/s with 0.10 m/s wheel offset, Q/E pivot input 0.25 m/s, 0.6 s key timeout |
 | `ugv_dashboard` | Curses telemetry | must run on the rover |
@@ -257,7 +258,7 @@ ugv_bot/src/ugv_bringup/
 
 | t | Started |
 |---|---|
-| 0 s | robot_state_publisher, MediaMTX, serial_bridge (`publish_tf: false`), sllidar_node, laser_safety, virtual_bumper, EKF |
+| 0 s | robot_state_publisher, MediaMTX, serial_bridge (`publish_tf: false`), sllidar_node, laser_safety, slam_scan_filter, virtual_bumper, EKF |
 | 3 s | bno085_imu (**must** start after virtual_bumper, see §10.1) |
 | 5 s | SLAM Toolbox (LifecycleNode, auto configure → activate) |
 | 10 s | Nav2 stack + lifecycle manager (all reach "active") |
@@ -317,7 +318,12 @@ New and continued surveys run `sync_slam_toolbox_node` with the
 It processes accepted scans in order. The mapper considers every second
 scan before motion filtering. Laser safety receives the full ~10 Hz
 stream. The configured motion thresholds are **0.10 m** and **0.08 rad**.
-The mapper uses Ceres with HuberLoss, loop closing and a 0.15–8 m range.
+The mapper uses Ceres with HuberLoss, loop closing and a 0.12–8 m range.
+All three console modes read `/scan_slam`. SLAM Toolbox 2.8.5
+[takes its minimum range from the scan message](https://github.com/SteveMacenski/slam_toolbox/blob/2.8.5/src/laser_utils.cpp#L89-L134).
+The running node did not declare the old `min_laser_range` parameter.
+The [upstream filter](drive_controller.md#stop-distances) now masks near
+returns before they can enter the pose graph.
 
 The **5 cm** occupancy grid on `/map` is rebuilt every **3 s** when
 subscribed. In SLAM Toolbox 2.8.5 [grid generation](https://github.com/SteveMacenski/slam_toolbox/blob/2.8.5/src/slam_mapper.cpp#L63-L70)
@@ -402,7 +408,8 @@ when returning to path following after backup.
 | `/odometry/filtered` | nav_msgs/Odometry | EKF |
 | `/imu/data`, `/imu/mag`, `/imu/healthy` | Imu, MagneticField, Bool | bno085_imu |
 | `/imu/data_raw` | Imu | serial_bridge (ESP32 chassis IMU) |
-| `/scan` | LaserScan | sllidar_node (~10 Hz) |
+| `/scan` | LaserScan | sllidar_node (~10 Hz), raw safety, local costmap and display input |
+| `/scan_slam` | LaserScan | slam_scan_filter, SLAM Toolbox input |
 | `/map`, `/map_metadata` | OccupancyGrid, MapMetaData | SLAM Toolbox |
 | `/pose` | PoseWithCovarianceStamped | SLAM Toolbox, stamped with the processed scan time |
 | `/ugv/telemetry` | std_msgs/String | serial_bridge (raw ESP32 JSON) |
@@ -537,8 +544,11 @@ Usually clock skew between rover and workstation. Check `chronyc tracking`
 on both (both NTP-synced is enough).
 
 ### 10.8 LiDAR exclusion zones
-Fixed protrusions (antenna, mast) show up as permanent obstacles. Current
-exclusion: WiFi antenna at 70°, ±5°, ignored if < 0.20 m.
+The external antenna returned 6.8–10.7 cm at roughly 69–84° in the raw
+scan. The existing `laser_safety` exclusion covers 70° ±5° below 0.20 m
+and affects only the safety node. The separate 12 cm SLAM filter keeps
+antenna hits out of new scans used for mapping. Existing maps may still
+contain old reflections. Start a new map for a clean test.
 
 ### 10.9 Magnetometer interference
 Magnetometer heading fought SLAM's heading (crabbing). Only gyro yaw rate is fused.

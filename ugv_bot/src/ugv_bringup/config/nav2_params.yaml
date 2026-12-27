@@ -441,7 +441,7 @@ local_costmap:
           clearing: true                          # Clear cells when scan passes through
           marking: true                           # Mark cells when scan hits obstacle
           raytrace_max_range: 8.0                 # Must match RPLidar C1 max useful range
-          raytrace_min_range: 0.15                # Must match min_laser_range in SLAM
+          raytrace_min_range: 0.15                # Local costmap uses the original /scan
           obstacle_max_range: 8.0
           obstacle_min_range: 0.15
 

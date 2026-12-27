@@ -451,3 +451,18 @@ no previous ROS setup).
   servers in an isolated simulation. The first controller command can arrive
   before path acceptance. The bridge discards that early command. Physical
   verification of the onboard detector and autonomous motion remains open.
+
+### 2026-12-27 — Antenna reflections and indoor exploration clearance
+
+- Investigated **Low clearance** on a live map. Close LiDAR returns matched
+  occupied cells at previous rover positions. The external Wi-Fi antenna
+  stayed in place. The running SLAM Toolbox 2.8.5 node exposed no
+  `min_laser_range` setting.
+- Added [filtered scans for SLAM](drive_controller.md#stop-distances)
+  below 12 cm. Kept the original scan for drive protection, the local
+  costmap and display. Set exploration clearance to 30 cm for the original
+  chassis and tightened the path deviation limit to 7 cm.
+- Simulated the antenna in a room. The first stationary grid had an
+  unseen patch. The console now distinguishes **Unmapped nearby** from
+  **Low clearance**. After a short pass the floor was mapped without a
+  trail of false obstacles. Physical testing of the changes remains open.

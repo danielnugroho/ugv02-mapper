@@ -1,6 +1,5 @@
 """Pi-local map input and isolated grid analysis. Only display hints go over ROS."""
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import replace
 import json
 import math
 import multiprocessing
@@ -21,9 +20,7 @@ class FrontierObserver:
         self.grid = self.latest = self.job = self.pool = None
         self.source = self.pending = None
         self.mode = ''
-        self.settings = replace(SETTINGS, travel_clearance=max(
-            SETTINGS.travel_clearance, 2*HARDWARE.robot_radius + .05,
-            HARDWARE.robot_radius + SETTINGS.path_deviation + .05))
+        self.settings = SETTINGS.for_radius(HARDWARE.robot_radius)
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.sub = node.create_subscription(OccupancyGrid, '/map', self.receive, qos)
         self.publisher = node.create_publisher(String, '/ugv/frontiers', 1)

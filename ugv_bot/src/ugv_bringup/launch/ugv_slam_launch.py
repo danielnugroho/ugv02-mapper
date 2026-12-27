@@ -19,7 +19,7 @@ DATA FLOW:
   bno085_imu â”€â”€â–º /imu/data â”€â”˜   (velocity integrator)
   (gyro only)                          â”‚
                                        â–¼
-  sllidar_node â”€â”€â–º /scan â”€â”€â–º SLAM Toolbox â”€â”€â–º mapâ†’odom TF (drift correction)
+  /scan -> slam_scan_filter -> /scan_slam -> SLAM Toolbox -> map to odom TF
   (RPLidar C1)                                    â”‚
                                                   â”œâ”€â”€â–º /map (occupancy grid)
                                                   â””â”€â”€â–º /slam_toolbox/graph_visualization
@@ -31,6 +31,7 @@ PARAMETER LOADING:
     - bno085_imu (covariance values, publish rate, etc.)
     - virtual_bumper (stop distance, max range, etc.)
     - laser_safety (stop distance, zone width, etc.)
+    - slam_scan_filter (near returns and antenna reflections for SLAM)
 
   The YAML uses node names as top-level keys. If a key doesn't match the
   node name in this launch file, parameters are SILENTLY IGNORED by ROS 2.
@@ -53,7 +54,7 @@ slam_toolbox is a ROS 2 LifecycleNode, NOT a regular Node. It starts in
 
   unconfigured â†’ [configure] â†’ inactive â†’ [activate] â†’ active
 
-Only in "active" state does it subscribe to /scan, look up TFs, and publish
+Only in "active" state does it subscribe to /scan_slam, look up TFs, and publish
 /map. Using plain Node() leaves it stuck in "unconfigured" forever â€” no
 errors, no output, just silence. This is the #1 silent failure mode.
 
@@ -307,9 +308,18 @@ def generate_launch_description():
             parameters=[ekf_config],
         ),
 
+        # Leave raw /scan available to safety, Nav2 and the operator.
+        Node(
+            package='ugv_bringup',
+            executable='slam_scan_filter',
+            name='slam_scan_filter',
+            output='screen',
+            parameters=[rover_config],
+        ),
+
         # =================================================================
         # NODE 9: SLAM TOOLBOX (delayed 5s â€” lifecycle node)
-        # Subscribes: /scan, odomâ†’base_link TF
+        # Subscribes: /scan_slam, odomâ†’base_link TF
         # Publishes:  mapâ†’odom TF, /map, /slam_toolbox/graph_visualization
         # =================================================================
 

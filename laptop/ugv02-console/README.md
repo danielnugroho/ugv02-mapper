@@ -73,7 +73,9 @@ ranks viewpoints by boundary size, distance over known floor and heading.
 Manual suggestions are advisory. In **New map** and **Continue mapping**,
 choose **Mission control → Explore** to start
 [supervised exploration](../../docs/operator_console.md#supervised-exploration).
-The Pi applies a wider margin, checks Nav2 plans and runs short legs.
+The Pi checks 30 cm of mapped floor on each side of the original rover's
+centre, checks Nav2 plans and runs short legs. The raw scan overlay can
+still show close echoes that the Pi filters out of SLAM below 12 cm.
 The laptop supplies explicit start and resume requests and the existing
 supervision heartbeat. The confirmation covers successive legs.
 

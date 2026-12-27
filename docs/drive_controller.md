@@ -152,6 +152,16 @@ invalid limits prevent startup. The `laser_safety` section also sets the
 raw forward angle, sector width and antenna mask. The `virtual_bumper`
 section sets BCM pins, sample queue, range, saturation and stuck readings.
 
+**SLAM has its own scan filter.** The [filter node](../ugv_bot/src/ugv_bringup/ugv_bringup/slam_scan_filter.py)
+publishes `/scan_slam` for mapping and localisation. Its
+`slam_scan_filter.ros__parameters.min_range` setting in
+[rover_params.yaml](../ugv_bot/src/ugv_bringup/config/rover_params.yaml)
+defaults to 0.12 m from the scanner centre in every direction. It masks
+closer hits as missing observations (`NaN`) and keeps hits exactly at the
+threshold. A scan with no usable returns is dropped. The filter preserves
+the frame, timestamp and beam indices. Laser safety, the Nav2 local costmap
+and the console continue to receive the original `/scan`.
+
 Save the map, stop the session and [update and rebuild the Pi package](operations.md#7-updating-the-rover-software).
 Start a fresh launch. Stop parameters are read-only while running. The
 separate front and rear keys replace the single LiDAR `stop_distance`
@@ -310,18 +320,21 @@ one-sided pivot, battery, sonar and LiDAR limits still apply.
 | Setting | Default | Effect |
 |---|---:|---|
 | `frontier_min_length`, `frontier_min_distance` | 0.50 m, 0.60 m | Minimum boundary size and viewpoint separation in both modes |
-| `frontier_clearance`, `travel_clearance` | 0.30 m, 0.45 m | Known free floor on each side for manual hints and exploration respectively |
+| `frontier_clearance`, `travel_clearance` | 0.30 m each | Known free floor on each side of the rover centre for manual hints and exploration respectively |
+| `body_margin` | 0.05 m | Extra room beyond body radius and permitted departure from the planned path |
 | `max_leg`, `max_turn_deg` | 1.50 m, 45° | Cap planned travel and changes in direction over each leg |
-| `path_deviation` | 0.20 m | Limit departure from the path and mismatch at the planner endpoints |
+| `path_deviation` | 0.07 m | Limit departure from the path and mismatch at the planner endpoints |
 | `map_timeout_s`, `progress_timeout_s` | 8 s, 6 s | Stop on an old grid or failure to approach the endpoint by a grid cell |
 | `leg_timeout_s` | 20 s | Deadline for planning and a separate deadline for driving one leg |
 | `min_gain_m2`, `no_gain_limit` | 0.10 m², 3 legs | Pause after consecutive legs with little growth in known map area |
 | `max_legs` | 20 | End the run even if more frontiers remain |
 
-The Pi raises the exploration margin as needed to cover twice the profile
-radius or the radius plus path deviation, with 5 cm extra in either case.
-The margin rounds up to whole grid cells. A larger chassis may therefore
-leave fewer possible approaches. Completion also occurs when no qualifying
+The Pi uses the larger of `travel_clearance` and the sum of the active
+body radius, `path_deviation` and `body_margin`. The original profile
+requires 18 + 7 + 5 = 30 cm. At 5 cm resolution this checks six cells
+each way from the centre cell, a 13 × 13 square. The same check applies
+along the path and the route back. A larger chassis may therefore leave
+fewer possible approaches. Completion also occurs when no qualifying
 boundaries remain. If boundaries exist but no approach passes, the Pi pauses.
 
 ### Nav2 recovery handover
@@ -381,6 +394,7 @@ install setup. From the package source directory run these commands.
 ```bash
 export UGV_ISOLATED_TEST=1 ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 python3 -B test/map_ros_smoke.py
+python3 -B test/map_ros_smoke.py --antenna
 python3 -B test/mission_ros_smoke.py
 python3 -B test/mission_nav2_smoke.py --handover
 python3 -B test/mission_nav2_smoke.py --recovery
@@ -397,7 +411,10 @@ python3 -B test/mission_nav2_smoke.py --explore-takeover
 The map test requires SLAM Toolbox. It simulates a room with the URDF
 laser mount, saves a graph, reloads it in both modes and checks the pose,
 map and transform after motion. It also checks for fresh exploration
-grids at standstill in both mapping modes. Use a fresh disposable workspace for
+grids at standstill in both mapping modes. The `--antenna` variant injects
+7–10.7 cm returns. It checks that the first blind patch is treated as
+unobserved and that observing the same floor during travel leaves a clear
+route. Use a fresh disposable workspace for
 each run. The mission test uses a test action server and the real SSH relay over pipes.
 The Nav2 checks exercise a manual takeover, automatic recovery and a
 separate obstacle detour. `--recovery` adds a temporary obstacle to the local

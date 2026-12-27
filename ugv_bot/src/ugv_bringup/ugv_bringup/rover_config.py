@@ -64,6 +64,7 @@ def validate_hardware(params):
             if type(section[key]) is not int or section[key] <= 0:
                 raise ValueError(f'{key} must be a positive integer')
     positive('publish_rate', sonar['publish_rate'])
+    positive('min_range', params['slam_scan_filter']['ros__parameters']['min_range'])
     positive('antenna_mask_range', lidar['antenna_mask_range'])
     for key in ('front_center_deg', 'antenna_center_deg'):
         if type(lidar[key]) not in (int, float) or not -180 <= lidar[key] <= 180:
@@ -135,5 +136,6 @@ validate_hardware(ROVER_PARAMS)
 BRIDGE = ROVER_PARAMS['ugv_serial_bridge']['ros__parameters']
 SONAR = ROVER_PARAMS['virtual_bumper']['ros__parameters']
 LASER = ROVER_PARAMS['laser_safety']['ros__parameters']
+SLAM_SCAN = ROVER_PARAMS['slam_scan_filter']['ros__parameters']
 DASHBOARD = ROVER_PARAMS['ugv_dashboard']['ros__parameters']
 PROTECTION = Protection.from_params(ROVER_PARAMS)

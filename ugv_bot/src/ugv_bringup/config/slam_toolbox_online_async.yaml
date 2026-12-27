@@ -153,10 +153,8 @@ slam_toolbox:
     #   - Angular resolution: 0.72°
     # =========================================================================
 
-    # Minimum laser range to use (meters)
-    # The RPLidar C1's minimum is 0.05m, but readings below ~0.1m are often
-    # noise from the housing or nearby obstacles. Setting 0.1 filters these.
-    min_laser_range: 0.1
+    # This standalone example uses raw /scan. To use the production
+    # antenna filter, run slam_scan_filter and select /scan_slam above.
 
     # Maximum laser range to use (meters)
     # RPLidar C1 max is 12m, but accuracy degrades at long range.

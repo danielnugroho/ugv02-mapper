@@ -74,6 +74,7 @@ TOPIC_ODOM_FILTERED = '/odometry/filtered'      # EKF-fused odometry
 TOPIC_IMU = '/imu/data'                         # BNO085 IMU data
 TOPIC_IMU_RAW = 'imu/data_raw'                  # ESP32 chassis IMU (noisy)
 TOPIC_SCAN = 'scan'                             # LiDAR scan data
+TOPIC_SLAM_SCAN = 'scan_slam'                   # SLAM-only copy with near hits removed
 TOPIC_TELEMETRY = 'ugv/telemetry'               # Raw ESP32 JSON telemetry
 
 # Safety topics (published by laser_safety and virtual_bumper)

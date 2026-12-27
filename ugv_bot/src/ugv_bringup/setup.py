@@ -51,6 +51,7 @@ setup(
             
             # LiDAR-based obstacle detection (360° safety zones)
             'laser_safety = ugv_bringup.laser_safety:main',
+            'slam_scan_filter = ugv_bringup.slam_scan_filter:main',
             
             # BNO085 9-DOF IMU driver (orientation, gyro, accel)
             'bno085_imu = ugv_bringup.bno085_imu:main',

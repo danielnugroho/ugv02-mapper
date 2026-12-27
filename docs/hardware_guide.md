@@ -52,9 +52,10 @@ line joining the two ultrasonic sensors is **15 cm**. With the LiDAR at
 −0.09 m this gives +0.06 m for both sonars. The two transducers point
 outwards, so their individual range readings depend on the target angle.
 
-If you move a sensor, update the joint `<origin>` and
-re-run the checks in §5. The LiDAR sees the WiFi antenna at ~70°; that sector
-is masked in `laser_safety` (exclusion < 0.20 m).
+If you move a sensor, update the joint `<origin>` and re-run the checks in
+§5. The external Wi-Fi antenna produces LiDAR returns about 7–11 cm away.
+`laser_safety` masks part of that sector. The [SLAM scan filter](drive_controller.md#stop-distances)
+removes returns below 12 cm in all directions for mapping and localisation.
 
 ---
 

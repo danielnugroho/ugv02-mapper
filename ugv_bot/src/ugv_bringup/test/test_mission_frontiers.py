@@ -59,17 +59,34 @@ class DetectionTests(unittest.TestCase):
         self.assertTrue(detect(m, (1.45,.85,0)).message)
         self.assertTrue(detect(m, (2.05,.85,0)).goals)
 
-    def test_manual_suggestion_through_door_too_narrow_for_survey(self):
+    def test_opening_accepted_for_original_body_but_not_larger_profile(self):
         m = sample(['.'*15 + ('.' if 5 <= y <= 13 else '#') + '.'*20 + '?' for y in range(19)])
         pose = (.75, .95, 0.)
         self.assertTrue(detect(m, pose).goals)
-        wide = detect(m, pose, automatic=True)
+        self.assertTrue(detect(m, pose, SETTINGS.for_radius(.18), automatic=True).goals)
+        wide = detect(m, pose, SETTINGS.for_radius(.30), automatic=True)
         self.assertTrue(wide.clear(pose))
         self.assertFalse(wide.clear((2.55, .95)))
         self.assertFalse(wide.goals)
 
+    def test_survey_checks_six_cells_each_side_on_five_cm_map(self):
+        limits = SETTINGS.for_radius(.18)
+        self.assertAlmostEqual(limits.travel_clearance, .30)
+        self.assertAlmostEqual(limits.path_deviation, .07)
+        self.assertAlmostEqual(SETTINGS.for_radius(.25).travel_clearance, .37)
+        self.assertAlmostEqual(replace(SETTINGS, path_deviation=.20).for_radius(.18).travel_clearance, .43)
+        pose = (.525, .525, 0.)
+        rows = ['.'*39+'?']*21
+        for mark in ('#', '?', '~'):
+            for offset in (7, 6):
+                rows[10] = '.'*(10+offset)+mark+'.'*(28-offset)+'?'
+                view = detect(sample(rows, .05), pose, limits, automatic=True)
+                self.assertEqual(view.clear(pose), offset == 7)
+                if offset == 6:
+                    self.assertEqual(view.message, 'Unmapped nearby' if mark == '?' else 'Low clearance')
+
     def test_bad_limits_are_rejected(self):
-        for change in (dict(travel_clearance=.2), dict(max_turn_deg=90), dict(path_deviation=.5),
+        for change in (dict(travel_clearance=.2), dict(max_turn_deg=90), dict(path_deviation=.5), dict(body_margin=0.),
                        dict(max_leg=.2), dict(max_legs=2.5), dict(progress_timeout_s=float('nan'))):
             with self.assertRaises(ValueError):
                 replace(SETTINGS, **change)
@@ -80,7 +97,7 @@ class SurveyTests(unittest.TestCase):
         self.pose = (1.05, 1.05, 0.)
         self.view = detect(sample(['.'*40+'?'*4]*21), self.pose, automatic=True)
         self.goal, = self.view.goals
-        self.path = tuple((1.05+i*.1, 1.05) for i in range(25))
+        self.path = tuple((1.05+i*.05, 1.05) for i in range(round((self.goal[0]-1.05)/.05)+1))
         self.io = Mock(nav_busy=False, result=None, planned=self.path)
         self.io.map_pose.return_value = self.pose
         self.io.explorer = SimpleNamespace(current=True, latest=(11., self.view))
@@ -133,7 +150,7 @@ class SurveyTests(unittest.TestCase):
         self.io.follow.assert_not_called()
 
     def test_no_path_tries_an_alternative_only_while_stopped(self):
-        second = (3.45, 1.75)
+        second = (self.goal[0], 1.75)
         self.io.explorer.latest = (11., replace(self.view, goals=(self.goal, second)))
         self.s.tick(self.io, 11.)
         self.io.result = 'No path'
@@ -146,7 +163,7 @@ class SurveyTests(unittest.TestCase):
         self.start_leg()
         self.assertIn('progress', self.s.tick(self.io, 11.2+SETTINGS.progress_timeout_s)[1])
         self.assertIn('stale', self.s.tick(self.io, 11.+SETTINGS.map_timeout_s)[1])
-        self.io.map_pose.return_value = (1.05, 1.45, 0.)
+        self.io.map_pose.return_value = (1.05, 1.13, 0.)
         self.assertIn('course', self.s.tick(self.io, 12.)[1])
         self.io.map_pose.return_value = (1.05, 1.05, pi/2)
         self.assertIn('turn limit', self.s.tick(self.io, 12.)[1])

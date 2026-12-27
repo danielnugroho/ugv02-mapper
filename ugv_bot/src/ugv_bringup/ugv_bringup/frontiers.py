@@ -18,6 +18,7 @@ class Settings:
     frontier_clearance: float
     frontier_min_distance: float
     travel_clearance: float
+    body_margin: float
     max_leg: float
     max_turn_deg: float
     path_deviation: float
@@ -35,6 +36,11 @@ class Settings:
                 or self.path_deviation >= self.travel_clearance or self.max_leg < self.frontier_min_distance
                 or type(self.max_legs) is not int or type(self.no_gain_limit) is not int):
             raise ValueError('Check exploration clearance, leg, turn and retry limits')
+
+    def for_radius(self, radius):
+        """Reserve the footprint, worst permitted tracking error and body margin once."""
+        required = radius + self.path_deviation + self.body_margin
+        return replace(self, travel_clearance=max(self.travel_clearance, required))
 
 
 SETTINGS = Settings(**BRIDGE['exploration'])
@@ -172,7 +178,12 @@ def detect(grid, pose, settings=SETTINGS, automatic=False):
     radius = ceil(margin/res)
     steps = approaches(known, start, stride, radius)
     if steps[start] < 0:
-        return Preview(edges, message='Low clearance')
+        # An unobserved patch behind the antenna can fill in from another
+        # viewpoint. It still cannot be used for driving.
+        blocked = any(FREE_LIMIT <= v < UNKNOWN
+                      for row in range(max(0, y-radius), min(h, y+radius+1))
+                      for v in data[row*w+max(0, x-radius):row*w+min(w, x+radius+1)])
+        return Preview(edges, message='Low clearance' if blocked else 'Unmapped nearby')
 
     forward = cos(pose[2]), sin(pose[2])
     candidates = []

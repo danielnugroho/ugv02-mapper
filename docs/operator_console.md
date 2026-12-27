@@ -167,6 +167,11 @@ in both modes. See [where to change each setting](drive_controller.md#configurat
 
 On this rover, the Wi-Fi antenna commonly appears around **0.07 m on the right**. The side reading remains visible. It does not by itself block a drive direction. Check the actual surroundings before treating a close return as the antenna.
 
+SLAM ignores hits **below 12 cm** from the scanner centre at all angles.
+The live scan and obstacle stops still use the original readings. The
+filter cannot remove old marks from saved scans. For the first test after
+updating the Pi, save any work you want to keep and start **New map**.
+
 ## Recover from a pause
 
 Read the message under the stick first. **Session → Connection log** records the reason under **Control**. Opening **Session** itself disarms the drive. To resume without rearming after a brief interruption, stay on **Monitor**.
@@ -295,8 +300,9 @@ clicking releases the current driving input.
   change in heading tend to rank higher.
 - **No frontiers** means no large enough boundary was detected on connected
   floor. **No suggestion** means a boundary exists but no suitable viewpoint
-  passed the filters. **Low clearance** means the area around the current
-  rover position failed the clearance check.
+  passed the filters. **Low clearance** means there is an occupied or
+  uncertain cell near the rover. **Unmapped nearby** means part of the
+  required floor is still unknown, sometimes in the antenna's shadow.
 
 Try looking through an open doorway. As you drive manually and LiDAR
 reveals the next room, watch the amber edge move or disappear on the next
@@ -322,7 +328,10 @@ guarantee an exit or drive itself home.**
 1. [Update and rebuild the Pi package](operations.md#7-updating-the-rover-software)
    and use the matching console. In `ugvsession drive`, choose **New map**
    or **Continue mapping**. Check that the live scan lines up with the map.
-   Drive manually until there is generous mapped floor around the rover.
+   In clear space, make a short manual pass so the scanner sees the floor
+   from more than one position. Stop and wait for the next grid update.
+   With the original chassis profile the Pi checks for **30 cm of mapped
+   free space from the rover centre** on each side of the route.
    Park facing an open approach. The Pi remembers this position as the
    start of the exploration run, even if it is away from the map origin.
 2. Choose **Mission control** and wait for standstill. Finish or abort any
@@ -355,6 +364,7 @@ and inspect the next map before choosing again.*
 
 | What the strip reports | What to do |
 |---|---|
+| **Unmapped nearby** | Inspect the area. If clear, use manual control to observe the missing patch from another position. If the original start is still unmapped, abort the paused run and start **Explore** again on known floor. SLAM keeps running. |
 | **No clear forward approach** or **Low clearance** | Check the surroundings. A narrow opening or sharp turn can exclude a manual suggestion. Take over and reposition in open space if appropriate. |
 | **Clear route back to start lost** | Stop and inspect the route behind the rover. Check for an obstruction or map shift. Clear the exit before considering another run. |
 | **Supervision lost**, stale map or a protective stop | Verify physical standstill. Restore the link, check pose and sensors, then decide whether to resume. Reconnecting alone never resumes exploration. |

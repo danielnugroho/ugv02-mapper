@@ -8,7 +8,7 @@
 #   closures can delay new corrections as the pose graph grows.
 #
 # WHAT THIS DOES:
-#   1. Subscribes to /scan (RPLidar C1) and odom→base_link TF (from EKF)
+#   1. Subscribes to /scan_slam (filtered RPLidar C1) and odom→base_link TF (from EKF)
 #   2. Scan-matches accepted laser scans against the evolving map
 #   3. Publishes map→odom TF to correct EKF drift
 #   4. Publishes /map occupancy grid for visualization and Nav2
@@ -58,7 +58,7 @@ slam_toolbox:
     odom_frame: odom              # Published by EKF (ekf.yaml)
     map_frame: map                # Published by this node
     base_frame: base_link         # Your URDF root frame
-    scan_topic: /scan             # Published by sllidar_node (RPLidar C1)
+    scan_topic: /scan_slam        # Published by slam_scan_filter
 
     # =========================================================================
     # 3. OPERATING MODE
@@ -112,11 +112,8 @@ slam_toolbox:
     # =========================================================================
     # RPLidar C1: 0.05m–12m range, 10 Hz scan rate, 0.72° resolution
     #
-    # min_laser_range filters out noise from the housing, cables, and the
-    # WiFi antenna that partially obstructs the scan. Anything closer than
-    # 15cm is almost certainly robot body, not environment.
-
-    min_laser_range: 0.15           # meters (filters body reflections)
+    # SLAM Toolbox 2.8.5 does not declare min_laser_range. Near returns
+    # are filtered upstream using slam_scan_filter in rover_params.yaml.
     max_laser_range: 8.0            # meters (indoor, accuracy degrades beyond this)
     minimum_time_interval: 0.0      # seconds (0 = process ASAP, limited by throttle_scans)
 

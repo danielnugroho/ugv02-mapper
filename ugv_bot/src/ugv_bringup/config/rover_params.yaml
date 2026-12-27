@@ -21,6 +21,7 @@
 #   bno085_imu         — bno085_imu.py
 #   virtual_bumper     — virtual_bumper.py
 #   laser_safety       — laser_safety.py
+#   slam_scan_filter   — close returns on SLAM's own scan stream
 #   sllidar_node       — RPLidar driver
 #   wasd_teleop        — standalone keyboard timing
 #   ugv_dashboard      — UPS monitor and terminal warnings
@@ -71,10 +72,11 @@ ugv_serial_bridge:
       frontier_min_length: 0.50
       frontier_clearance: 0.30       # manual preview
       frontier_min_distance: 0.60
-      travel_clearance: 0.45         # known floor on each side, including the way out
+      travel_clearance: 0.30         # from base_link, for both the approach and the way out
+      body_margin: 0.05              # additional space beyond body radius and tracking error
       max_leg: 1.50                  # stop and survey again after each short section
       max_turn_deg: 45.0             # maximum change from the initial heading per leg
-      path_deviation: 0.20
+      path_deviation: 0.07           # 18 cm body radius + 7 cm deviation + 5 cm margin
       map_timeout_s: 8.0
       progress_timeout_s: 6.0
       leg_timeout_s: 20.0
@@ -242,6 +244,16 @@ virtual_bumper:
     # Sensor read rate in Hz. 10 Hz is fast enough for obstacle avoidance
     # at the rover's max speed (0.3 m/s = 3cm per 100ms reading).
     publish_rate: 10.0
+
+
+# =============================================================================
+# SLAM ONLY. Distances from the scanner, before applying the laser mount TF.
+# Keep /scan unchanged for the safety node, Nav2 and the console.
+# The external Wi-Fi antenna returned 0.068 to 0.107 m in the scanner plane.
+# =============================================================================
+slam_scan_filter:
+  ros__parameters:
+    min_range: 0.12            # mask strictly closer returns at all angles
 
 
 # =============================================================================

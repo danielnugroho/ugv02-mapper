@@ -40,6 +40,8 @@ class ConfigurationTest(unittest.TestCase):
                 ('laser_safety', 'min_blocked_points', 0),
                 ('laser_safety', 'front_center_deg', float('nan')),
                 ('laser_safety', 'zone_half_width', 60.),
+                ('slam_scan_filter', 'min_range', 0.),
+                ('slam_scan_filter', 'min_range', float('nan')),
                 ('ugv_serial_bridge', 'serial_write_timeout_s', 0.),
                 ('bno085_imu', 'max_consecutive_errors', -1),
                 ('wasd_teleop', 'key_timeout_s', 0.)):
