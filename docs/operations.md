@@ -127,10 +127,12 @@ Both mapping modes provide [frontier hints](operator_console.md#frontier-preview
 in manual control. With the matching Pi and console installed, use
 **Mission control → Explore** for [supervised exploration](operator_console.md#supervised-exploration).
 Each confirmation allows successive Nav2 goals. The rover can adjust
-its route while moving. It can also back straight up for recovery
-(30 cm by default), then stop and reassess. Up to three checked backups
-can occur between arrivals, with a forward attempt and measurable
-progress or a turn before each repeat. Keep the rover and the
+its route while moving. By default it checks 14 cm ahead and reserves
+a 30 cm strip for straight reverse, requesting 23 cm and leaving 7 cm
+for braking. The 30 cm clearance around the rover centre still applies.
+Up to five checked backups can occur between confirmed arrivals or
+explicit resumes, with a forward attempt and measurable progress or a
+turn before each repeat. Keep the rover and the
 area behind it in sight even while stopped between goals. Use **Pause**
 to keep it stopped. Loss of supervision pauses motion. The map stays
 open for inspection and saving.

@@ -659,8 +659,9 @@ In mapping sessions the Pi [detects frontiers](drive_controller.md#supervised-fr
 and publishes display hints on `/ugv/frontiers`. Manual driving remains
 operator-controlled. After explicit [Explore](operator_console.md#supervised-exploration)
 confirmation, the supervisor checks short approaches, mapped clearance
-and a route to the original start. A clipped grid corner requires a
-precisely checked connection to the clear grid within 7 cm. The Pi sends
+and a route to the original start. If the actual pose or Nav2's first
+point falls in a clipped grid cell, the Pi checks a connection to
+reachable floor within 7 cm. The Pi sends
 each forward destination to the same Nav2 navigator as a `G` goal.
 For a near U-turn it can select a checked waypoint to one side first.
 The Pi verifies each
@@ -668,10 +669,14 @@ The Pi verifies each
 after standstill. Nav2 recovery, lack of a usable approach or two
 consecutive stops for lost mapped clearance ahead can trigger a
 [checked straight backup](drive_controller.md#straight-backup-during-exploration),
-followed by a fresh survey. Explore allows up to three per confirmed
-forward arrival or operator resume. Each repeat requires a forward
-attempt and measurable SLAM progress or heading change. A lost link
-or protective stop pauses exploration until the operator intervenes.
+followed by a fresh survey. The default 7 cm braking allowance extends
+the forward check to 14 cm and shortens the reverse command to 23 cm
+within a checked 30 cm strip. The original 30 cm radial clearance
+still applies. Explore allows five backups per confirmed forward arrival
+or operator resume. A recovery can continue after three ordinary replans.
+Each repeat requires a forward attempt and measurable SLAM progress or
+heading change. A lost link or protective stop pauses exploration until
+the operator intervenes.
 
 ---
 

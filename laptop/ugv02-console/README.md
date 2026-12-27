@@ -74,18 +74,23 @@ Manual suggestions are advisory. In **New map** and **Continue mapping**,
 choose **Mission control → Explore** to start
 [supervised exploration](../../docs/operator_console.md#supervised-exploration).
 The Pi checks for 30 cm of mapped clearance around the original rover's
-centre and a way out. A clipped starting cell must have a checked link
-to the clear grid within 7 cm. **Turning towards frontier** signals an
+centre and a way out. A clipped starting cell at either the SLAM pose or
+Nav2's first point requires a checked link to clear floor within 7 cm.
+**Turning towards frontier** signals an
 offset waypoint for a near U-turn. Nav2 can
 replan as it drives to each viewpoint, as for a `G` goal. **Backing up
-straight** means a short recovery (30 cm at up to 0.15 m/s by default).
+straight** means a short recovery. By default the Pi checks the full
+30 cm strip and requests 23 cm at up to 0.15 m/s. The 7 cm braking
+allowance also extends the forward check to 14 cm.
 After two consecutive stops for lost mapped clearance ahead, the Pi can
 also request this backup if the next map still shows the approach blocked.
-**Backing up straight 2/3** is the second of up to three backups between
-confirmed forward arrivals or explicit resumes. A repeat requires a
-forward attempt and at least 10 cm of movement or 5° of heading change
-on the settled SLAM map. Watch behind the rover throughout the run. After a backup the rover
-stops and chooses again. **Checking arrival on a fresh map** means the Pi
+**Backing up straight 2/5** is the second of up to five backups between
+confirmed forward arrivals or explicit resumes. The confirmation shows
+the limit set on the Pi. A recovery can continue after three ordinary
+replans. A repeat requires a forward attempt and at least 10 cm of
+movement or 5° of heading change on the settled SLAM map. Watch behind
+the rover throughout the run. After a backup the rover stops and chooses
+again. **Checking arrival on a fresh map** means the Pi
 is verifying the settled SLAM position before counting a forward leg.
 The raw scan overlay can still show close echoes filtered out of SLAM
 below 12 cm.

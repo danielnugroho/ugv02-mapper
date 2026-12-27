@@ -57,12 +57,12 @@ class LiveMission(unittest.TestCase):
         e.load('G:1,2', 'independent', failure='skip')
         draft = e.document
         self.assertTrue(d.buttons['explore'].isHidden())
-        self.status('idle', plan=None, can_explore=True)
+        self.status('idle', plan=None, can_explore=True, max_backups=5)
         with patch.object(d, 'ask', return_value=False) as ask:
             d.buttons['explore'].click()
             self.assertIn('may reverse', ask.call_args.args[1])
             self.assertIn('two stops', ask.call_args.args[1])
-            self.assertIn('three', ask.call_args.args[1])
+            self.assertIn('backup limit is 5', ask.call_args.args[1])
             self.assertIn('progress or a turn', ask.call_args.args[1])
             self.assertIn('a short distance in a straight line', ask.call_args.args[1])
             self.assertIn('replan and move again automatically', ask.call_args.args[1])
@@ -98,9 +98,9 @@ class LiveMission(unittest.TestCase):
             self.assertIn('a short distance in a straight line', ask.call_args.args[1])
             self.assertIn('replan and move again automatically', ask.call_args.args[1])
         self.assertEqual(self.raw[-1]['action'], 'resume')
-        running['survey']['detail'] = 'Backing up straight 2/3'
+        running['survey']['detail'] = 'Backing up straight 4/5'
         self.status('running', **running)
-        self.assertIn('Backing up straight 2/3', d.detail.text())
+        self.assertIn('Backing up straight 4/5', d.detail.text())
         d.buttons['abort'].click()
         self.assertEqual(self.raw[-1]['action'], 'abort')
         self.status('aborted', **running)

@@ -116,11 +116,14 @@ class MissionDock(QWidget):
                 return
             editor.pause()
             prompt = ('Start a new survey' if action == 'explore' else 'Resume from this position')
+            limit = s.get('max_backups')
+            allowance = (f'The backup limit is {limit} per arrival or resume. '
+                         if type(limit) is int else 'The rover may back up more than once. ')
             if not self.ask('Allow supervised exploration?',
                             f'{prompt} on {self.ui.host}? Nav2 can change route as it drives to each viewpoint. '
                             'The rover may reverse a short distance in a straight line for Nav2 recovery, '
                             'when no approach works or after two stops for low mapped clearance ahead. '
-                            'Expect up to three backups between arrivals. '
+                            f'{allowance}'
                             'Each repeat requires progress or a turn. Keep the area behind it clear.\n\n'
                             'After stopping, the rover may replan and move again automatically. '
                             'Use Pause to keep it stopped.\n\n'

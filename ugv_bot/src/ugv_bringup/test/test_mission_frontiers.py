@@ -94,12 +94,14 @@ class DetectionTests(unittest.TestCase):
 
     def test_bad_limits_are_rejected(self):
         for change in (dict(travel_clearance=.2),
-                       dict(max_backups=0), dict(max_backups=4), dict(max_backups=True),
+                       dict(max_backups=0), dict(max_backups=6), dict(max_backups=True), dict(max_backups=2.5),
                        dict(recovery_progress=0), dict(recovery_turn_deg=181),
                        dict(turnaround_deg=90), dict(turnaround_deg=190),
                        dict(max_replans=-1), dict(max_replans=4), dict(max_replans=True), dict(max_replans=1.5),
                        dict(path_deviation=.5), dict(body_margin=0.), dict(reverse_speed=-.1),
                        dict(backup_distance=0.), dict(backup_distance=.51),
+                       dict(braking_margin=0.), dict(braking_margin=-.01), dict(braking_margin=.30),
+                       dict(braking_margin=float('nan')), dict(backup_distance=.06),
                        dict(max_leg=.2), dict(max_legs=2.5), dict(leg_timeout_s=float('nan'))):
             with self.assertRaises(ValueError):
                 replace(SETTINGS, **change)
@@ -167,6 +169,38 @@ class DetectionTests(unittest.TestCase):
                 path = (snapped, point(.026, -.035), point(.7, -.035))
                 self.assertTrue(checked_leg(view, home, path, path[-1]))
                 self.assertFalse(checked_leg(view, home, path[::2], path[-1]))
+
+    def test_clear_pose_with_nav2_start_just_across_a_grid_boundary(self):
+        # Run 3. The plan starts on the other side of a grid line.
+        # The nearest cell corner has 29.15 cm, the snapped point 36.06 cm.
+        pose = (1.024, 1.015, 0.)
+        snapped = (1.-1e-9, 1.+1e-7)
+        goal = (1.85, 1.15)
+        for mark in ('#', '?', '~'):
+            rows = ['.'*48+'?']*42
+            rows[24] = '.'*13 + mark + '.'*34 + '?'
+            view = detect(sample(rows, .05), pose, automatic=True)
+            self.assertTrue(view.clear(pose))
+            self.assertFalse(view.clear(snapped))
+            self.assertTrue(view.line_clear(pose, snapped))
+            for join in ((1.05, 1.032), (1.036, 1.035)):
+                path = (snapped, join, goal)
+                self.assertEqual(checked_leg(view, pose, path, goal), (pose[:2], join, goal))
+            # Never bridge a longer gap or ignore an invalid start.
+            self.assertFalse(checked_leg(view, pose, (snapped, (1.10, 1.015), goal), goal))
+            self.assertFalse(checked_leg(view, pose, ((.95, 1.), pose[:2], goal), goal))
+
+    def test_snapped_start_nearer_than_the_actual_margin_is_not_ignored(self):
+        pose = (1.01, 1.025, 0.)
+        goal = (1.85, 1.025)
+        snapped = (.99, 1.025)
+        for mark in ('#', '?', '~'):
+            rows = ['.'*48+'?']*42
+            rows[20] = '.'*13 + mark + '.'*34 + '?'
+            view = detect(sample(rows, .05), pose, automatic=True)
+            self.assertTrue(view.clear(pose))
+            self.assertFalse(view.line_clear(pose, snapped))
+            self.assertFalse(checked_leg(view, pose, (snapped, pose[:2], goal), goal))
 
     def test_backup_checks_interior_endpoints_and_map_edges(self):
         for mark in ('#', '?', '~'):
@@ -359,7 +393,7 @@ class SurveyTests(unittest.TestCase):
         self.io.plan_to.assert_called_with(second)
         self.assertIsNone(self.s.tick(self.io, 11.2))
         self.io.navigate.assert_not_called()
-        self.io.back_up.assert_called_once_with(.30, .15)
+        self.io.back_up.assert_called_once_with(SETTINGS.backup_command_distance, .15)
 
     def choose(self, *paths):
         self.io.explorer.latest = (11., replace(self.view, goals=tuple(p[-1] for p in paths)))
@@ -417,7 +451,7 @@ class SurveyTests(unittest.TestCase):
         self.io.result = 'No path'
         self.assertIsNone(self.s.tick(self.io, 11.2))
         self.io.navigate.assert_not_called()
-        self.io.back_up.assert_called_once_with(.30, .15)
+        self.io.back_up.assert_called_once_with(SETTINGS.backup_command_distance, .15)
 
     def plan_rear_first(self, result='success'):
         # A higher-ranked rear frontier must wait for the forward candidate.
@@ -454,7 +488,7 @@ class SurveyTests(unittest.TestCase):
     def test_no_consecutive_backups_or_counting_reverse_as_an_arrival(self):
         self.no_forward()
         self.assertIsNone(self.s.tick(self.io, 11.3))
-        self.io.back_up.assert_called_once_with(.30, .15)
+        self.io.back_up.assert_called_once_with(SETTINGS.backup_command_distance, .15)
         self.io.navigate.assert_not_called()
         self.assertTrue(self.s.reverse)
         self.assertEqual(self.s.leg, (self.pose[:2], (.75, 1.05)))
@@ -519,10 +553,10 @@ class SurveyTests(unittest.TestCase):
                     self.io.back_up.assert_not_called()
                 else:
                     self.assertIsNone(result)
-                    self.io.back_up.assert_called_once_with(.30, .15)
+                    self.io.back_up.assert_called_once_with(SETTINGS.backup_command_distance, .15)
                     self.assertIsNone(self.s.forward_start)
 
-    def test_three_progressing_cycles_each_require_a_fresh_map_and_a_forward_attempt(self):
+    def test_five_progressing_cycles_each_require_a_fresh_map_and_a_forward_attempt(self):
         def fresh(pose):
             self.s.begin(10.)
             self.io.map_pose.return_value = pose
@@ -539,7 +573,7 @@ class SurveyTests(unittest.TestCase):
             self.assertIsNone(self.s.tick(self.io, 11.2))
 
         pose = self.pose
-        for cycle in range(1, 4):
+        for cycle in range(1, 6):
             stop = (1.05, 1.05, radians(6*cycle))
             for attempt in (1, 2):
                 drive(pose)
@@ -555,18 +589,18 @@ class SurveyTests(unittest.TestCase):
             self.io.explorer.current = True
             with patch('ugv_bringup.exploration.clear_ahead', return_value=False):
                 self.assertIsNone(self.s.tick(self.io, 11.1))
-            self.assertEqual(self.s.replans, cycle)
+            self.assertEqual(self.s.replans, 1)
             self.assertEqual(self.io.back_up.call_count, cycle)
-            self.assertIn(f'{cycle}/3', self.s.detail)
+            self.assertIn(f'{cycle}/5', self.s.detail)
             pose = (*self.s.leg[-1], pose[2])
             self.io.map_pose.return_value = pose
             self.io.result = 'success'
             self.assertEqual(self.s.tick(self.io, 11.2)[0], 'next')
         drive(pose)
-        fresh((1.05, 1.05, radians(28)))
+        fresh((1.05, 1.05, radians(36)))
         self.s.backup_requested = True
         self.assertIn('backup limit', self.s.tick(self.io, 11.)[1])
-        self.assertEqual(self.io.back_up.call_count, 3)
+        self.assertEqual(self.io.back_up.call_count, 5)
         self.assertEqual((self.s.legs, self.s.visited, self.s.stalled), (0, [], 0))
         self.s.begin(12., resume=True)
         self.assertFalse(self.s.backups)
@@ -581,6 +615,36 @@ class SurveyTests(unittest.TestCase):
         self.io.explorer.latest = (11., self.interrupted_view(5, '?'))
         self.assertIn('No clear mapped space', self.s.tick(self.io, 11.)[1])
         self.io.back_up.assert_not_called()
+
+    def test_progressing_backup_can_finish_with_no_ordinary_replans_left(self):
+        for blocked in (True, False):
+            with self.subTest(blocked=blocked):
+                self.setUp()
+                self.s.backups = [(1.4, 1.05, 0.), (1.2, 1.05, 0.)]
+                self.s.forward_start = (.9, 1.05, 0.)
+                self.s.replans = SETTINGS.max_replans
+                for attempt in (1, 2):
+                    self.assertEqual(self.s.replan('Mapped clearance ahead lost', ahead=True)[0], 'next')
+                    self.assertEqual(self.s.ahead_stops, attempt)
+                    self.s.begin(10.)
+                with patch('ugv_bringup.exploration.clear_ahead', return_value=not blocked):
+                    result = self.s.tick(self.io, 11.)
+                if blocked:
+                    self.assertIsNone(result)
+                    self.io.back_up.assert_called_once()
+                else:
+                    self.assertEqual(result[0], 'paused')
+                    self.assertIn('Replan limit', result[1])
+                    self.io.back_up.assert_not_called()
+                self.assertEqual(self.s.replans, SETTINGS.max_replans)
+                self.io.plan_to.assert_not_called()
+
+    def test_disabled_ahead_recovery_cannot_spend_a_backup(self):
+        self.s.backups = [(1.4, 1.05, 0.)]
+        for limit in (0, 1):
+            with patch('ugv_bringup.exploration.SETTINGS', replace(SETTINGS, max_replans=limit)):
+                self.s.replans = limit
+                self.assertEqual(self.s.replan('Blocked', ahead=True)[0], 'paused')
 
     def test_never_back_up_on_stale_data_missing_goals_or_planner_failure(self):
         for cause in ('stale', 'gone', 'Nav2 rejected the goal', 'Invalid exploration path'):
@@ -609,6 +673,42 @@ class SurveyTests(unittest.TestCase):
         self.io.map_pose.return_value = (1.05, .74, pi/2)
         self.assertEqual(self.s.tick(self.io, 11.6)[0], 'next')
 
+    def test_backup_brakes_early_on_slam_or_nav2_and_keeps_full_checked_endpoint(self):
+        self.assertAlmostEqual(SETTINGS.backup_command_distance, .23)
+        for done in (True, False):
+            with self.subTest(nav2_finished=done):
+                self.setUp()
+                self.s.backup_requested = True
+                self.assertIsNone(self.s.tick(self.io, 11.))
+                self.io.back_up.assert_called_once_with(SETTINGS.backup_command_distance, .15)
+                self.assertEqual(self.s.leg[-1], (.75, 1.05))
+                self.io.map_pose.return_value = (.821, 1.05, 0.)
+                self.assertIsNone(self.s.tick(self.io, 11.1))
+                if done:
+                    self.io.result = 'success'
+                else:
+                    self.io.map_pose.return_value = (.819, 1.05, 0.)
+                self.assertEqual(self.s.tick(self.io, 11.2)[0], 'next')
+
+    def test_backup_checks_the_braking_margin_before_and_during_motion(self):
+        # A wall at x=.50 leaves 32 cm at the brake point but only
+        # 25 cm at the end of the reserved strip.
+        floor = ['.'*80+'?']*42
+        floor[21] = '.'*9+'#'+'.'*70+'?'
+        blocked = detect(sample(floor, .05), self.pose, automatic=True)
+        self.assertTrue(blocked.line_clear(self.pose, (.82, 1.05)))
+        self.assertFalse(blocked.line_clear(self.pose, (.75, 1.05)))
+        for started in (False, True):
+            with self.subTest(started=started):
+                self.setUp()
+                self.s.backup_requested = True
+                if started:
+                    self.assertIsNone(self.s.tick(self.io, 11.))
+                    self.io.map_pose.return_value = (.82, 1.05, 0.)
+                self.io.explorer.latest = (11.1, blocked)
+                self.assertEqual(self.s.tick(self.io, 11.1)[0], 'paused')
+                self.assertEqual(self.io.back_up.call_count, int(started))
+
     def test_backup_crosses_cell_corner_but_checks_actual_pose(self):
         pose = (.6184, .69625, .481)
         view = detect(corner_grid(), pose, automatic=True)
@@ -618,7 +718,7 @@ class SurveyTests(unittest.TestCase):
         self.io.map_pose.return_value = pose
         self.io.explorer.latest = (11., view)
         self.assertIsNone(self.s.tick(self.io, 11.))
-        self.io.back_up.assert_called_once_with(.3, .15)
+        self.io.back_up.assert_called_once_with(SETTINGS.backup_command_distance, .15)
         x, y = along_heading(pose, -.22)
         self.assertFalse(view.clear((x, y)))
         self.io.map_pose.return_value = (x, y, pose[2])
@@ -693,6 +793,20 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(state, 'next')
         self.assertIn('clearance ahead', reason)
         self.assertEqual(self.s.legs, 0)
+
+    def test_forward_braking_lookahead_extends_only_the_direction_of_travel(self):
+        self.start_leg()
+        view = self.interrupted_view(17)
+        pose = (1.30, 1.05, 0.)
+        self.assertTrue(view.line_clear(pose, along_heading(pose, .07)))
+        self.assertFalse(view.line_clear(pose, along_heading(pose, .14)))
+        self.assertAlmostEqual(view.clearance, .30)
+        self.io.map_pose.return_value = pose
+        self.io.explorer.latest = (12., view)
+        self.io.moving_forward = False
+        self.assertIsNone(self.s.tick(self.io, 12.))
+        self.io.moving_forward = True
+        self.assertIn('clearance ahead', self.s.tick(self.io, 12.1)[1])
 
     def test_turn_towards_rear_goal_checks_floor_in_front_of_rover(self):
         # The path runs east, but the rover starts moving west into the turn.
@@ -829,12 +943,12 @@ class SurveyTests(unittest.TestCase):
         self.io.back_up.assert_not_called()
 
     def test_only_confirmed_arrival_resets_the_backup_allowance(self):
-        self.s.backups = [self.pose]*3
+        self.s.backups = [self.pose]*SETTINGS.max_backups
         self.start_leg()
         self.io.result = 'success'
         self.assertEqual(self.s.tick(self.io, 11.2)[0], 'next')
         self.s.begin(12.)
-        self.assertEqual(len(self.s.backups), 3)
+        self.assertEqual(len(self.s.backups), SETTINGS.max_backups)
         pose = (*self.s.arrival, 0.)
         self.io.map_pose.return_value = pose
         self.io.explorer.latest = (13., replace(self.view, pose=pose, edges=()))

@@ -612,3 +612,24 @@ no previous ROS setup).
 - In isolated Nav2 simulations using the recorded grids, the clipped
   start led to a confirmed arrival. Both U-turn cases reached a checked
   goal after two backups each. Physical verification is pending.
+
+### 2026-12-27 — Check Nav2 starts, allow five Explore backups and brake earlier
+
+- Three apartment runs reached 22 forward goals. The second run finished
+  a U-turn with three automatic backups. In the first run a productive
+  turn stopped after two backups because ordinary replans ran out.
+- In the third run, two plans started at the same grid boundary. In
+  replay, the nearest cell corner had 29.15 cm of clearance while the
+  reconstructed first point had 36.06 cm. The Pi now checks this start
+  precisely and can join the first reachable point within 7 cm. Both
+  replayed paths passed with the original 30 cm margin.
+- [Supervised Explore](drive_controller.md#straight-backup-during-exploration)
+  allows five checked backups per confirmed arrival or explicit resume.
+  An ongoing recovery can recheck the forward approach after all three
+  ordinary replans. Repeats still require a forward attempt, measured
+  SLAM progress or a turn, standstill and a fresh map.
+- Nine 30 cm backups measured roughly 34–37 cm at rest in SLAM. The Pi
+  now reserves 7 cm for braking, requests 23 cm of reverse, checks the
+  full 30 cm strip and looks 14 cm ahead during forward travel. Replay
+  flagged both low-clearance stops earlier and left all 22 successful
+  approaches clear. Verify actual stopping distances on the rover.

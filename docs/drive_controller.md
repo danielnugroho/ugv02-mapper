@@ -340,11 +340,12 @@ battery, sonar and LiDAR protections apply throughout.
 | `frontier_clearance`, `travel_clearance` | 0.30 m each | Free floor around the centre for manual hints and supervised travel respectively |
 | `body_margin` | 0.05 m | Extra room beyond body radius and position allowance |
 | `max_leg` | 1.50 m | Maximum length of the checked path used to select a goal |
-| `backup_distance`, `reverse_speed` | 0.30 m, 0.15 m/s | Per straight backup. Distance is limited to 0.50 m. The active reverse and Nav2 cruise speeds can lower the speed cap. |
-| `max_backups` | 3 | Maximum checked backups between confirmed forward arrivals or explicit resumes. Accepts 1–3. |
+| `backup_distance`, `reverse_speed` | 0.30 m, 0.15 m/s | Length of the checked rear strip including braking, limited to 0.50 m. The active reverse and Nav2 cruise speeds can lower the speed cap. |
+| `braking_margin` | 0.07 m | Reserve this distance at the end of a backup and add it to the forward lookahead. Must be positive and smaller than `backup_distance`. |
+| `max_backups` | 5 | Maximum checked backups between confirmed forward arrivals or explicit resumes. Accepts 1–5. |
 | `recovery_progress`, `recovery_turn_deg` | 0.10 m, 5° | Minimum position or heading change on the settled SLAM pose for a repeat |
 | `turnaround_deg` | 160° | Initial path angle at which Explore looks for an offset waypoint |
-| `path_deviation` | 0.07 m | Planner endpoint and stationary position allowance, forward clearance check distance and backup alignment limit |
+| `path_deviation` | 0.07 m | Planner endpoint and stationary position allowance, base forward lookahead and backup alignment limit |
 | `max_replans` | 3 | Ordinary replans after clearance loss, a changed approach or excessive range. Use 0 to pause immediately. Checked backups and Nav2's internal route updates are counted separately. |
 | `map_timeout_s`, `leg_timeout_s` | 8 s, 20 s | Maximum map age and wait for a new map, then a separate limit on planning or a straight backup |
 | `max_legs` | 20 | Finish after this many confirmed forward arrivals |
@@ -357,7 +358,12 @@ selection, route checks and stopping points use whole grid cells with
 the radius rounded up. Connectivity cannot guarantee turning room or
 an exit if the physical environment changes.
 
-For the short forward check (7 cm by default) and the straight backup,
+The forward check looks along the actual heading for `path_deviation`
+plus `braking_margin` (14 cm by default). The same distance applies when
+rechecking the obstruction at rest. The extra length gives the rover
+room to stop without widening the 30 cm margin on either side.
+
+For the forward check and the straight backup,
 the Pi first checks those same cells. If a cell corner fails, it measures
 the minimum distance from the full line traced by the rover centre to
 the edges and corners of occupied, uncertain and unknown cells. The
@@ -368,9 +374,16 @@ If a corner of the starting cell fails, the Pi checks the actual SLAM
 position and a continuous line to a fully clear neighbouring cell centre
 within `path_deviation` (7 cm). Only the clear cell seeds the search. The
 original position stays fixed as the exit reference, even on Resume.
-The same test applies on each new grid and to manual preview. When a
-plan starts in a clipped cell, its first clear point must also be within
-7 cm and directly accessible from the actual pose.
+The same test applies on each new grid and to manual preview.
+
+Nav2 can place its first path point just across a grid boundary even
+when the rover's own cell is clear. In that case the Pi checks the exact
+line to the snapped point. If either starting cell is clipped, the Pi
+joins the actual pose directly to the first reachable path point. This
+link must have full clearance. That point and all skipped starting points
+must be within 7 cm of the rover. The rest of the route still uses the
+ordinary whole-cell checks. A later blocked segment always ends the
+usable part of the plan.
 
 During forward travel a clipped corner still needs an exact link within
 7 cm to a connected clear centre or the last fully clear position.
@@ -407,31 +420,39 @@ Explore can request a straight backup in three situations.
   after comparing plans. If the map has no qualifying edges the run ends.
   If it has edges but no accessible viewpoint the rover pauses.
 - The first **Mapped clearance ahead lost** stop uses a normal replan.
+  Once a backup has occurred and another is available, **Rechecking
+  after backup** allows the first stop of the next pair to trigger a
+  fresh forward check even if all three ordinary replans were used.
   After a second consecutive stop, Explore waits for cancellation,
   standstill, settling and a fresh map and pose. If still blocked, the Pi
-  checks for a backup against the recovery budget. If the floor cleared,
-  a normal replan slot is required. Other replan causes break the sequence.
-  Setting `max_replans` below two disables this trigger. Sensor stops
-  always pause the run.
+  checks for a backup. If the floor cleared, a normal replan slot is
+  required. Other replan causes break the sequence and use the ordinary
+  limit. Setting `max_replans` below two disables this trigger. Sensor
+  stops always pause the run.
 
 For each request the Pi projects a straight segment behind the current SLAM
 pose. The entire strip must be mapped free with the same radial clearance
-and connection to the start. The bridge sends its own
+and connection to the start. With the defaults the bridge checks 30 cm
+behind the rover and sends a 23 cm
 [BackUp](https://api.nav2.org/actions/jazzy/backup.html) action. Only
 straight negative velocity from the verified behaviour server can drive
 it. Both tracks receive equal commands throughout both ramps. Nav2 retains
 its local collision check. The bridge rechecks the original strip and the
-remaining distance along the measured heading. Drift beyond the allowance,
-a blocked strip or a protective stop pauses motion. Reaching the SLAM
-distance limit or Nav2 success ends the backup.
+remaining distance along the measured heading, including the braking
+reserve. Drift beyond the allowance, a blocked strip or a protective stop
+pauses motion. The bridge brakes on Nav2 success or 23 cm of SLAM
+displacement, whichever comes first. The last 7 cm allow for travel as
+the chassis stops. Actual travel depends on the floor and chassis.
+Verify it at standstill before relying on a new calibration. Manual
+control and ordinary `G` recovery use their existing settings.
 
 The rover stops and reassesses. A backup earns no arrival, coverage or
-replan credit. Up to three backups are available per confirmed forward
+replan credit. Up to five backups are available per confirmed forward
 arrival or explicit resume. Each repeat requires a forward drive attempt.
 The settled SLAM pose must differ by at least 10 cm **or** 5° from the
 start of that attempt and from each earlier backup start. This prevents
 repeated shuttling between the same positions. Every backup requires a
-fresh strip check. A fourth request or lack of progress pauses the run.
+fresh strip check. A sixth request or lack of progress pauses the run.
 Explore never follows a frontier path in reverse.
 During cancellation the bridge discards a fresh command in the expected
 direction sent by the verified server before braking. It never queues
@@ -508,6 +529,7 @@ python3 -B test/mission_nav2_smoke.py --explore-partial
 python3 -B test/mission_nav2_smoke.py --explore-turn
 python3 -B test/mission_nav2_smoke.py --explore-turnaround
 python3 -B test/mission_nav2_smoke.py --explore-start
+python3 -B test/mission_nav2_smoke.py --explore-snapped
 python3 -B test/mission_nav2_smoke.py --explore-replan
 python3 -B test/mission_nav2_smoke.py --explore-corridor
 python3 -B test/mission_nav2_smoke.py --explore-bend
@@ -550,7 +572,9 @@ away from the first path on open floor and checks that Nav2 turns using
 forward wheel commands. `--explore-turnaround` starts 177° away and checks
 an offset waypoint followed by forward arrival. `--explore-start` tests
 departure and the exit check with 30.6 cm of actual clearance and a
-clipped starting cell. `--explore-corridor` uses a diagonal 90 cm passage.
+clipped starting cell. `--explore-snapped` starts the rover in a clear
+cell with Nav2's first point across the boundary in a clipped cell.
+`--explore-corridor` uses a diagonal 90 cm passage.
 `--explore-bend` checks two forward goals through a right-angle bend in a
 90 cm passage.
 `--explore-replan` injects 25 cm of lateral slip and checks that Nav2
@@ -563,7 +587,8 @@ ahead, one straight backup past a grid corner and a forward arrival.
 before and after straight reverse. `--explore-blocked-strip` changes the
 map while stopped to veto the backup. In `--explore-reverse` an uncertain
 cell leaves too little clear path for a forward goal. The test verifies
-equal wheel speeds, the speed cap, standstill and zero arrival credit.
+equal wheel speeds, the speed cap, the shorter commanded distance,
+standstill and zero arrival credit. The simulated chassis stops instantly.
 Add `--explore-rear` or `--explore-link` to interrupt the backup.
 
 A separate stress test started the synthetic obstacle run near x = 0.15 m,

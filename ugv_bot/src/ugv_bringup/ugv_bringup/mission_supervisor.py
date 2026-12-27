@@ -9,6 +9,7 @@ import secrets
 
 from . import mission_motion
 from .exploration import Survey
+from .frontiers import SETTINGS
 from .hardware_profile import valid_mission_speed
 from .utils import constants as c
 from .rover_config import PROTECTION
@@ -368,6 +369,7 @@ class Supervisor:
                     and self.row[0] in ('D','T') else None)
         return dict(mode=self.mode, switching=self.switching, relative=relative,
                     can_explore=bool(getattr(self.io, 'explorer', None)),
+                    max_backups=SETTINGS.max_backups,
                     survey=self.survey.status() if self.survey else None,
                     state=self.state, reason=self.reason, revision=self.revision,
                     epoch=self.epoch, step=self.index+1 if plan else 0, lap=self.lap,

@@ -21,6 +21,7 @@ class Settings:
     body_margin: float
     max_leg: float
     backup_distance: float
+    braking_margin: float
     reverse_speed: float
     max_backups: int
     recovery_progress: float
@@ -40,8 +41,10 @@ class Settings:
                 positive(name, value)
         if type(self.max_replans) is not int or not 0 <= self.max_replans <= 3:
             raise ValueError('max_replans must be an integer from 0 to 3')
-        if type(self.max_backups) is not int or not 1 <= self.max_backups <= 3:
-            raise ValueError('max_backups must be an integer from 1 to 3')
+        if type(self.max_backups) is not int or not 1 <= self.max_backups <= 5:
+            raise ValueError('max_backups must be an integer from 1 to 5')
+        if self.braking_margin >= self.backup_distance:
+            raise ValueError('braking_margin must be smaller than backup_distance')
         if not 90 < self.turnaround_deg <= 180 or self.recovery_turn_deg > 180:
             raise ValueError('Check exploration turn angles')
         if (self.travel_clearance < self.frontier_clearance
@@ -57,6 +60,10 @@ class Settings:
 
     def reverse_limit(self, profile):
         return min(self.reverse_speed, profile.speed_reverse, profile.desired_linear_vel)
+
+    @property
+    def backup_command_distance(self):
+        return self.backup_distance - self.braking_margin
 
 
 SETTINGS = Settings(**BRIDGE['exploration'])

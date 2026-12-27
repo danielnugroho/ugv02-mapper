@@ -56,6 +56,7 @@ def main():
     turn = '--explore-turn' in sys.argv
     turnaround = '--explore-turnaround' in sys.argv
     clipped = '--explore-start' in sys.argv
+    snapped = '--explore-snapped' in sys.argv
     partial = '--explore-partial' in sys.argv
     drift = '--explore-replan' in sys.argv
     survey = any(arg.startswith('--explore') for arg in sys.argv)
@@ -134,6 +135,11 @@ def main():
         yaw = math.radians(177)
     if clipped:
         floor.info.origin.position.x, floor.info.origin.position.y = -3.999, -4.01
+    if snapped:
+        # Smac's start rounds across the x grid line into a clipped cell.
+        floor.info.origin.position.x, floor.info.origin.position.y = -4.024, -4.015
+    checked_start = False
+    rear_trigger = SETTINGS.backup_command_distance/2 if reverse else .25
     peak_error = 0.
     last = start = time.monotonic()
     seen, previous, path_offset = set(), '', 0.
@@ -201,7 +207,7 @@ def main():
             if g.key:
                 seen.add(g.owner)
             for k, val in dict(chassis=12., moving=bool(v or w), laser_front=True,
-                               laser_rear=not (block_rear and abs(x) >= .25),
+                               laser_rear=not (block_rear and abs(x) >= rear_trigger),
                                sonar_front=not (block_front and x >= .25), front=3., rear=3.,
                                left_sonar=3., right_sonar=3.).items():
                 g.sample(k, val, now)
@@ -257,6 +263,8 @@ def main():
                         # The start is 30.6 cm from the obstacle. A corner
                         # of its 5 cm cell is only 25.5 cm away.
                         floor.data[86*160+77] = 100
+                    if snapped:
+                        floor.data[84*160+73] = 100
                     if block_strip and recovery_stop:
                         # At rest the robot and the exit are clear, but a
                         # newly unknown cell is too close to the backup.
@@ -318,6 +326,15 @@ def main():
                 if partial and supervisor.nav_sent:
                     leg, plan = supervisor.survey.leg, bridge.mission.planned
                     assert leg == plan[:len(leg)] and leg[-1][0] < .85 < plan[-1][0]
+                if (clipped or snapped) and supervisor.nav_sent and not checked_start:
+                    # The observer releases its grid when the survey ends.
+                    view = bridge.mission.explorer.latest[1]
+                    assert view.linked_cell((0., 0.)) and view.clear((0., 0.)) == snapped
+                    if snapped:
+                        plan = bridge.mission.planned
+                        assert not view.clear(plan[0]) and view.clear(plan[1]), plan[:2]
+                        assert supervisor.survey.leg[:2] == ((0., 0.), plan[1])
+                    checked_start = True
                 if (state == 'idle' and not requested_explore and not status['inhibit'] and now-start > 5
                         and bridge.mission.client.server_is_ready() and not bridge.mission.explore_inhibit()):
                     assert status['can_explore']
@@ -378,7 +395,10 @@ def main():
                         return
                     if reverse or explore_recovery or clearance:
                         assert backup_start and backup_end and not g.armed and not v and not w, status
-                        assert abs(math.dist(backup_start, backup_end)-SETTINGS.backup_distance) < .04
+                        # The synthetic chassis stops instantly without rolling on.
+                        moved = math.dist(backup_start, backup_end)
+                        assert abs(moved-SETTINGS.backup_command_distance) < .04, moved
+                        assert moved < SETTINGS.backup_distance, moved
                         if clearance:
                             assert recovery_stop and backup_stop and revealed
                             assert status['survey']['legs'] == 1 and seen == {'drive/nav2','drive/behavior'}, status
@@ -399,13 +419,12 @@ def main():
                     if turn:
                         assert peak_error > SETTINGS.path_deviation, peak_error
                         print(f'PASS 152 degree start, forward navigation with {peak_error*100:.1f} cm lateral excursion.')
-                    if clipped:
-                        view = bridge.mission.explorer.latest[1]
-                        assert view.linked_cell((0., 0.)) and not view.clear((0., 0.))
-                        print('PASS departure from a clipped starting cell with a checked exit.')
+                    if clipped or snapped:
+                        assert checked_start
+                        print('PASS checked departure and exit with a clipped start.')
                     print('PASS two checked exploration legs and standstill after the last frontier.')
                     return
-                if lose_link and abs(x) > .15:
+                if lose_link and (backup_start if reverse else x > .15):
                     lost = lost or now
                     assert now-lost < 2., status
                     continue

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from ugv_bringup.drive_policy import Gate
-from ugv_bringup.frontiers import detect
+from ugv_bringup.frontiers import SETTINGS, detect
 from ugv_bringup.manual_input import ManualInput
 from ugv_bringup.utils import constants as c
 from ugv_bringup.mission_supervisor import Supervisor, validate
@@ -97,6 +97,7 @@ class Sequencing(unittest.TestCase):
 
     def test_exploration_only_from_idle_mapping_with_fresh_consent(self):
         self.assertFalse(self.s.status(self.now)['can_explore'])
+        self.assertEqual(self.s.status(self.now)['max_backups'], SETTINGS.max_backups)
         with self.assertRaisesRegex(ValueError, 'heartbeat'):
             self.s.request('explore', self.now)
         self.tick()
@@ -286,7 +287,7 @@ class Sequencing(unittest.TestCase):
                     self.io.back_up.assert_not_called()
                     self.assertEqual(self.s.after, 'paused')
                 else:
-                    self.io.back_up.assert_called_once_with(.30, .15)
+                    self.io.back_up.assert_called_once_with(SETTINGS.backup_command_distance, .15)
                     self.assertTrue(self.s.nav_sent and self.s.survey.reverse)
 
     def test_second_ahead_stop_rechecks_both_directions_after_cancellation(self):
@@ -338,7 +339,7 @@ class Sequencing(unittest.TestCase):
                 self.tick()
                 if change == 'blocked ahead':
                     self.assertEqual(self.s.survey.replans, 1)
-                    self.io.back_up.assert_called_once_with(.30, .15)
+                    self.io.back_up.assert_called_once_with(SETTINGS.backup_command_distance, .15)
                     self.assertTrue(self.s.survey.reverse)
                 else:
                     self.io.back_up.assert_not_called()

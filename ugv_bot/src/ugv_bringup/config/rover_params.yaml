@@ -75,9 +75,10 @@ ugv_serial_bridge:
       travel_clearance: 0.30         # from base_link, for both the approach and the way out
       body_margin: 0.05              # additional space beyond body radius and tracking error
       max_leg: 1.50                  # stop and survey again after each short section
-      backup_distance: 0.30          # each checked straight backup, at most 0.50 m
+      backup_distance: 0.30          # full checked reverse strip including braking, at most 0.50 m
+      braking_margin: 0.07           # stop reverse this much early and look this much farther ahead
       reverse_speed: 0.15            # m/s ceiling for a supervised backup
-      max_backups: 3                 # per confirmed forward arrival or explicit resume, 1 to 3
+      max_backups: 5                 # per confirmed forward arrival or explicit resume, 1 to 5
       recovery_progress: 0.10        # minimum net SLAM displacement for a repeat (m)
       recovery_turn_deg: 5.0         # or a change in heading during the forward attempt
       turnaround_deg: 160.0          # prefer an offset approach from this initial angle

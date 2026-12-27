@@ -335,9 +335,10 @@ guarantee an exit or drive itself home.**
    from more than one position. Stop and wait for the next grid update.
    With the original chassis profile the Pi checks for **30 cm of mapped
    free space from the rover centre** on each side of the route.
-   When a grid corner is too close, the Pi checks the actual SLAM position
-   and a short connection to clear floor within 7 cm. It still requires
-   the full 30 cm along that connection and a route back to the start.
+   A grid corner can be too close even when the rover has room. The Pi
+   checks the actual SLAM position and a short connection to clear floor
+   within 7 cm. This also covers a first Nav2 point just across a grid
+   boundary. The full 30 cm and a route back to the start are required.
    Park facing an open approach. The Pi remembers this position as the
    start of the exploration run, even if it is away from the map origin.
 2. Choose **Mission control** and wait for standstill. Finish or abort any
@@ -347,7 +348,8 @@ guarantee an exit or drive itself home.**
    radio and failure policies.
 3. **Monitor** opens when the Pi starts the run. Purple numbers are
    candidates. The **green target** and **Active leg** coordinates show
-   where the current drive should end. The Pi compares up to three paths
+   the chosen endpoint. During a backup this marks the far end of the
+   checked strip, including room to brake. The Pi compares up to three paths
    while stopped. It prefers new destinations and gentler starts.
    **Navigating to frontier** uses the same Nav2 navigation as a `G` goal.
    The rover can change its route or steer around a corner while moving.
@@ -400,22 +402,24 @@ check a fresh map and then approach the frontier.
 Explore can back up for Nav2 recovery, when no checked approach
 works, or after two consecutive **Mapped clearance ahead lost** stops.
 After the second stop it waits for standstill and a fresh map. If the
-floor ahead has cleared, it plans again without reversing.
+floor ahead has cleared, it can use an available ordinary replan.
 
-The default backup is 30 cm straight at up to 0.15 m/s. For both the
-backup and the 7 cm check ahead, the Pi measures clearance along the
-rover centre's path. The original rover still needs 30 cm of mapped
-free space on every side. The Pi checks the strip before and during
-reverse, then stops and waits for a fresh map before choosing again.
+By default the Pi checks 30 cm straight behind the rover before and
+during reverse. It commands 23 cm at up to 0.15 m/s, leaving 7 cm for
+braking. In forward motion it checks 14 cm ahead. The original rover
+still needs 30 cm of mapped free space on every side along each line.
+Actual stopping distance can vary. The Pi waits for wheel standstill
+and a fresh map before choosing again.
 A backup never counts as an arrival. A front or rear sensor stop always
 pauses Explore. Keep the area behind the rover clear.
 
-**What does Backing up straight 2/3 mean?** The rover is making its second
-of up to three backups before the next confirmed forward arrival. It must
+**What does Backing up straight 2/5 mean?** The rover is making its second
+of up to five backups before the next confirmed forward arrival. It must
 try driving forward between backups. The new stopped position must differ
 by at least 10 cm or 5° from both the start of that forward attempt and
 each previous backup start. The Pi measures this on the settled SLAM map.
-**Resume exploration** also resets the allowance after a pause.
+The confirmation shows the Pi's configured limit. **Resume exploration**
+also resets the allowance after a pause.
 
 **When does a leg count?** Once Nav2 reports success the rover brakes.
 During **Checking arrival on a fresh map** the Pi uses the settled SLAM
@@ -428,8 +432,12 @@ obstacle clearance. Explore can start the next leg automatically.
 If the target or floor immediately ahead loses mapped clearance, or a
 detour takes the rover too far from the start of the leg, Explore brakes
 and requests a fresh survey. It can do this up to three times before
-pausing. A checked backup has its own count and does not replenish
-replans. A confirmed arrival or **Resume exploration** resets both counts.
+pausing. **Rechecking after backup** means the rover can make another
+forward check during a recovery even with all three replans spent.
+It still needs two consecutive mapped stops and measurable progress
+before a repeat backup for that reason. A backup does not replenish
+ordinary replans. A confirmed arrival or **Resume exploration** resets
+both counts.
 A **Paused** run always needs your decision.
 
 | What the strip reports | What to do |

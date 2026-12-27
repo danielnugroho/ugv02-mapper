@@ -25,7 +25,8 @@ def along_heading(pose, distance):
 
 
 def clear_ahead(view, pose):
-    return view.line_clear(pose, along_heading(pose, SETTINGS.path_deviation))
+    distance = SETTINGS.path_deviation + SETTINGS.braking_margin
+    return view.line_clear(pose, along_heading(pose, distance))
 
 
 def initial_turn(pose, leg):
@@ -64,10 +65,15 @@ def checked_leg(view, pose, path, target, limits=SETTINGS, *, near_previous=None
     if not plan_matches(pose, path, target, limits):
         return ()
     xy = pose[:2]
-    if not view.clear(xy):
-        # Nav2 can snap the start to a cell centre with less clearance
-        # than the actual pose. Join the first clear point from that pose.
-        if not view.linked_cell(xy, limits.path_deviation):
+    pose_clear = view.clear(xy)
+    if not pose_clear or not view.clear(path[0]):
+        # Either the real pose or Nav2's snapped start can land in a
+        # clipped cell. Join the first reachable point from the real pose.
+        if pose_clear:
+            # Only compensate for cell rounding, never a real obstruction.
+            if not view.line_clear(xy, path[0]):
+                return ()
+        elif not view.linked_cell(xy, limits.path_deviation):
             return ()
         i = next((i for i, pt in enumerate(path) if view.clear(pt)), None)
         if i is None or any(dist(xy, pt) > limits.path_deviation for pt in path[:i+1]):
@@ -134,12 +140,15 @@ class Survey:
 
     def replan(self, reason, *, ahead=False):
         """Brake and reassess on a fresh map without counting a leg."""
-        # A second stop can request a recovery instead of a normal replan.
-        # Never spend a fresh replan just to back up, or reset either budget.
-        if (ahead and self.ahead_stops == 1 and SETTINGS.max_replans >= 2
-                and (self.replans < SETTINGS.max_replans or self.backups)):
-            self.ahead_stops = 2
-            return 'next', reason + '. Checking recovery'
+        if ahead and SETTINGS.max_replans >= 2:
+            if self.ahead_stops == 1 and (self.replans < SETTINGS.max_replans or self.backups):
+                self.ahead_stops = 2
+                return 'next', reason + '. Checking recovery'
+            # Give each recovery one forward recheck even if ordinary
+            # replans ran out. A repeat still needs two stops and progress.
+            if 0 < len(self.backups) < SETTINGS.max_backups:
+                self.ahead_stops = 1
+                return 'next', reason + '. Rechecking after backup'
         if self.replans >= SETTINGS.max_replans:
             return 'paused', reason + ('. Replan limit reached' if self.replans else '')
         self.replans += 1
@@ -286,7 +295,9 @@ class Survey:
         end = along_heading(pose, -SETTINGS.backup_distance)
         if not view.clear(end) or not view.line_clear(pose, end):
             return 'paused', 'No clear mapped space for a straight backup'
-        if not io.back_up(SETTINGS.backup_distance, SETTINGS.reverse_limit(HARDWARE)):
+        # Keep the full checked strip for drift and clearance tests while
+        # both Nav2 and the SLAM distance guard brake before its end.
+        if not io.back_up(SETTINGS.backup_command_distance, SETTINGS.reverse_limit(HARDWARE)):
             return 'paused', 'Nav2 backup unavailable'
         self.leg = (pose[:2], end)
         self.started = now
@@ -302,14 +313,15 @@ class Survey:
         if self.reverse:
             # Check both the approved strip and where the current heading
             # would actually take us. SLAM can disagree with Nav2's odometry.
-            remaining = max(0., SETTINGS.backup_distance - dist(start, pose[:2]))
+            travelled = dist(start, pose[:2])
+            remaining = max(0., SETTINGS.backup_distance - travelled)
             end = along_heading(pose, -remaining)
             if (dist(end, target) > SETTINGS.path_deviation or not view.clear(target)
                     or not view.line_clear(start, target)
                     or not view.line_clear(start, pose)
                     or not view.line_clear(pose, end)):
                 return 'paused', 'Straight backup no longer clear or on course'
-            if io.result == 'success' or not remaining:
+            if io.result == 'success' or travelled >= SETTINGS.backup_command_distance:
                 return 'next', 'Stopping to reassess after backup'
             if now-self.started >= SETTINGS.leg_timeout_s:
                 return 'paused', 'Exploration backup timed out'
