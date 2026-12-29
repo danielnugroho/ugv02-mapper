@@ -5,14 +5,16 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QMessageBox, QHBoxLayout, QV
 from mission_ui import STYLE, label, button, row
 from mission import COMMANDS
 from paint import AMBER, MINT, RED
+from rover_config import BRIDGE
 
 
-EXPLORE_ROUTE = ('The rover uses G goals and can try other viewpoints. It returns to map origin '
+EXPLORE_ROUTE = ('The rover uses G goals and can try other viewpoints. It tries to return to map origin '
                  '(G 0 0) even with incomplete coverage. The origin can differ from this position.')
-EXPLORE_SAFETY = ('For clearance the rover can move straight ahead or back between goals. '
-                  'Nav2 may reverse repeatedly, up to 50 cm per request. Keep the area behind the '
-                  'rover clear. Use level ground and block stairs and drop-offs. Watch the rover '
-                  'and keep the physical power cutoff accessible.')
+EXPLORE_SAFETY = ('Nav2 may reverse repeatedly in 50 cm steps. Between goals the rover can move '
+                  'forward or back, or retrace a curved path in reverse for up to '
+                  f'{BRIDGE["exploration"]["backtrack_max_m"]:.2f} m. Keep the area behind it clear. '
+                  'Use level ground and block stairs and drop-offs. Watch the rover and keep the '
+                  'physical power cutoff accessible.')
 
 
 class ExploreDialog(QDialog):
@@ -55,6 +57,9 @@ class ExploreDialog(QDialog):
         start.setAutoDefault(False)
         cancel.setDefault(True)
         row(box, None, cancel, start)
+        # Qt's preferred height assumes a wider dialog and clips wrapped warnings.
+        self.ensurePolished()
+        self.setMinimumHeight(box.totalHeightForWidth(self.width()))
 
 
 class MissionDock(QWidget):

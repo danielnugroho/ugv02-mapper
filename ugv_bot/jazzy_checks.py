@@ -74,6 +74,13 @@ test/mission_nav2_smoke.py --explore-clear-front --explore-recheck --explore-ind
 test/mission_nav2_smoke.py --explore-no-exit
 test/mission_nav2_smoke.py --explore-clear-front --explore-lost-exit
 test/mission_nav2_smoke.py --explore-no-exit --explore-stale-map
+test/mission_nav2_smoke.py --explore-trail
+test/mission_nav2_smoke.py --explore-trail --explore-rear --explore-independent
+test/mission_nav2_smoke.py --explore-trail --explore-wall
+test/mission_nav2_smoke.py --explore-trail --explore-block-trail
+test/mission_nav2_smoke.py --explore-trail --explore-link
+test/mission_nav2_smoke.py --explore-trail --explore-block-home
+test/mission_nav2_smoke.py --explore-trail --explore-map-drift
 """.strip().splitlines()
 
 

@@ -12,7 +12,8 @@
 # Behaviour tree navigator
 #   The shared tree retries each planner or controller once after clearing
 #   its costmap. G then alternates backup with backup, clear and wait (2 s)
-#   for up to four retries. Explore uses this same G behaviour tree.
+#   for up to four retries. Explore uses this tree until a backtrack,
+#   then checks each new plan before sending it to the controller.
 #   Neither mode requests spin recovery.
 # =============================================================================
 
@@ -60,8 +61,27 @@ controller_server:
 
     # Plugin configuration
     progress_checker_plugins: ["progress_checker"]
-    goal_checker_plugins: ["goal_checker"]
-    controller_plugins: ["FollowPath"]
+    goal_checker_plugins: ["goal_checker", "trail_goal"]
+    controller_plugins: ["FollowPath", "Retrace"]
+
+    # The bridge selects this pair only for a recorded, checked reverse path.
+    # Dotted keys keep cruise and G tolerance profile rewrites separate.
+    trail_goal.plugin: "nav2_controller::SimpleGoalChecker"
+    trail_goal.xy_goal_tolerance: 0.03
+    trail_goal.yaw_goal_tolerance: 6.28
+    trail_goal.stateful: false
+    Retrace.plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+    Retrace.allow_reversing: true
+    Retrace.use_rotate_to_heading: false
+    Retrace.desired_linear_vel: 0.10
+    Retrace.lookahead_dist: 0.16
+    Retrace.use_velocity_scaled_lookahead_dist: false
+    Retrace.min_approach_linear_velocity: 0.06
+    Retrace.approach_velocity_scaling_dist: 0.15
+    Retrace.regulated_linear_scaling_min_speed: 0.06
+    Retrace.use_collision_detection: true
+    Retrace.max_allowed_time_to_collision_up_to_carrot: 1.0
+    Retrace.transform_tolerance: 0.2
 
     # --- PROGRESS CHECKER ---
     # Detects if the rover is stuck (not making progress toward the goal).

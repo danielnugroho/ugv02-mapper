@@ -54,11 +54,16 @@ def check_command_ownership(runtime):
                     assert gate.conflict_until > now
     print('PASS G and Explore share controller, recovery and cancellation checks.')
 
-    for action, speed in [('drive_on_heading', .1), ('backup', -.1)]:
+    for action, speed in [('drive_on_heading', .1), ('backup', -.1), ('follow_path', -.1),
+                          ('follow_path', .2)]:
         io = copy(runtime)
         io.gate = gate = Gate(c, 'ros')
         io.supervisor = s = Supervisor(io)
         s.survey, s.state, s.nav_sent = Survey(), 'running', True
+        path = action == 'follow_path'
+        if path and speed < 0:
+            s.survey.backtrack = object()
+        source, other = ('drive/nav2', 'drive/behavior') if path else ('drive/behavior', 'drive/nav2')
         io.action, io.sending, io.handle = action, True, None
         io.cancelling = io.cancel_sent = False
         now = time.monotonic()
@@ -67,19 +72,24 @@ def check_command_ownership(runtime):
             gate.sample(k, v, now)
         msg = Twist()
         msg.linear.x = speed
-        server = NS(node_name='behavior_server', node_namespace=io.node.get_namespace())
+        server = NS(node_name='controller_server' if path else 'behavior_server',
+                    node_namespace=io.node.get_namespace())
         with patch.object(io.node, 'get_publishers_info_by_topic', return_value=[server]):
-            # A real Jazzy behaviour can publish before its acceptance callback.
-            io.velocity('drive/behavior', msg, time.time_ns(), now, .01, 1)
+            # A direct action can publish before its acceptance callback.
+            io.velocity(source, msg, time.time_ns(), now, .01, 1)
             assert not gate.armed and not gate.conflict_until
             io.sending, io.accepted_at = False, now
             io.handle = NS(cancel_goal_async=lambda: None)
-            io.velocity('drive/behavior', msg, time.time_ns(), now+.01, .02, 1)
+            io.velocity(source, msg, time.time_ns(), now+.01, .02, 1)
             assert not gate.armed
-            io.velocity('drive/behavior', msg, time.time_ns(), now+.02, .01, 1)
+            io.velocity(source, msg, time.time_ns(), now+.02, .01, 1)
             assert gate.velocity == (speed, 0.)
-            for topic, linear, angular in [('drive/nav2',speed,0.), ('drive/behavior',-speed,0.),
-                                           ('drive/behavior',speed,.1)]:
+            invalid = [(other, speed, 0.), (source, -speed, 0.)]
+            if not path:
+                invalid.append((source, speed, .1))
+            elif speed < 0:
+                invalid.extend([(source, -.11, 0.), (source, 0., .1)])
+            for topic, linear, angular in invalid:
                 io.gate = copy(gate)
                 msg.linear.x, msg.angular.z = linear, angular
                 io.velocity(topic, msg, time.time_ns(), now+.05, .01, 1)
@@ -87,7 +97,7 @@ def check_command_ownership(runtime):
             io.gate = gate
             s.stop('paused', 'Operator pause', now+.06)
             assert io.cancel_sent and not gate.armed
-    print('PASS straight moves discard early commands and reject conflicting motion.')
+    print('PASS straight moves and path following discard early commands and reject conflicting motion.')
 
 
 def main():

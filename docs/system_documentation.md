@@ -95,6 +95,7 @@ container leaves ROS idle until the launcher starts or joins a session.
 | `mission_relay.py`, `mission_transport.py` | Installed SSH relay and local control protocol 4 |
 | `mission_supervisor.py`, `mission_runtime.py`, `mission_motion.py` | Onboard run state, action clients, motion and recovery |
 | `frontier_observer.py`, `frontiers.py`, `exploration.py` | Fresh grid processing, ranked viewpoints, clearance moves and coverage outcome |
+| `backtrack.py` | Recent measured Explore poses, reverse path checks and failed approach exclusions |
 | `clearance_log.py` | [Private clearance decisions and local map crops](drive_controller.md#clearance-diagnostics) in the Pi container, written off the control thread |
 | `map_store.py`, `profile_store.py` | Private persistent map snapshots and hardware selection under the host source mount |
 | `config/rover_params.yaml`, `ugv_bringup/ugv02_original.yaml` | [Protection and device settings](drive_controller.md#configuration-and-protection) and [profile defaults](hardware_profiles.md) |
@@ -222,7 +223,7 @@ covers the persistent GUI library and the separate terminal exports.
 
 | Component | Implementation | Settings |
 |---|---|---|
-| Controller | Regulated Pure Pursuit | Velocity-scaled lookahead and [profile limits](hardware_profiles.md#what-the-profile-controls) |
+| Controller | Regulated Pure Pursuit | `FollowPath` uses velocity-scaled lookahead and [profile limits](hardware_profiles.md#what-the-profile-controls). `Retrace` uses a 16 cm lookahead for checked reverse paths. |
 | Planner | SmacPlanner2D | 5 cm grid, no downsampling, unknown cells excluded |
 | Global costmap | static + inflation | frame `map`, both costmaps use the profile radius |
 | Local costmap | obstacle (from `/scan`) + inflation | frame `odom`, rolling 3 × 3 m |
@@ -243,7 +244,7 @@ For a managed `G` goal, the [drive controller](drive_controller.md#nav2-recovery
 waits for the outgoing Nav2 server to command zero and for the wheels to
 stop before the other server can move the rover. The same rule applies
 when returning to path following after backup. [Explore](drive_controller.md#frontier-exploration)
-uses this same recovery sequence for each viewpoint and the return to origin.
+uses this same recovery sequence until it needs to backtrack.
 
 ### 7.2 Sending goals
 
@@ -257,8 +258,11 @@ For RViz, direct action requests or the terminal executor use a
 ### Frontier exploration
 
 The Pi's frontier observer ranks viewpoints on the current grid. Explore
-sends the selected viewpoint and the eventual `G 0 0` return through the
-same managed Nav2 action as a mission. Coverage and return success are
+normally uses the same managed Nav2 action as a mission. With no straight
+exit it can request a [checked reverse path](drive_controller.md#backtracking)
+through `/follow_path`. Afterward the Pi checks each `/compute_path_to_pose`
+result before sending it to `/follow_path`, including the `G 0 0` return.
+Coverage and return success are
 separate results. See [selection and recovery](drive_controller.md#frontier-exploration),
 [operator decisions](operator_console.md#frontier-exploration) and
 [field results](development_history.md#2026-12-28--clearance-recovery-and-standstill).

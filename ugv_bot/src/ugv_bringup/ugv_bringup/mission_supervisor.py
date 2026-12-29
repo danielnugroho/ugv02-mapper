@@ -329,14 +329,24 @@ class Supervisor:
             # Uploaded goals, frontier viewpoints and the return to origin
             # share dispatch, timing, navigation feedback and cancellation.
             move = self.survey.move if self.survey else 0.
+            trail = self.survey.backtrack if self.survey else None
             if not self.nav_sent:
-                if move:
+                if trail:
+                    self.nav_sent = self.io.retrace(trail.poses)
+                elif move:
                     self.nav_sent = self.io.reposition(move)
                 else:
                     x, y, *bearing = self.survey.target if self.survey else self.row[1:]
                     self.nav_sent = self.io.navigate(x, y, bearing[0] if bearing else None)
             result = self.io.result if self.nav_sent else 'Nav2 goal unavailable'
-            if move and not result:
+            if trail and result in (None, 'success'):
+                reason = self.survey.check_backtrack(self.io, now)
+                if reason:
+                    self.stop('paused', reason, now)
+                    return
+            elif self.survey and self.survey.avoid and not move and not trail and not result:
+                result = self.io.check_route(now)
+            elif move and not result:
                 reason = self.survey.check_exit(self.io, now, self.origin)
                 if reason:
                     self.stop('paused', reason, now)

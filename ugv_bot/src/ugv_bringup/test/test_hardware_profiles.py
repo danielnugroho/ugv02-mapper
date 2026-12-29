@@ -85,6 +85,11 @@ class Profiles(unittest.TestCase):
         self.assertEqual(bridge,dict(wheel_base=.24,dist_scale=.005,nav2_steering_gain=1.4))
         self.assertEqual(nav['robot_radius'],'0.26')
         self.assertEqual(nav['desired_linear_vel'],'0.21')
+        self.assertEqual(nav['Retrace.desired_linear_vel'], '0.1')
+        _, slow, _ = launch_settings(self.p._replace(speed_reverse=.04))
+        self.assertEqual(slow['Retrace.desired_linear_vel'], '0.04')
+        self.assertEqual(slow['Retrace.min_approach_linear_velocity'], '0.04')
+        self.assertEqual(slow['Retrace.regulated_linear_scaling_min_speed'], '0.04')
         from ugv_bringup.frontiers import SETTINGS
         self.assertAlmostEqual(SETTINGS.for_radius(self.p.robot_radius).travel_clearance, .38)
         self.assertEqual(validate(json.loads(env[SNAPSHOT])), self.p)

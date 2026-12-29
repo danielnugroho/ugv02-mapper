@@ -56,6 +56,10 @@ def launch_settings(p):
         'desired_linear_vel', 'min_approach_linear_velocity', 'approach_velocity_scaling_dist',
         'lookahead_time', 'min_lookahead_dist', 'max_lookahead_dist', 'xy_goal_tolerance',
         'robot_radius')}
+    speed = min(.10, p.drive_slow_speed, p.speed_reverse)
+    nav['Retrace.desired_linear_vel'] = str(speed)
+    for key in ('min_approach_linear_velocity', 'regulated_linear_scaling_min_speed'):
+        nav['Retrace.' + key] = str(min(.06, speed))
     return bridge, nav, {SNAPSHOT: encode(p)}
 
 

@@ -22,6 +22,8 @@ class Settings:
     body_margin: float
     path_deviation: float
     map_timeout_s: float
+    backtrack_max_m: float
+    backtrack_max_age_s: float
     min_gain_m2: float
 
     def __post_init__(self):
@@ -323,7 +325,7 @@ def detect(grid, pose, settings=SETTINGS, automatic=False):
                       for v in data[row*w+max(0, x-radius):row*w+min(w, x+radius+1)])
         if automatic and blocked:
             # No frontier flood is possible here. Retain the floor masks
-            # locally for straight exits only. Never advertise them as goals.
+            # locally for checked exits only. Never advertise them as goals.
             return replace(floor_map, edges=edges, message='Low clearance', pose=pose,
                            moves=floor_map.exits(pose, settings.path_deviation))
         return Preview(edges, message='Low clearance' if blocked else 'Unmapped nearby')

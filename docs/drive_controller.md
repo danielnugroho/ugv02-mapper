@@ -334,8 +334,8 @@ deadline or sensor checks. Starting and resuming always require a fresh link.
    and the active destination on `/safety/drive_state`.
 2. The [survey](../ugv_bot/src/ugv_bringup/ugv_bringup/exploration.py) skips
    reached and temporarily failed viewpoints. The [supervisor](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_supervisor.py)
-   runs the selected coordinates as an ordinary `G x y` with no explicit
-   bearing. Both types of goal share `NavigateToPose`, the profile's goal
+   starts with ordinary `G x y` goals with no explicit bearing. Until the
+   first [backtrack](#backtracking), these use `NavigateToPose`, the profile's goal
    checker, the individual goal timeout (120 s by default) and the
    [Nav2 behaviour tree](../ugv_bot/src/ugv_bringup/config/ugv02_nav_to_pose.xml).
    Nav2 owns the journey, including turns, replanning and
@@ -381,7 +381,8 @@ already has full clearance but the worker reported a tight start. The
 new grid must have a later source timestamp, and both grid and pose must
 be fresh since the wait began. A repeated grid cannot extend the
 `map_timeout_s` deadline. A clear survey resumes normal selection.
-Another blocked survey, timeout or loss of standstill pauses the run.
+Another blocked survey can qualify for backtracking. Timeout or loss of
+standstill pauses the run.
 There is no second wait until normal selection or explicit resume.
 
 The Pi sends a single Nav2 `DriveOnHeading` or `BackUp` action at the
@@ -393,9 +394,63 @@ from the chosen destination cancels the action and pauses the run. After a
 successful move, a rejected goal or a predicted collision it waits for
 standstill and a fresh survey. Each direction gets at most one attempt
 before a normal selection or explicit resume. A clearance move earns no
-viewpoint credit. If both attempts are spent and clearance is still low,
-Explore pauses with coverage undecided. A protective stop always requires
-operator recovery.
+viewpoint credit. A protective stop always requires operator recovery.
+
+### Backtracking
+
+When low clearance persists and there is no eligible straight move, Explore
+checks the [recent track](../ugv_bot/src/ugv_bringup/ugv_bringup/backtrack.py).
+The Pi keeps up to 96 measured map poses with corresponding EKF odometry in
+memory at roughly 3 cm intervals. A qualifying position had to be on clear,
+connected floor in the current grid when recorded. Gaps, jumps, inconsistent
+motion or loss of the grid break continuity. The map displacement must also
+agree with cumulative odometry to within 7 cm during selection and reverse
+travel, even if each individual change is small. Reversing along an approach
+shortens the saved track. Manual driving cannot add to it. Resume starts
+with an empty track.
+
+1. From standstill the Pi searches backward for the **most recent clear
+   position with room to change direction**. UGV02 Original needs at least
+   40 cm displacement from the tight spot. This allows the selection radius
+   and two 5 cm allowances for stopping and departure. It checks the recorded
+   segments in order against the latest grid with the same swept clearance
+   rules as straight moves. The endpoint and another 5 cm behind it must be
+   clear. Live rear range beyond the stop threshold must exceed the remaining
+   arc length plus 5 cm. A failed check stops the search. The rover cannot
+   invent an approach when first started in a tight spot.
+2. The Pi sends the measured poses in reverse order to Nav2
+   [FollowPath](https://api.nav2.org/actions/jazzy/followpath.html).
+   The separate `Retrace` controller uses a 16 cm lookahead, a 3 cm goal
+   tolerance and local collision detection. Speed is limited to the lowest
+   of 0.10 m/s, the slow speed and the reverse limit. Only reverse motion
+   and zero commands from the accepted controller are allowed. The Pi
+   checks the remaining path, rear room, position and heading throughout.
+   More than 7 cm off the track, a heading error over 0.55 rad, a pose
+   jump, stale inputs, timeout or lost clearance cancels the action and
+   pauses Explore. The allowances do not guarantee a physical stopping
+   distance or an exact match to the recorded curve.
+3. After controller success the Pi brakes and verifies the stopped
+   position on a newer grid with a fresh pose. It must be on connected
+   clear floor within `path_deviation` of the chosen point. Only then may
+   Explore select another route. A recovery never counts as a viewpoint.
+
+For the rest of this Explore run, including after resume, the Pi excludes
+the previous goal and the failed part of the approach. With the original
+profile it leaves the first 35 cm around the clear position available for
+turning, then blocks a 12 cm radius around each remaining sample including
+the stuck position. The survey checks straight moves and subsequent
+backtracks against these exclusions. A new Explore run clears them.
+
+For **every subsequent viewpoint and the return to origin**, the Pi asks
+Nav2 to [compute a path](https://api.nav2.org/actions/jazzy/computepathtopose.html)
+at rest, checks every segment and sends only an approved path to the
+ordinary forward controller. An intersecting route rules out that goal
+even if its endpoint is elsewhere. A planner abort allows one more survey
+at rest because the global costmap can lag a newly revealed area. During
+travel the Pi also checks the current position and 5 cm ahead against
+the exclusion. This replaces the behaviour tree's automatic replanning
+and backup retries for these legs. A forbidden route home pauses the
+run. The operator can reposition and retry from another location.
 
 **Clearance during a G goal.** The detector excludes map
 edges, obstacles, uncertain cells and unknown floor when finding connected
@@ -415,6 +470,8 @@ The defaults live in `ugv_serial_bridge.ros__parameters.exploration` in
 | `frontier_clearance`, `travel_clearance` | 0.30 m each | Radial clearance for manual suggestions and automatic selection |
 | `body_margin`, `path_deviation` | 0.05 m, 0.07 m | Automatic selection reserves at least the body radius plus both allowances. The latter also bounds the link from a clipped start. |
 | `map_timeout_s` | 8 s | Maximum grid age and wait per fresh survey, including the one stationary recheck |
+| `backtrack_max_m` | 1.20 m | Maximum recorded distance along the reverse path |
+| `backtrack_max_age_s` | 90 s | Maximum age of any sample selected for backtracking |
 | `min_gain_m2` | 0.10 m² | Minimum increase in known area across a successful visit before retrying failed viewpoints |
 
 ### Clearance diagnostics
@@ -439,6 +496,11 @@ ssh ugv02.local 'docker exec ugv_brain cat /root/.ros/log/ugv02-clearance/events
   `waiting` marks a stationary recheck. Look for `selected`, `reassessed`,
   `exhausted`, `timeout` or an interruption, then any `cancel` and `stop`.
   A lost path records the projected endpoint and deviation when available.
+- `backtrack` records the requested poses, length and previous goal.
+  `backtrack_declined` records the failed check when a trail was available.
+  Look for `backtrack_cancel` or `stop` followed by `backtrack_verified`
+  or `backtrack_unconfirmed`. Compare `route_excluded`, `route_checked` and
+  `route_cancel` with the selected goals. A checked path can still fail.
 - When a valid grid and pose are available, `grid` includes up to 81 × 81
   nearby cells in ROS row order with unknown cells marked −1. `geometry`
   gives width, height, resolution, origin x, y and yaw. `offset` gives
@@ -609,6 +671,15 @@ disconnected in Independent mode, a persistent wall, loss of the path
 during motion and a repeated source timestamp. The nominal motor
 model cannot predict turning or stopping distance on a real floor. Compare
 with [the field results](development_history.md#2026-12-28--clearance-recovery-and-standstill).
+
+Run `python3 -B ugv_bot/jazzy_checks.py 39 40 41 42 43 44 45` for the curved
+approach. Case 39 verifies reverse steering, rejection of a different goal
+across the failed path, a side frontier and return home. The remaining
+cases cover a rear stop while disconnected in Independent mode, a wall
+across the path, a newly obstructed destination, lost supervision, an
+excluded path home and cumulative map drift during reverse travel.
+The tests use the real planner and controller with
+simulated motion, map and range inputs.
 
 The encoder checks send fresh simulated type-1001 packets through the
 bridge's serial reader. Each stalled track reports zero speed and a fixed

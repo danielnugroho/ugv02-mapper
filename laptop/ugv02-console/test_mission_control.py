@@ -60,6 +60,8 @@ class LiveMission(unittest.TestCase):
             dialog = APP.activeModalWidget()
             buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
             result['text'] = ' '.join(w.text() for w in dialog.findChildren(QLabel))
+            result['clipped'] = [w.text() for w in dialog.findChildren(QLabel)
+                                 if w.wordWrap() and w.height() < w.heightForWidth(w.width())]
             result['default'] = [b.text() for b in dialog.findChildren(QRadioButton) if b.isChecked()]
             result['cancel'] = buttons['Cancel'].isDefault()
             if independent:
@@ -73,6 +75,7 @@ class LiveMission(unittest.TestCase):
         self.assertEqual(len(result['default']), 1)
         self.assertIn('Supervised', result['default'][0])
         self.assertTrue(result['cancel'])
+        self.assertFalse(result['clipped'])
         return result['text']
 
     def test_exploration_defaults_to_supervised_requires_confirmation_and_preserves_draft(self):
@@ -82,7 +85,7 @@ class LiveMission(unittest.TestCase):
         self.assertTrue(d.buttons['explore'].isHidden())
         self.status('idle', plan=None, can_explore=True)
         prompt = self.choose_explore(independent=True, confirm=False)
-        for text in ('may reverse', '50 cm', 'G 0 0', 'incomplete coverage',
+        for text in ('may reverse', '50 cm', 'curved path in reverse', '1.20 m', 'G 0 0', 'incomplete coverage',
                      'other viewpoints', 'cannot pause or abort'):
             self.assertIn(text, prompt)
         self.assertNotIn('explore',[p['action'] for p in self.raw])

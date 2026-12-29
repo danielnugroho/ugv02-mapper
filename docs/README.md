@@ -31,7 +31,7 @@ one part of the system.
 | Guide | Use it for |
 |---|---|
 | [System architecture](system_documentation.md) | [Node diagram](ugv02_node_graph_v5.svg), data paths, frames, [SLAM](system_documentation.md#6-slam), Nav2 and [topics](system_documentation.md#8-ros-2-topic-reference) |
-| [Drive controller](drive_controller.md) | [Configuration](drive_controller.md#configuration-and-protection), [stop distances](drive_controller.md#stop-distances), [Explore decisions](drive_controller.md#frontier-exploration), [clearance diagnostics](drive_controller.md#clearance-diagnostics), command ownership and [tests](drive_controller.md#offline-checks) |
+| [Drive controller](drive_controller.md) | [Configuration](drive_controller.md#configuration-and-protection), [stop distances](drive_controller.md#stop-distances), [Explore decisions](drive_controller.md#frontier-exploration), [backtracking](drive_controller.md#backtracking), [clearance diagnostics](drive_controller.md#clearance-diagnostics), command ownership and [tests](drive_controller.md#offline-checks) |
 | [Console development](../laptop/ugv02-console/README.md) | Simulator, telemetry, timing fields, video decoding, [packaging](../laptop/ugv02-console/README.md#build-the-single-file-app) and source files |
 | [Development history](development_history.md) | Dated changes, measurements and [field results](development_history.md#2026-12-28--clearance-recovery-and-standstill) |
 | [Roadmap](roadmap.md) | The shared task list, including [chassis odometry](roadmap.md#task-c--chassis-odometry), [automatic saving](roadmap.md#automatic-map-saving) and [field checks](roadmap.md#explore-validation) |

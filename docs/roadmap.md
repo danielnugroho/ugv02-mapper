@@ -31,6 +31,11 @@ disconnection. Keep the existing standstill, ownership and integrity checks.
 
 ## Explore validation
 
+- Test [backtracking](drive_controller.md#backtracking) under local supervision.
+  Check the measured curve, stopping position, drift and rear range.
+  Confirm the next route avoids the failed approach and compare manual
+  takeovers per ten outbound attempts. Report declined returns separately
+  from protective stops and operator interruptions.
 - Compare supervised recovery runs with the [track protection trial](development_history.md#2026-12-29--explore-clearance-reassessment).
   Use the [clearance diagnostics](drive_controller.md#clearance-diagnostics)
   to count successful rechecks, rejected moves, cancellations and manual

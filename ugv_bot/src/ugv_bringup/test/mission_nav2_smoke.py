@@ -21,6 +21,7 @@ def main():
             or os.getenv('UGV_ISOLATED_TEST') != '1'):
         raise SystemExit('Use a disposable container with --network none and no rover devices')
     import rclpy
+    import yaml
     from rclpy.qos import QoSProfile, DurabilityPolicy
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.node import Node
@@ -59,6 +60,11 @@ def main():
     no_exit = '--explore-no-exit' in sys.argv
     lost_exit = '--explore-lost-exit' in sys.argv
     stale_map = '--explore-stale-map' in sys.argv
+    trail = '--explore-trail' in sys.argv
+    wall = '--explore-wall' in sys.argv
+    blocked_trail = '--explore-block-trail' in sys.argv
+    blocked_home = '--explore-block-home' in sys.argv
+    map_drift = '--explore-map-drift' in sys.argv
     exit_sign = (1 if '--explore-clear-front' in sys.argv else
                  -1 if '--explore-clear-rear' in sys.argv or exit_collision else 0)
     interrupt = '--explore-takeover' in sys.argv
@@ -67,7 +73,7 @@ def main():
     drift = '--explore-replan' in sys.argv
     turn = '--explore-turn' in sys.argv
     return_turn = '--explore-return' in sys.argv
-    explore_recovery = '--explore-recovery' in sys.argv or block_rear
+    explore_recovery = '--explore-recovery' in sys.argv or (block_rear and not trail)
     survey = any(arg.startswith('--explore') for arg in sys.argv)
     requested_mission = requested_explore = requested_stage = False
     blocked_backup = '--blocked-backup' in sys.argv
@@ -130,6 +136,13 @@ def main():
     _, nav, _ = launch_settings(HARDWARE)
     params = RewrittenYaml(source_file='config/nav2_params.yaml', param_rewrites=nav,
                            convert_types=True).perform(LaunchContext())
+    controller = yaml.safe_load(Path(params).read_bytes())['controller_server']['ros__parameters']
+    assert controller['Retrace.desired_linear_vel'] == bridge.mission.reverse_speed
+    assert controller['Retrace.use_collision_detection'] and controller['Retrace.allow_reversing']
+    assert controller['trail_goal.xy_goal_tolerance'] == .03
+    assert controller['FollowPath']['desired_linear_vel'] == HARDWARE.desired_linear_vel
+    assert not controller['FollowPath']['allow_reversing']
+    assert controller['goal_checker']['xy_goal_tolerance'] == HARDWARE.xy_goal_tolerance
     for package, name, topic in [
             ('controller','controller_server','nav2'), ('planner','planner_server',''),
             ('behaviors','behavior_server','behavior'), ('bt_navigator','bt_navigator',''),
@@ -155,6 +168,8 @@ def main():
     if survey:
         floor.info.origin.position.x = -5.
         x = -3.9
+        if trail:
+            yaw = -.55
         if turn:
             yaw = math.radians(152)
         if return_turn:
@@ -168,6 +183,9 @@ def main():
     start_x = x
     goals = []
     moves = []
+    bend = None
+    reverse_commands = []
+    map_shift = 0.
     saw_wait = path_changed = False
     if shift:
         # The worker starts 2 cm ahead of the fresh TF used for dispatch.
@@ -257,6 +275,15 @@ def main():
                 left_distance += left * dt
                 right_distance += right * dt
             v, w = (right+left)/2, (right-left)/bridge.wheel_base
+            if trail and len(goals) == 1 and not bend:
+                # A gently curving approach from unequal grip. The bridge
+                # sees only measured odometry and TF, never this turn model.
+                w = 1.65*v
+            if trail and bend and (len(goals) == 1 or blocked_home) and (v or w):
+                assert left < 0 and right < 0 and bridge.gate.owner == 'drive/nav2', cmd
+                assert abs(v) <= bridge.mission.reverse_speed+1e-5 and not wall, cmd
+                assert len(goals) == 1
+                reverse_commands.append((left, right, yaw))
             if survey and v < 0:
                 if backup_start is None:
                     backup_start = (x, y)
@@ -296,12 +323,42 @@ def main():
                                left_sonar=3., right_sonar=3.).items():
                 g.sample(k, val, now)
             stamp = sim.get_clock().now().to_msg()
-            if survey and (now-last_grid > 1. or (lost_exit and v and not path_changed)):
+            if survey and (now-last_grid > 1. or (lost_exit and v and not path_changed)
+                           or (blocked_trail and reverse_commands and not path_changed)):
                 last_grid = now
                 # Send a clear map with the same source time during the wait.
                 if not (stale_map and saw_wait):
                     floor.header.stamp = stamp
-                if incomplete:
+                if trail:
+                    s = supervisor.survey
+                    if s and s.visited and not bend:
+                        bend = x, y, yaw
+                    if not bend:
+                        floor.data = [-1 if i >= 46 else 0 for j in range(160) for i in range(160)]
+                    elif not s.avoid:
+                        # Two corners on the right block both straight moves.
+                        # The reverse curve bends away from the second corner.
+                        bx, by, angle = bend
+                        floor.info.origin.position.x = bx-3.98*math.cos(angle)+4.27*math.sin(angle)
+                        floor.info.origin.position.y = by-3.98*math.sin(angle)-4.27*math.cos(angle)
+                        floor.info.origin.orientation = euler_to_quaternion(0., 0., angle)
+                        floor.data = [0]*25600
+                        floor.data[79*160+73] = floor.data[79*160+80] = 100
+                        if wall:
+                            for i in range(160):
+                                floor.data[79*160+i] = 100
+                        if blocked_trail and reverse_commands:
+                            path_changed = True
+                            floor.data[88*160+72] = 100
+                    else:
+                        floor.info.origin.position.x, floor.info.origin.position.y = -5., -4.
+                        floor.info.origin.orientation = euler_to_quaternion(0., 0., 0.)
+                        # The best-ranked goal has a new endpoint but crosses
+                        # the same approach. A second frontier is off to the side.
+                        floor.data = [-1 if not blocked_home and len(s.visited) < 2
+                                      and (i >= 64 or (j >= 111 and 18 <= i <= 39))
+                                      else 0 for j in range(160) for i in range(160)]
+                elif incomplete:
                     # A frontier beyond a gap narrower than the rover.
                     floor.data = [100 if i == 126 and j != 80 else -1 if i >= 145 else 0
                                   for j in range(160) for i in range(160)]
@@ -356,6 +413,12 @@ def main():
             a.header.stamp = b.header.stamp = stamp
             a.header.frame_id, a.child_frame_id = 'map', 'odom'
             a.transform.translation.x = 0.
+            if map_drift and reverse_commands:
+                # Small TF corrections in the direction of travel individually
+                # pass the jump check but disagree with cumulative odometry.
+                map_shift = min(.10, map_shift+.055*dt)
+                a.transform.translation.x = -map_shift*math.cos(bend[2])
+                a.transform.translation.y = -map_shift*math.sin(bend[2])
             b.header.frame_id, b.child_frame_id = 'odom', 'base_link'
             b.transform.translation.x, b.transform.translation.y = x, y
             b.transform.rotation = m.pose.pose.orientation
@@ -364,7 +427,7 @@ def main():
                 executor.spin_once(timeout_sec=.0003)
             waiting = supervisor.survey and supervisor.survey.recheck_stamp is not None
             if waiting:
-                assert (recheck or no_exit) and not moves and not goals
+                assert (recheck or no_exit or trail) and not moves and len(goals) == int(trail)
                 assert not (g.armed or v or w or bridge.mission.nav_busy)
                 saw_wait = True
             while paths:
@@ -412,12 +475,14 @@ def main():
                     # With both tracks stuck, only the motor commands reveal
                     # the start of the attempt. Disconnect before detection.
                     driving = (cmd['L'] or cmd['R']) if frozen else v
-                    if radio == 'independent' and not lost and (waiting if recheck else driving):
+                    if radio == 'independent' and not lost and (waiting if recheck or trail else driving):
                         assert state == 'running'
                         if frozen:
                             assert supervisor.state == 'running'
                             print('Disconnecting operator before stall detection', cmd)
-                        if recheck:
+                        if trail:
+                            assert saw_wait and len(goals) == 1 and not g.armed
+                        elif recheck:
                             assert not moves and not goals and not g.armed
                         elif exit_sign:
                             assert moves and not goals
@@ -439,6 +504,26 @@ def main():
                         request.update(action='resume')
                 elif state == 'paused':
                     assert not g.armed and not bridge.mission.nav_busy and not v and not w, status
+                    if blocked_home:
+                        assert 'Return to origin failed · Excluded approach' in status['reason'], status
+                        assert reverse_commands and len(goals) in (2, 3) and goals[-1] == (0., 0.)
+                        assert not moves and len(supervisor.survey.visited) == 1
+                        print('PASS return to origin cannot reuse a failed approach')
+                        return
+                    if trail:
+                        assert saw_wait and len(goals) == 1 and not moves and bool(reverse_commands) != wall
+                        if wall:
+                            assert 'Low clearance' in status['reason'], status
+                        elif map_drift:
+                            assert 'odometry disagreement' in status['reason'], status
+                        elif blocked_trail:
+                            assert path_changed and 'Backtrack · lost' in status['reason'], status
+                        elif lose_link:
+                            assert lost and 'Supervision lost' in status['reason'], status
+                        else:
+                            assert block_rear and 'Rear blocked' in status['reason'], status
+                        print('PASS reverse path safety stop', status['reason'])
+                        return
                     if no_exit or lost_exit:
                         assert not goals
                         writes = [json.loads(f) for f in frames]
@@ -484,6 +569,17 @@ def main():
                     print('PASS', radio, 'exploration stopped:', status['reason'])
                     return
                 if state == 'completed':
+                    if trail:
+                        assert not (wall or block_rear or blocked_trail or blocked_home or lose_link or map_drift)
+                        assert saw_wait and not moves
+                        assert len(reverse_commands) > 5
+                        assert abs(reverse_commands[-1][2]-bend[2]) > .20
+                        assert goals[1][0] > goals[0][0]+.6 and goals[2][1] > .8, goals
+                        assert goals[3:] in ([(0.,0.)], [(0.,0.)]*2), goals
+                        assert len(supervisor.survey.visited) == 2 and not g.armed
+                        assert math.hypot(x,y) < .3 and not (v or w)
+                        print('PASS curved reverse, excluded route, side frontier and return')
+                        return
                     assert not (no_exit or lost_exit) and (not recheck or saw_wait)
                     assert not (lose_link or block_front or block_rear or frozen or g.armed or v or w)
                     assert not interrupt or resumed
@@ -509,7 +605,7 @@ def main():
                         print('PASS straight clearance move:', moves)
                     print('PASS', radio, 'G goals and return to origin:', goals, expected)
                     return
-                if lose_link and x-start_x > .15:
+                if lose_link and (reverse_commands if trail else x-start_x > .15):
                     lost = lost or now
                     assert now-lost < 2., status
                     continue
@@ -584,6 +680,20 @@ def main():
         bridge.destroy_node()
         sim.destroy_node()
         rclpy.try_shutdown()
+        if trail and sys.exc_info()[0] is None:
+            events = [json.loads(line) for line in (FOLDER/'events.jsonl').read_text().splitlines()]
+            names = [e['event'] for e in events]
+            print('Trail diagnostics', names)
+            assert not any(e['dropped'] for e in events)
+            assert names[:2] == ['waiting', 'exhausted']
+            assert names.count('backtrack') == int(not wall)
+            if wall:
+                assert 'backtrack_declined' in names
+            elif blocked_trail or block_rear or lose_link or map_drift:
+                assert names[-1] == 'stop' and 'backtrack_verified' not in names
+            else:
+                assert 'backtrack_verified' in names and 'route_excluded' in names
+                assert names.count('route_checked') == (0 if blocked_home else 2)
         if (recheck or no_exit or shift or lost_exit) and sys.exc_info()[0] is None:
             verify_clearance_log()
 

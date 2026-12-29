@@ -85,8 +85,10 @@ for how the editor and both executors apply `S` to straight drives.
 Explore uses the running Nav2 settings for each viewpoint and for the map
 origin. Standalone clearance
 moves use the lower of the slow drive speed and the limit for the requested
-direction (0.10 m/s on the original). The separate Nav2 recovery tree inside
-a `G` requests backups at 0.15 m/s. The profile radius also contributes to
+direction (0.10 m/s on the original). [Backtracking](drive_controller.md#backtracking)
+also caps reverse speed at 0.10 m/s and uses its own 3 cm position
+tolerance. The separate Nav2 recovery tree inside an ordinary `G`
+requests backups at 0.15 m/s. The profile radius also contributes to
 [viewpoint clearance](drive_controller.md#frontier-exploration). Viewpoint spacing and [stop distances](drive_controller.md#stop-distances)
 are shared rover settings outside the profile.
 

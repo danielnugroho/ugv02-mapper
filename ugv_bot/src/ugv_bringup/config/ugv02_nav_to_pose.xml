@@ -87,10 +87,6 @@
       ============================================================= -->
       <PipelineSequence name="NavigateWithReplanning">
 
-        <ControllerSelector
-          selected_controller="{selected_controller}"
-          default_controller="FollowPath"
-          topic_name="controller_selector"/>
         <PlannerSelector
           selected_planner="{selected_planner}"
           default_planner="GridBased"
@@ -117,7 +113,8 @@
         <RecoveryNode number_of_retries="1" name="FollowPath">
           <FollowPath
             path="{path}"
-            controller_id="{selected_controller}"
+            controller_id="FollowPath"
+            goal_checker_id="goal_checker"
             error_code_id="{follow_path_error_code}"/>
           <ReactiveFallback name="FollowPathRecoveryFallback">
             <GoalUpdated/>

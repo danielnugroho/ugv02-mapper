@@ -10,20 +10,22 @@ import time
 
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import PoseStamped
-from nav2_msgs.action import BackUp, DriveOnHeading, NavigateToPose
-from nav_msgs.msg import Odometry
+from nav2_msgs.action import BackUp, ComputePathToPose, DriveOnHeading, FollowPath, NavigateToPose
+from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.time import Time
 from rclpy.qos import qos_profile_action_status_default
 from tf2_ros import Buffer, TransformListener, TransformException
 
+from .backtrack import STOP_RESERVE, gap, intersects
 from .clearance_log import ClearanceLog
 from .drive_policy import NAV2_SERVERS, SENSORS
 from .frontier_observer import FrontierObserver
-from .frontiers import MAX_REPOSITION
+from .frontiers import MAX_REPOSITION, SETTINGS
 from .map_store import SELECTION
 from .mission_supervisor import Supervisor
 from .mission_transport import MissionSocket
+from .rover_config import PROTECTION
 from .utils import constants as c
 from .utils.math_helpers import euler_to_quaternion, yaw_from_quaternion
 
@@ -41,12 +43,16 @@ class MissionRuntime:
         self.listener = TransformListener(self.tf, node)
         self.odom = node.create_subscription(Odometry, c.TOPIC_ODOM_FILTERED, self.on_odom, 1)
         self.action = 'navigate_to_pose'
+        self.reverse_speed = min(.10, c.DRIVE_SLOW_SPEED, c.SPEED_REVERSE)
+        self.planned = None
         self.client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
         self.behaviors = {}
         self.explorer = None
         if self.slam['mode'] in ('new', 'continue'):
             self.explorer = FrontierObserver(node)
             self.clearance_log = ClearanceLog()
+            self.follower = ActionClient(node, FollowPath, 'follow_path')
+            self.planner = ActionClient(node, ComputePathToPose, 'compute_path_to_pose')
             self.log_drops = 0
             self.behaviors = {name: ActionClient(node, kind, name)
                               for name, kind in (('backup', BackUp), ('drive_on_heading', DriveOnHeading))}
@@ -194,11 +200,19 @@ class MissionRuntime:
             self.gate.ros_command(source, msg.linear.x, msg.angular.z, stamp, now, age, writers)
             return
         s = self.supervisor
-        straight = self.action != 'navigate_to_pose'
+        straight = self.action in ('drive_on_heading', 'backup')
+        direct = straight or self.action == 'follow_path'
         permitted = (s.mode == 'mission' and not s.switching and not self.nav_error and not self.foreign
                      and s.state == 'running' and s.nav_sent and not self.cancelling
-                     and (self.handle is not None or (straight and self.sending)))
+                     and (self.handle is not None or (direct and self.sending)))
         linear, angular = msg.linear.x, msg.angular.z
+        if permitted and self.action == 'compute_path_to_pose':
+            permitted = False  # A planner never owns velocity.
+        if permitted and self.action == 'follow_path':
+            reverse = s.survey.backtrack is not None
+            permitted = (source == 'drive/nav2' and
+                         ((-self.reverse_speed-1e-6 <= linear < 0 or linear == angular == 0.)
+                          if reverse else linear >= 0))
         if permitted and straight:
             # A straight behaviour owns no controller, turn or other behaviour.
             permitted = (source == 'drive/behavior' and not angular
@@ -214,7 +228,7 @@ class MissionRuntime:
                 self.gate.conflict(now)
             return
         # Drop any command that predates acceptance, including an early
-        # publication by an action server. Never apply or queue it.
+        # publication by a direct controller or behaviour. Never apply or queue it.
         if self.handle is None or age < 0 or now-age < self.accepted_at:
             return
         self.gate.ros_command(source, linear, angular, stamp, now, age, writers, managed_nav2=True)
@@ -225,8 +239,66 @@ class MissionRuntime:
         yaw = self.map_yaw() if bearing is None else -math.radians(bearing)
         if yaw is None:
             return False
-        goal = NavigateToPose.Goal(pose=self.waypoint(x, y, yaw))
+        target = self.waypoint(x, y, yaw)
+        if self.supervisor.survey and self.supervisor.survey.avoid:
+            # Once there is a failed approach, approve the actual path before
+            # handing it to the controller. No unchecked BT replans or backups.
+            if not self.planner.server_is_ready() or not self.follower.server_is_ready():
+                return False
+            self.planned = None
+            goal = ComputePathToPose.Goal(goal=target, planner_id='GridBased', use_start=False)
+            return self.send_goal('compute_path_to_pose', self.planner, goal)
+        goal = NavigateToPose.Goal(pose=target)
         return self.send_goal('navigate_to_pose', self.client, goal)
+
+    def retrace(self, poses):
+        if self.nav_busy or not self.follower.server_is_ready():
+            return False
+        path = Path(poses=[self.waypoint(*p) for p in poses])
+        path.header = path.poses[0].header
+        return self.follow(path, 'Retrace', 'trail_goal')
+
+    def follow(self, path, controller, checker):
+        goal = FollowPath.Goal(path=path, controller_id=controller,
+                               goal_checker_id=checker, progress_checker_id='progress_checker')
+        return self.send_goal('follow_path', self.follower, goal)
+
+    def check_route(self, now):
+        survey = self.supervisor.survey
+        pose = self.map_pose()
+        if not pose:
+            return 'Missing route pose'
+        if self.action == 'follow_path':
+            # A tracked chassis can cut a turn even on an approved plan.
+            ahead = pose[0]+STOP_RESERVE*math.cos(pose[2]), pose[1]+STOP_RESERVE*math.sin(pose[2])
+            if intersects(survey.avoid, pose, ahead):
+                self.record_clearance('route_cancel', now, pose, target=survey.target)
+                return 'Too close to excluded approach'
+            return
+        if self.planned is None:
+            return
+        path, self.planned = self.planned, None
+        if (self.nav_busy or not self.still(now) or not self.follower.server_is_ready()
+                or path.header.frame_id != c.FRAME_MAP or not 0 < len(path.poses) <= 4096):
+            return 'Invalid alternate route'
+        deadline = time.monotonic() + .25 / PROTECTION.control_rate_hz
+        prev = pose
+        for i, waypoint in enumerate(path.poses):
+            p = waypoint.pose.position.x, waypoint.pose.position.y
+            if (not all(map(math.isfinite, p)) or (not i and gap(p, pose) > .15)
+                    or waypoint.header.frame_id not in ('', c.FRAME_MAP)):
+                return 'Invalid alternate route'
+            if intersects(survey.avoid, prev, p):
+                self.record_clearance('route_excluded', now, pose, target=survey.target, segment=(prev, p))
+                return 'Excluded approach'
+            if time.monotonic() >= deadline:
+                return 'Alternate route check timed out'
+            prev = p
+        if gap(prev, survey.target) > .15:
+            return 'Invalid alternate route'
+        self.record_clearance('route_checked', now, pose, target=survey.target)
+        survey.detail = 'Following alternate route' if not survey.coverage else survey.detail
+        self.follow(path, 'FollowPath', 'goal_checker')
 
     def reposition(self, distance):
         """Short, signed motion along the current heading, never a turning G."""
@@ -268,6 +340,10 @@ class MissionRuntime:
         if self.handle and msg.goal_id == self.handle.goal_id:
             if self.action == 'navigate_to_pose':
                 distance = msg.feedback.distance_remaining
+            elif self.action == 'follow_path':
+                distance = msg.feedback.distance_to_goal
+            elif self.action == 'compute_path_to_pose':
+                return
             else:
                 distance = abs(self.supervisor.survey.move) - msg.feedback.distance_traveled
             self.remaining = max(0., distance) if math.isfinite(distance) else None
@@ -307,7 +383,13 @@ class MissionRuntime:
             self.result = {GoalStatus.STATUS_SUCCEEDED:'success',
                            GoalStatus.STATUS_CANCELED:'Nav2 cancelled',
                            GoalStatus.STATUS_ABORTED:'Nav2 aborted'}[status]
-            if self.action != 'navigate_to_pose' and status == GoalStatus.STATUS_ABORTED:
+            if self.action == 'compute_path_to_pose':
+                if status == GoalStatus.STATUS_SUCCEEDED:
+                    self.planned = response.result.path
+                    self.result = None  # Planning success earns no viewpoint credit.
+                elif status == GoalStatus.STATUS_ABORTED:
+                    self.result = 'No alternate plan'
+            if self.action in ('backup', 'drive_on_heading') and status == GoalStatus.STATUS_ABORTED:
                 if response.result.error_code == response.result.COLLISION_AHEAD:
                     self.result = 'Nav2 collision ahead'
             self.handle = None
@@ -354,12 +436,17 @@ class MissionRuntime:
             mode = 'manual' if s.mode == 'manual' else 'survey' if s.survey and s.active else ''
             pose = self.map_pose() if mode else None
             self.explorer.update(mode, pose, now)
+            if (mode == 'survey' and not s.survey.backtrack and not s.switching
+                    and (s.state == 'running' or (s.state == 'stopping' and s.after == 'next'))):
+                latest = self.explorer.latest
+                view = latest[1] if latest and 0 <= now-latest[0] < SETTINGS.map_timeout_s else None
+                s.survey.trail.record(now, pose, self.pose, view, self.explorer.current)
         s.tick(now)
         if s.epoch != epoch and s.state == 'stopping':
-            if s.survey and (s.survey.move or rechecking):
+            if s.survey and (s.survey.move or s.survey.backtrack or rechecking):
                 self.record_clearance('stop', now, self.map_pose(), move_m=s.survey.move,
                                       after=s.after, result=s.reason,
-                                      nav_result=self.result if s.survey.move else None)
+                                      nav_result=self.result if s.survey.move or s.survey.backtrack else None)
             if s.after == 'paused':
                 name = 'Explore' if s.survey else 'Mission'
                 self.node.get_logger().info(f'{name} pause requested · {s.reason}')

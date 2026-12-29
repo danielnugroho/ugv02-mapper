@@ -640,3 +640,37 @@ firmware and existing maps and hardware profiles.
   before any drive request. The isolated rerun verified cancellation
   and zero commands to both stalled tracks. Case 15 also passed alone
   without the parallel run's Nav2 goal acknowledgement warning.
+
+### 2026-12-29 — Explore backtracking
+
+- [The clearance reassessment build](https://github.com/danielnugroho/ugv02-mapper/commit/9952726512c1c0776233b20cbec7fc6fc7d1eb8e)
+  is the rollback point for this change. In three field runs, two manual
+  takeovers followed low clearance. A separate takeover followed a failed
+  return. All three runs eventually reached the origin.
+- The Pi can now [retrace the measured approach](drive_controller.md#backtracking)
+  in reverse when no straight move qualifies. It checks the path against
+  fresh observations, verifies the stopping point and screens future
+  routes for re-entry. The normal navigation tree explicitly selects the
+  forward controller and original goal checker. The ESP32 firmware, motor
+  protections, directional stops and map clearance limits are unchanged.
+- All 300 offline tests passed. The seven earlier motor recordings produced
+  no stall alerts on replay. Injected left and right encoder freezes were
+  detected in every recording. All 81 straight candidate checks across
+  eight field decisions matched the saved diagnostics. One takeover began
+  inside the minimum body clearance and would still require help. The
+  recordings lack the continuous history of clear poses needed to verify
+  a reverse path for the other incident.
+- In simulation, a short retreat left too little turning room on a detour.
+  The new destination check reserves room to steer away. The simulation
+  also exposed a planner abort when the global costmap lagged newly revealed
+  floor. A planner abort can now trigger one stationary reassessment. See
+  the [remaining field checks](roadmap.md#explore-validation).
+- A synthetic series of small pose shifts with stationary odometry could
+  pass the individual displacement checks. The Pi now verifies cumulative
+  agreement when choosing a path and while tracking it in reverse.
+- All 45 isolated Jazzy cases passed across runs. After the first eight
+  passed, the runner was interrupted. Cases 9–44 passed on restart.
+  After adding the cumulative check, the persistent wall and all seven
+  curved approach cases passed, including a stop on simulated map drift.
+  Case 41 required a standalone rerun after a Nav2 lifecycle response
+  timed out at startup. These tests used synthetic motion only.
