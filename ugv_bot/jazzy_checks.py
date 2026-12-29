@@ -81,6 +81,11 @@ test/mission_nav2_smoke.py --explore-trail --explore-block-trail
 test/mission_nav2_smoke.py --explore-trail --explore-link
 test/mission_nav2_smoke.py --explore-trail --explore-block-home
 test/mission_nav2_smoke.py --explore-trail --explore-map-drift
+test/mission_nav2_smoke.py --explore-depart
+test/mission_nav2_smoke.py --explore-depart --explore-block-departure
+test/mission_nav2_smoke.py --explore-clear-alternate --inside-margin
+test/mission_nav2_smoke.py --blocked-backup --inside-margin
+test/mission_nav2_smoke.py --explore-below-minimum
 """.strip().splitlines()
 
 

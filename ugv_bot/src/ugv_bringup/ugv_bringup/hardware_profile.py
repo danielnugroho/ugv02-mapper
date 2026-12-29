@@ -36,7 +36,7 @@ GROUPS = {
     'Chassis': [
         ('wheel_base', 'Wheel separation', 'm', .05, 1.),
         ('dist_scale', 'Encoder scale', 'm/count', .000001, .5),
-        ('robot_radius', 'Nav2 body radius', 'm', .05, .5),
+        ('robot_radius', 'Physical body radius', 'm', .05, .5),
     ],
     'Nav2': [
         ('nav2_steering_gain', 'Steering gain', '×', .1, 6.),

@@ -17,6 +17,20 @@ def request(lib, op, p, previous=None):
 
 
 class Profiles(unittest.TestCase):
+    def test_nav_and_explore_share_one_protected_radius(self):
+        from ugv_bringup.frontiers import SETTINGS
+        from yaml import safe_load
+        nav = safe_load((Path(__file__).resolve().parents[1]/'config/nav2_params.yaml').read_text())
+        for p, radius in ((ORIGINAL, .23), (self.p, .31), (self.p._replace(robot_radius=.14), .23)):
+            _, params, env = launch_settings(p)
+            self.assertEqual(float(params['robot_radius']), radius)
+            self.assertEqual(SETTINGS.for_radius(p.robot_radius).minimum_clearance, radius)
+            self.assertEqual(json.loads(env[SNAPSHOT])['robot_radius'], p.robot_radius)
+        for name in ('global_costmap', 'local_costmap'):
+            settings = nav[name][name]['ros__parameters']
+            self.assertEqual(settings['robot_radius'], .23)
+            self.assertEqual(settings['inflation_layer']['inflation_radius'], .50)
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -83,7 +97,7 @@ class Profiles(unittest.TestCase):
     def test_custom_snapshot_reaches_controller_and_missions(self):
         bridge, nav, env = launch_settings(self.p)
         self.assertEqual(bridge,dict(wheel_base=.24,dist_scale=.005,nav2_steering_gain=1.4))
-        self.assertEqual(nav['robot_radius'],'0.26')
+        self.assertEqual(nav['robot_radius'],'0.31')
         self.assertEqual(nav['desired_linear_vel'],'0.21')
         self.assertEqual(nav['Retrace.desired_linear_vel'], '0.1')
         _, slow, _ = launch_settings(self.p._replace(speed_reverse=.04))
@@ -91,6 +105,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual(slow['Retrace.min_approach_linear_velocity'], '0.04')
         self.assertEqual(slow['Retrace.regulated_linear_scaling_min_speed'], '0.04')
         from ugv_bringup.frontiers import SETTINGS
+        self.assertEqual(SETTINGS.for_radius(self.p.robot_radius).minimum_clearance, .31)
         self.assertAlmostEqual(SETTINGS.for_radius(self.p.robot_radius).travel_clearance, .38)
         self.assertEqual(validate(json.loads(env[SNAPSHOT])), self.p)
         code = """

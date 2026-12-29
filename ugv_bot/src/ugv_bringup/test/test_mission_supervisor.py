@@ -30,6 +30,9 @@ class FakeIO:
     def ready(self, nav, now):
         return self.fault(nav, now) or ('' if self.stationary else 'Waiting for standstill')
 
+    def check_navigation(self, now, *, settled=False):
+        return ''
+
     def still(self, now):
         return self.stationary
 
@@ -494,6 +497,19 @@ class Sequencing(unittest.TestCase):
         self.assertEqual(self.s.state, 'completed')
         self.assertIn('Coverage complete', self.s.reason)
         self.assertEqual(self.s.status(self.now)['survey']['legs'], 1)
+
+    def test_stopped_position_can_veto_next_goal_and_completion(self):
+        for view in (Preview(goals=((4., 5.),)), Preview()):
+            with self.subTest(returning=not view.goals):
+                self.setUp()
+                self.start_explore(view)
+                reason = 'Low clearance · Position below minimum'
+                self.io.check_navigation = lambda now, settled=False: reason if settled else ''
+                self.finish_goal('success')
+                self.tick()
+                self.assertEqual((self.s.state, self.s.reason), ('paused', reason))
+                self.assertEqual(self.io.navigate.call_count, 1)
+                self.assertFalse(self.s.nav_sent or self.io.nav_busy)
 
     def test_next_goal_requires_terminal_action_continuous_rest_and_a_later_map(self):
         self.start_explore(Preview(goals=((4., 5.),)))

@@ -31,6 +31,10 @@ disconnection. Keep the existing standstill, ownership and integrity checks.
 
 ## Explore validation
 
+- Check [tight departures](drive_controller.md#frontier-exploration) under
+  local supervision. Compare plan rejections, stopped positions below the
+  23 cm minimum and successful departures to 30 cm viewpoints. Record
+  instances where a close scan return prevents both directions.
 - Test [backtracking](drive_controller.md#backtracking) under local supervision.
   Check the measured curve, stopping position, drift and rear range.
   Confirm the next route avoids the failed approach and compare manual

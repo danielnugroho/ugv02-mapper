@@ -387,12 +387,15 @@ Both modes pause for protective stops and failed returns. Resolve the cause
 and explicitly resume or retry with the original radio policy. To change it,
 abort the run and start a new one.
 
-With UGV02 Original, the Pi uses 30 cm of mapped clearance around the rover centre
-to select connected viewpoints. Until the first backtrack, Nav2 plans,
-steers, replans and recovers as for an uploaded `G`. The actual route
-can pass closer to walls.
-The ordinary drive protections remain active. The rover cannot guarantee
-a way back if an obstacle appears or the map changes.
+With UGV02 Original, Nav2 and Explore use a **23 cm minimum from the rover
+centre**. Explore still selects viewpoints and remembered clear positions
+with **30 cm** of mapped clearance. From a tight start that meets the
+minimum, the Pi can check a route to a clear viewpoint before driving.
+On these legs and after a backtrack, Nav2 follows the approved path
+without automatic replanning or backup retries. Other legs retain the
+ordinary `G` recovery sequence. The Pi checks the measured position during
+travel and at rest. A close scan return can block both directions. Keep
+watch for changes in the map or obstacles that cut off the way back.
 
 At startup or between goals, **Low clearance** can trigger a straight move forward or
 backward of up to 50 cm. The Pi searches from the current pose and checks
@@ -424,6 +427,7 @@ temporarily unavailable. The **Session → Connection log** records the pause.
 | **Low clearance · Moving forward** or **Moving back** | Keep both directions clear. The rover is repositioning and can continue automatically. |
 | **Low clearance · Stopped, rechecking on the next map** | Keep clear. The Pi waits up to 8 seconds by default. If it finds a usable path, it can continue automatically. |
 | **Low clearance · Backtracking** | Watch the rear and both sides. The rover can turn as it reverses. |
+| **Checking departure clearance** or **Following checked departure** | A clear viewpoint is reachable from a tight start. The Pi can start driving as soon as a path passes its checks. |
 | **Checking an alternate route** or **Following alternate route** | The Pi checks the planned route before driving and skips paths through the failed approach. |
 | **Waiting for a fresh map** | The rover waits at rest for the next SLAM grid and pose. It can move again automatically. |
 | **Navigating to frontier** | Nav2 drives to the selected viewpoint. A new suggestion on the map does not replace an active goal. |
@@ -434,6 +438,7 @@ temporarily unavailable. The **Session → Connection log** records the pause.
 | **Return to origin failed** | The run pauses. Inspect the route, then use **Retry return**, **Take manual control** or **Abort**. |
 | **No safe straight move**, **Backtrack failed**, **Unmapped nearby** or a missing map or pose | Explore pauses. Check the live scan and map. If needed, observe the floor from another position under manual control. |
 | **Clearance move lost its clear path** | The Pi cancelled the move. Check the surroundings and standstill before taking over or resuming. The [clearance diagnostics](drive_controller.md#clearance-diagnostics) record the failed check. |
+| **Position below minimum**, **Plan below minimum** or **Lost departure path** | The Pi stopped Explore. Check the map, scan and actual clearance before resuming or taking manual control. |
 | **Supervision lost** or a protective stop | Confirm standstill and resolve the cause. Only the operator may resume. |
 
 **Why did it go straight home?** A visible boundary can have no reachable

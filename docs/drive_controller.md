@@ -334,7 +334,7 @@ deadline or sensor checks. Starting and resuming always require a fresh link.
    and the active destination on `/safety/drive_state`.
 2. The [survey](../ugv_bot/src/ugv_bringup/ugv_bringup/exploration.py) skips
    reached and temporarily failed viewpoints. The [supervisor](../ugv_bot/src/ugv_bringup/ugv_bringup/mission_supervisor.py)
-   starts with ordinary `G x y` goals with no explicit bearing. Until the
+   selects `G x y` goals with no explicit bearing. From clear floor before the
    first [backtrack](#backtracking), these use `NavigateToPose`, the profile's goal
    checker, the individual goal timeout (120 s by default) and the
    [Nav2 behaviour tree](../ugv_bot/src/ugv_bringup/config/ugv02_nav_to_pose.xml).
@@ -361,8 +361,27 @@ deadline or sensor checks. Starting and resuming always require a fresh link.
    run. The operator must resume explicitly. A paused return retries only
    `G 0 0`. A failed return stays paused for retry, manual takeover or abort.
 
-**Low clearance at startup or between goals.** If a nearby obstacle prevents the
-detector from finding a clear starting cell, the Pi checks straight paths
+**Two distances from the centre of `base_link`.** With UGV02 Original, the
+physical radius is 18 cm. Both Nav2 costmaps and Explore use a **23 cm
+minimum**. Explore still selects viewpoints, straight recovery destinations
+and remembered clear positions on connected floor with **30 cm** clearance.
+Nav2 retains footprint padding, 50 cm cost inflation and collision checks.
+The local obstacle layer keeps close scan returns even inside the expanded
+footprint. A fresh clear ray can remove them. An overlapping obstacle can
+prevent both forward and reverse motion. The separate directional
+[sensor stops](#stop-distances) continue to apply.
+
+**Tight departure.** If a mapped obstacle prevents a full-clearance start
+but the rover still meets the minimum, Explore can look for a connection
+to a clear viewpoint through floor meeting the minimum. It requests a
+path at rest and checks every segment before allowing motion. Until the
+path rejoins clear floor it cannot move closer to an already close cell.
+The Pi skips rejected routes. With no qualifying viewpoint or route,
+the normal recovery sequence remains available. A start below the
+minimum cannot use this shortcut.
+
+**Low clearance at startup or between goals.** If there is no checked
+departure from a tight start, the Pi checks straight paths
 forward and back from the **current** map pose in grid steps up to 0.50 m.
 The worker's earlier estimates are recorded for comparison. A small change
 in pose can invalidate an estimate while leaving a slightly longer exit
@@ -371,7 +390,7 @@ a tie. It stops the search and pauses if a check takes the search past
 a quarter of a control period (12.5 ms at 20 Hz). The destination must
 meet the full clearance requirement. At departure, a cell already inside
 the selection margin can use up to the tracking allowance. The path must
-keep at least the body radius plus body margin and cannot approach that
+keep at least the shared minimum and cannot approach that
 cell any more closely. The live ranges must also leave room for the move
 beyond their respective stop distances. Equality leaves insufficient room.
 
@@ -444,21 +463,26 @@ backtracks against these exclusions. A new Explore run clears them.
 For **every subsequent viewpoint and the return to origin**, the Pi asks
 Nav2 to [compute a path](https://api.nav2.org/actions/jazzy/computepathtopose.html)
 at rest, checks every segment and sends only an approved path to the
-ordinary forward controller. An intersecting route rules out that goal
+`Checked` forward controller. Tight departures also use this controller.
+It uses a 22 cm lookahead and caps cruise speed at 0.20 m/s or the
+profile's lower limit. An intersecting route rules out that goal
 even if its endpoint is elsewhere. A planner abort allows one more survey
 at rest because the global costmap can lag a newly revealed area. During
 travel the Pi also checks the current position and 5 cm ahead against
-the exclusion. This replaces the behaviour tree's automatic replanning
+the exclusion and the minimum. This replaces the behaviour tree's automatic replanning
 and backup retries for these legs. A forbidden route home pauses the
 run. The operator can reposition and retry from another location.
 
 **Clearance during a G goal.** The detector excludes map
 edges, obstacles, uncertain cells and unknown floor when finding connected
 viewpoints. A clipped start needs a clear link to an adjacent clear cell
-centre. Once a goal is active, ordinary Nav2 costmaps and the shared
-drive protections apply. Explore does not independently enforce a 30 cm
-corridor along the driven route or continuously verify an exit. A route
-back to the origin can become unavailable.
+centre. During Explore the Pi checks the measured position against the
+latest analysed map at the control rate and again at standstill, including
+on return. For ordinary `NavigateToPose` legs it also checks received
+`/plan` segments. A failing check brakes and pauses the run. These plans
+arrive asynchronously and can only veto motion. Map updates, the 5 cm
+grid, pose error and braking travel can still put the rover below the
+minimum or leave it without an exit. A manual preview still uses 30 cm.
 
 The defaults live in `ugv_serial_bridge.ros__parameters.exploration` in
 [rover_params.yaml](../ugv_bot/src/ugv_bringup/config/rover_params.yaml).
@@ -467,8 +491,9 @@ The defaults live in `ugv_serial_bridge.ros__parameters.exploration` in
 |---|---:|---|
 | `frontier_min_length` | 0.50 m | Minimum boundary size |
 | `frontier_min_distance` | 0.60 m | Minimum distance from the rover and separation from other, reached or failed viewpoints |
-| `frontier_clearance`, `travel_clearance` | 0.30 m each | Radial clearance for manual suggestions and automatic selection |
-| `body_margin`, `path_deviation` | 0.05 m, 0.07 m | Automatic selection reserves at least the body radius plus both allowances. The latter also bounds the link from a clipped start. |
+| `minimum_clearance` | 0.23 m | Shared minimum for Nav2 and Explore, raised if needed to cover the physical radius plus `body_margin` |
+| `frontier_clearance`, `travel_clearance` | 0.30 m each | Manual suggestions and preferred automatic floor respectively. The latter must cover the effective minimum plus `path_deviation`. |
+| `body_margin`, `path_deviation` | 0.05 m, 0.07 m | Additional room beyond the physical radius, and tracking allowance for clear stops. The latter also bounds the link from a clipped start. |
 | `map_timeout_s` | 8 s | Maximum grid age and wait per fresh survey, including the one stationary recheck |
 | `backtrack_max_m` | 1.20 m | Maximum recorded distance along the reverse path |
 | `backtrack_max_age_s` | 90 s | Maximum age of any sample selected for backtracking |
@@ -501,6 +526,10 @@ ssh ugv02.local 'docker exec ugv_brain cat /root/.ros/log/ugv02-clearance/events
   Look for `backtrack_cancel` or `stop` followed by `backtrack_verified`
   or `backtrack_unconfirmed`. Compare `route_excluded`, `route_checked` and
   `route_cancel` with the selected goals. A checked path can still fail.
+- Compare `minimum_clearance_m` with `clearance_m` and `tight_start`.
+  `route_blocked` rejects a proposed path before dispatch. `plan_blocked`
+  flags an ordinary Nav2 plan. `below_minimum` records a measured position
+  below the minimum and whether it was checked at standstill.
 - When a valid grid and pose are available, `grid` includes up to 81 × 81
   nearby cells in ROS row order with unknown cells marked −1. `geometry`
   gives width, height, resolution, origin x, y and yaw. `offset` gives
@@ -644,7 +673,9 @@ unobserved and that observing the same floor during travel leaves a clear
 route. The mission test uses a test action server and the real SSH relay over pipes.
 It rejects two frontier attempts in sequence, checks incomplete coverage
 and forces a failed return followed by an explicit retry. It also disconnects
-the relay during an Independent run and checks the result on reconnect.
+the relay during an Independent run, checks the result on reconnect and
+verifies that an ordinary plan too close to unknown floor triggers
+braking and cancellation.
 The Nav2 checks wait for the navigator to reach its active lifecycle
 state before starting a goal. They exercise manual takeover, automatic
 recovery and a separate obstacle detour. `--recovery` adds a temporary obstacle to the local
@@ -680,6 +711,11 @@ across the path, a newly obstructed destination, lost supervision, an
 excluded path home and cumulative map drift during reverse travel.
 The tests use the real planner and controller with
 simulated motion, map and range inputs.
+
+Run `python3 -B ugv_bot/jazzy_checks.py 46 47 48 49 50` to check a
+26.25 cm departure, a new obstruction during departure, front and rear
+returns within the enlarged footprint, and a 22 cm start with a visible
+frontier. The tests also verify both launch-time costmap radii.
 
 The encoder checks send fresh simulated type-1001 packets through the
 bridge's serial reader. Each stalled track reports zero speed and a fixed

@@ -28,11 +28,17 @@ class Survey:
         self.excluded = []
         self.previous_goal = None
         self.plan_retry = False
+        self.tight = False
+
+    @property
+    def checked_route(self):
+        return bool(self.tight or self.avoid)
 
     def begin(self, now, *, resume=False):
         """Resume a return to the map origin, or survey again from rest."""
         self.since = now
         self.target = None
+        self.tight = False
         self.move = 0.
         self.backtrack = None
         self.recheck_stamp = None
@@ -96,8 +102,16 @@ class Survey:
             return self.select_exit(io, now, view, pose)
         if view.message:
             return view.message
-        self.tried.clear()
-        self.recheck_used = False
+        # The worker's map pose may differ from the settled pose. Never
+        # promote a tight start to a clear stop or an unchecked G.
+        self.tight = bool(view.geometry and not view.linked_cell(pose))
+        if self.tight and not view.minimum_clear(pose, pose):
+            if self.coverage is None:
+                return self.select_exit(io, now, view, pose)
+            return 'Low clearance · Return start below minimum'
+        if not self.tight:
+            self.tried.clear()
+            self.recheck_used = False
         if self.coverage is None:
             # A successful visit which uncovered more floor can open a new
             # approach. Mere map refreshes must never reset failed attempts.
@@ -112,9 +126,14 @@ class Survey:
                 self.target = goal
                 self.previous_goal = goal
                 self.start_area = view.area
-                self.detail = ('Checking an alternate route' if self.avoid else
+                self.detail = ('Checking departure clearance' if self.tight else
+                               'Checking an alternate route' if self.avoid else
                                'Trying another viewpoint' if self.failed else 'Navigating to frontier')
                 return
+            if self.tight:
+                # No admissible new goal. Retain the original checked
+                # straight move, stationary recheck and retrace sequence.
+                return self.select_exit(io, now, view, pose)
             # A remaining boundary without a usable viewpoint is not proof
             # of complete coverage. Both outcomes use exactly G 0 0.
             self.coverage = 'incomplete' if view.edges else 'complete'
@@ -247,9 +266,9 @@ class Survey:
             if result == 'success':
                 return 'completed', f'Coverage {self.coverage} · Returned to origin'
             return 'paused', f'Return to origin failed · {result} · Coverage {self.coverage}'
-        if result == 'Excluded approach':
+        if result in ('Excluded approach', 'Insufficient route clearance'):
             self.excluded.append(self.target)
-            return 'next', 'Skipping route through failed approach'
+            return 'next', 'Skipping route · '+result
         if result == 'success':
             self.visited.append(self.target)
             self.arrival_area = self.start_area

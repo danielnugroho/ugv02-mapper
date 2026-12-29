@@ -72,8 +72,9 @@ ugv_serial_bridge:
       frontier_min_length: 0.50
       frontier_clearance: 0.30       # manual preview
       frontier_min_distance: 0.60
-      travel_clearance: 0.30         # connected floor for viewpoint selection
-      body_margin: 0.05              # extra room beyond body radius and position allowance
+      minimum_clearance: 0.23        # nominal Nav2 radius and Explore minimum from base_link
+      travel_clearance: 0.30         # preferred floor for viewpoints and remembered clear stops
+      body_margin: 0.05              # minimum extra room beyond the profile's physical radius
       path_deviation: 0.07           # position allowance and link to a clear starting cell
       map_timeout_s: 8.0
       backtrack_max_m: 1.20       # recent driven arc length available for reverse recovery

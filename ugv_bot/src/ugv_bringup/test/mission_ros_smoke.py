@@ -110,7 +110,7 @@ def main():
     from rclpy.node import Node
     from rclpy.task import Future
     from geometry_msgs.msg import Twist, TransformStamped
-    from nav_msgs.msg import OccupancyGrid, Odometry
+    from nav_msgs.msg import OccupancyGrid, Odometry, Path as NavPath
     from rclpy.qos import QoSProfile, DurabilityPolicy
     from nav2_msgs.action import NavigateToPose
     from ugv_bringup.mission_transport import VERSION
@@ -129,6 +129,7 @@ def main():
     executor.add_node(bridge)
     odom = controller.create_publisher(Odometry, '/odometry/filtered', 1)
     velocity = controller.create_publisher(Twist, '/drive/nav2', 1)
+    plans = controller.create_publisher(NavPath, '/plan', 1)
     goals, pending, cancels = [], [], []
     grid = controller.create_publisher(OccupancyGrid, '/map', QoSProfile(
         depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -341,6 +342,24 @@ def main():
         assert status['survey']['legs'] == 1 and status['survey']['coverage'] == 'incomplete'
         assert 'Returned to origin' in status['reason'] and len(goals) == first+3
         print('PASS Independent Explore completed with the relay closed and reported on reconnect.')
+        # The requested viewpoint is clear. An ordinary planner update
+        # approaches within 22 cm of unknown floor on the way there.
+        first, cancelled = len(goals), len(cancels)
+        send('explore', radio='supervised')
+        until(lambda: len(goals) == first+1 and runtime.handle is not None)
+        publish = True
+        until(lambda: bridge.ramped_linear > 0.)
+        publish = False
+        path = NavPath(poses=[runtime.waypoint(2.43, 0., 0.), goals[-1]])
+        path.header = path.poses[0].header
+        plans.publish(path)
+        until(lambda: len(cancels) == cancelled+1)
+        assert not bridge.gate.armed and bridge.ramped_linear == 0.
+        pending[-1].set_result('cancel')
+        until(lambda: status['state'] == 'paused')
+        assert 'Plan below minimum' in status['reason'] and len(goals) == first+1
+        assert not bridge.gate.armed and not runtime.nav_busy
+        print('PASS ordinary Explore plan veto, brake and terminal cancellation.')
         check_command_ownership(runtime)
         print('PASS Jazzy · staged idle, Nav2 goal/velocity, takeover, terminal cancellation, manual drive, return, '
               'resume, EKF step, failed goal held, explicit abort, both relay reconnect modes, fake UART only')

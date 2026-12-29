@@ -51,11 +51,17 @@ def publish_running(p, path=RUNNING):
 
 
 def launch_settings(p):
+    from .frontiers import SETTINGS
+
     bridge = {k: getattr(p, k) for k in ('dist_scale', 'wheel_base', 'nav2_steering_gain')}
     nav = {k: str(getattr(p, k)) for k in (
         'desired_linear_vel', 'min_approach_linear_velocity', 'approach_velocity_scaling_dist',
-        'lookahead_time', 'min_lookahead_dist', 'max_lookahead_dist', 'xy_goal_tolerance',
-        'robot_radius')}
+        'lookahead_time', 'min_lookahead_dist', 'max_lookahead_dist', 'xy_goal_tolerance')}
+    nav['robot_radius'] = str(SETTINGS.for_radius(p.robot_radius).minimum_clearance)
+    forward = min(.20, p.speed_forward, p.desired_linear_vel)
+    nav['Checked.desired_linear_vel'] = str(forward)
+    nav['Checked.min_approach_linear_velocity'] = str(min(.10, forward, p.min_approach_linear_velocity))
+    nav['Checked.regulated_linear_scaling_min_speed'] = str(min(.10, forward))
     speed = min(.10, p.drive_slow_speed, p.speed_reverse)
     nav['Retrace.desired_linear_vel'] = str(speed)
     for key in ('min_approach_linear_velocity', 'regulated_linear_scaling_min_speed'):
