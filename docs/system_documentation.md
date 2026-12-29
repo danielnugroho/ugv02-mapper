@@ -223,10 +223,10 @@ covers the persistent GUI library and the separate terminal exports.
 
 | Component | Implementation | Settings |
 |---|---|---|
-| Controller | Regulated Pure Pursuit | `FollowPath` uses velocity-scaled lookahead and [profile limits](hardware_profiles.md#what-the-profile-controls). `Checked` uses a 22 cm lookahead for approved forward paths. `Retrace` uses 16 cm for checked reverse paths. |
+| Controller | Regulated Pure Pursuit | `FollowPath` uses velocity-scaled lookahead and [profile limits](hardware_profiles.md#what-the-profile-controls). `Retrace` uses a 16 cm lookahead for checked reverse paths. |
 | Planner | SmacPlanner2D | 5 cm grid, no downsampling, unknown cells excluded |
-| Global costmap | static + inflation | frame `map`, both costmaps share Explore's minimum radius (23 cm on UGV02 Original) |
-| Local costmap | obstacle (from `/scan`) + inflation | frame `odom`, rolling 3 × 3 m. Ray clearing stays on. Footprint clearing is disabled to retain close returns. |
+| Global costmap | static + inflation | frame `map`, both costmaps use the profile radius |
+| Local costmap | obstacle (from `/scan`) + inflation | frame `odom`, rolling 3 × 3 m |
 | Behaviours | BackUp, Wait, DriveOnHeading. Spin is registered but absent from the tree | Explore can also call BackUp and DriveOnHeading directly |
 | Navigator | bt_navigator with `ugv02_nav_to_pose.xml` | goal topic `/goal_pose`, action `/navigate_to_pose` |
 | Odometry | `/odometry/filtered` | |
@@ -244,7 +244,7 @@ For a managed `G` goal, the [drive controller](drive_controller.md#nav2-recovery
 waits for the outgoing Nav2 server to command zero and for the wheels to
 stop before the other server can move the rover. The same rule applies
 when returning to path following after backup. [Explore](drive_controller.md#frontier-exploration)
-uses this same recovery sequence from clear starts before a backtrack.
+uses this same recovery sequence until it needs to backtrack.
 
 ### 7.2 Sending goals
 
@@ -258,10 +258,7 @@ For RViz, direct action requests or the terminal executor use a
 ### Frontier exploration
 
 The Pi's frontier observer ranks viewpoints on the current grid. Explore
-normally uses the same managed Nav2 action as a mission. It checks the
-measured pose and received plans against the shared minimum. With UGV02
-Original, a start between 23 and 30 cm from a mapped obstacle can use a
-checked departure to a 30 cm viewpoint. With no usable departure or straight
+normally uses the same managed Nav2 action as a mission. With no straight
 exit it can request a [checked reverse path](drive_controller.md#backtracking)
 through `/follow_path`. Afterward the Pi checks each `/compute_path_to_pose`
 result before sending it to `/follow_path`, including the `G 0 0` return.

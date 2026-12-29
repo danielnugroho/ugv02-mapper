@@ -674,30 +674,3 @@ firmware and existing maps and hardware profiles.
   curved approach cases passed, including a stop on simulated map drift.
   Case 41 required a standalone rerun after a Nav2 lifecycle response
   timed out at startup. These tests used synthetic motion only.
-
-### 2026-12-29 — Shared Nav2 and Explore clearance
-
-- The preceding release was `a0aab8b4`. The stock 18 cm physical radius
-  and 5 cm body margin now give both costmaps and Explore the same
-  [23 cm minimum](drive_controller.md#frontier-exploration). Viewpoints,
-  straight recovery destinations and clear trail samples retain 30 cm.
-  The motor limits, directional stops and ESP32 firmware are unchanged.
-- Enlarging the footprint also enlarged the area where the local obstacle
-  layer erased close scan returns. The layer now retains those marks with
-  scan ray clearing enabled. In simulation, an obstacle inside the enlarged
-  footprint could block both directions. Separate tests place obstacles
-  farther out to exercise recovery when the initial footprint is clear.
-- On a curved detour the ordinary controller cut a corner. Tight departures
-  and alternate routes now use a 22 cm lookahead and a 0.20 m/s cruise
-  ceiling. The Pi checks planned segments, measured travel and standstill.
-- All 306 offline tests passed. Of 16 recorded low-clearance decisions,
-  including repeated checks at rest, 12 met the 23 cm position check
-  and none met 30 cm. All 206 straight candidate checks matched the
-  recorded outcomes. The crops lacked complete routes to frontiers.
-  Replaying three motor recordings produced no stall alerts and detected
-  injected encoder freezes on either side in every recording.
-- All 50 isolated Jazzy cases passed across runs. In the parallel run,
-  case 42 timed out starting the behaviour server and case 48 paused
-  with an unavailable Nav2 goal. Both passed when run serially with
-  unchanged assertions. The additional ordinary plan veto in case 3
-  also passed. These tests used synthetic motion only.

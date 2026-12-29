@@ -67,7 +67,7 @@ obstacle protection and the robot description.
 |---|---|
 | Drive | Manual forward and reverse 0.30 m/s, arcs 0.15 m/s with a 0.10 m/s wheel offset, pivot input 0.25 m/s. Shared linear and steering ramps 0.50 and 0.30 m/s². |
 | Missions | `D` uses the matching forward or reverse speed. Approach at most 0.10 m/s over the last 0.15 m, tolerance 0.03 m. `T` uses the normal arc, then 0.05 ± 0.03 m/s inside 90°, tolerance 1.5°. Settle 0.25 s, relative command limit 60 s. |
-| Chassis | Wheel separation 0.175 m, encoder scale 0.01003 m/count, physical radius 0.18 m. Choose a radius that covers the complete chassis. Launch adds the clearance margin. |
+| Chassis | Wheel separation 0.175 m, encoder scale 0.01003 m/count, circular radius 0.18 m for both Nav2 costmaps. Choose a radius that covers the complete chassis. |
 | Nav2 | `G` steering gain 2.0, cruise 0.30 m/s, minimum approach 0.15 m/s over 0.80 m, lookahead 3 s bounded to 0.25–1.50 m, goal tolerance 0.25 m. |
 | Protection | Read-only reference. The [onboard controller](drive_controller.md) retains the 500 ms command lease, sensor checks, directional stops, one-sided pivots and chassis battery cutoff. Pi voltage warnings remain advisory. Mission policies stay with each plan. Explore has a separate per-run radio choice. |
 
@@ -82,11 +82,8 @@ for how the editor and both executors apply `S` to straight drives.
 
 ## Explore and the active profile
 
-Both Nav2 costmaps and Explore use the larger of the configured minimum
-and the profile's physical radius plus the body margin. UGV02 Original
-uses 23 cm (18 cm + 5 cm). Enter the physical radius only. Tight departures
-and forward paths after a backtrack cap cruise at 0.20 m/s, subject to
-the profile's forward and cruise limits. Standalone clearance
+Explore uses the running Nav2 settings for each viewpoint and for the map
+origin. Standalone clearance
 moves use the lower of the slow drive speed and the limit for the requested
 direction (0.10 m/s on the original). [Backtracking](drive_controller.md#backtracking)
 also caps reverse speed at 0.10 m/s and uses its own 3 cm position

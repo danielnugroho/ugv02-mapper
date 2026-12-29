@@ -45,15 +45,11 @@ class MissionRuntime:
         self.action = 'navigate_to_pose'
         self.reverse_speed = min(.10, c.DRIVE_SLOW_SPEED, c.SPEED_REVERSE)
         self.planned = None
-        self.bt_plan = None
         self.client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
         self.behaviors = {}
         self.explorer = None
         if self.slam['mode'] in ('new', 'continue'):
             self.explorer = FrontierObserver(node)
-            # Ordinary Explore keeps the Nav2 recovery tree. Its published
-            # plans can veto motion, never authorise a velocity or a goal.
-            self.plan_sub = node.create_subscription(Path, 'plan', self.observe_plan, 1)
             self.clearance_log = ClearanceLog()
             self.follower = ActionClient(node, FollowPath, 'follow_path')
             self.planner = ActionClient(node, ComputePathToPose, 'compute_path_to_pose')
@@ -244,10 +240,9 @@ class MissionRuntime:
         if yaw is None:
             return False
         target = self.waypoint(x, y, yaw)
-        self.bt_plan = None
-        if self.supervisor.survey and self.supervisor.survey.checked_route:
-            # A tight departure or excluded approach needs approval of the
-            # actual path. No unchecked BT replans or backups on this leg.
+        if self.supervisor.survey and self.supervisor.survey.avoid:
+            # Once there is a failed approach, approve the actual path before
+            # handing it to the controller. No unchecked BT replans or backups.
             if not self.planner.server_is_ready() or not self.follower.server_is_ready():
                 return False
             self.planned = None
@@ -255,37 +250,6 @@ class MissionRuntime:
             return self.send_goal('compute_path_to_pose', self.planner, goal)
         goal = NavigateToPose.Goal(pose=target)
         return self.send_goal('navigate_to_pose', self.client, goal)
-
-    def observe_plan(self, path):
-        s = self.supervisor
-        if s.survey and s.nav_sent and self.action == 'navigate_to_pose' and path.poses:
-            self.bt_plan = path
-
-    def check_navigation(self, now, *, settled=False):
-        """Check the measured centre and each ordinary Explore plan against SLAM."""
-        latest, pose = self.explorer.latest, self.map_pose()
-        if not pose or not latest or not 0 <= now-latest[0] < SETTINGS.map_timeout_s:
-            return 'Missing exploration map or pose'
-        view = latest[1]
-        if not view.minimum_clear(pose, pose):
-            self.record_clearance('below_minimum', now, pose, settled=settled)
-            return 'Low clearance · Position below minimum'
-        if settled or self.bt_plan is None:
-            return
-        path, self.bt_plan = self.bt_plan, None
-        if path.header.frame_id != c.FRAME_MAP or len(path.poses) > 4096:
-            return 'Invalid exploration plan'
-        deadline = time.monotonic() + .25 / PROTECTION.control_rate_hz
-        prev = pose
-        for waypoint in path.poses:
-            p = waypoint.pose.position.x, waypoint.pose.position.y
-            if (not all(map(math.isfinite, p)) or waypoint.header.frame_id not in ('', c.FRAME_MAP)
-                    or not view.minimum_clear(prev, p)):
-                self.record_clearance('plan_blocked', now, pose, target=self.supervisor.survey.target)
-                return 'Low clearance · Plan below minimum'
-            if time.monotonic() >= deadline:
-                return 'Exploration plan check timed out'
-            prev = p
 
     def retrace(self, poses):
         if self.nav_busy or not self.follower.server_is_ready():
@@ -304,65 +268,37 @@ class MissionRuntime:
         pose = self.map_pose()
         if not pose:
             return 'Missing route pose'
-        latest = self.explorer.latest
-        if not latest or not 0 <= now-latest[0] < SETTINGS.map_timeout_s:
-            return 'Missing route map'
-        view = latest[1]
         if self.action == 'follow_path':
             # A tracked chassis can cut a turn even on an approved plan.
             ahead = pose[0]+STOP_RESERVE*math.cos(pose[2]), pose[1]+STOP_RESERVE*math.sin(pose[2])
             if intersects(survey.avoid, pose, ahead):
                 self.record_clearance('route_cancel', now, pose, target=survey.target)
                 return 'Too close to excluded approach'
-            if not view.minimum_clear(pose, ahead):
-                self.record_clearance('route_cancel', now, pose, target=survey.target, result='clearance')
-                return 'Low clearance · Lost departure path'
             return
         if self.planned is None:
             return
-        if not self.explorer.current:
-            return  # stay stopped until the worker finishes the new grid
         path, self.planned = self.planned, None
         if (self.nav_busy or not self.still(now) or not self.follower.server_is_ready()
                 or path.header.frame_id != c.FRAME_MAP or not 0 < len(path.poses) <= 4096):
             return 'Invalid alternate route'
         deadline = time.monotonic() + .25 / PROTECTION.control_rate_hz
         prev = pose
-        departing = survey.tight
         for i, waypoint in enumerate(path.poses):
             p = waypoint.pose.position.x, waypoint.pose.position.y
             if (not all(map(math.isfinite, p)) or (not i and gap(p, pose) > .15)
                     or waypoint.header.frame_id not in ('', c.FRAME_MAP)):
                 return 'Invalid alternate route'
-            # Smac can snap the start behind the actual base. Anchor a
-            # sub-cell offset at the measured pose and check the replacement
-            # segment before passing that same path to the controller.
-            if (not i and departing and len(path.poses) > 1 and view.geometry
-                    and gap(p, pose) <= min(view.geometry[2], SETTINGS.path_deviation)):
-                waypoint.pose = self.waypoint(*pose).pose
-                p = pose[:2]
             if intersects(survey.avoid, prev, p):
                 self.record_clearance('route_excluded', now, pose, target=survey.target, segment=(prev, p))
                 return 'Excluded approach'
-            if (not view.minimum_clear(prev, p) or
-                    (departing and not view.line_clear(prev, p, start_allowance=SETTINGS.path_deviation))):
-                self.record_clearance('route_blocked', now, pose, target=survey.target, segment=(prev, p))
-                return 'Insufficient route clearance'
-            if departing and view.linked_cell(p):
-                departing = False
             if time.monotonic() >= deadline:
                 return 'Alternate route check timed out'
             prev = p
         if gap(prev, survey.target) > .15:
             return 'Invalid alternate route'
-        if (not view.minimum_clear(prev, survey.target) or
-                (not survey.coverage and not view.linked_cell(survey.target))):
-            self.record_clearance('route_blocked', now, pose, target=survey.target, result='destination')
-            return 'Insufficient route clearance'
         self.record_clearance('route_checked', now, pose, target=survey.target)
-        if not survey.coverage:
-            survey.detail = 'Following checked departure' if survey.tight else 'Following alternate route'
-        self.follow(path, 'Checked', 'goal_checker')
+        survey.detail = 'Following alternate route' if not survey.coverage else survey.detail
+        self.follow(path, 'FollowPath', 'goal_checker')
 
     def reposition(self, distance):
         """Short, signed motion along the current heading, never a turning G."""
@@ -484,7 +420,6 @@ class MissionRuntime:
             tried=['forward' if f else 'reverse' for f in sorted(survey.tried)],
             worker_pose=view.pose if view else None, worker_moves=view.moves if view else None,
             clearance_m=view.clearance if view else None, grid_stamp_ns=observer.stamp,
-            minimum_clearance_m=view.minimum if view else None, tight_start=survey.tight,
             grid_age_s=now-latest[0] if latest else None, current=observer.current,
             inputs={key: gate.get(key, now) for key in names}, stops=vars(gate.stops),
             input_age_s={k: now-gate.inputs[k][0] for k in names if k in gate.inputs},

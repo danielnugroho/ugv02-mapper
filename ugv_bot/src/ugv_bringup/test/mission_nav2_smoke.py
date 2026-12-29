@@ -55,15 +55,11 @@ def main():
     if '--explore-stall' in sys.argv or '--explore-stall-both' in sys.argv:
         frozen += 'R'
     exit_collision = '--explore-clear-alternate' in sys.argv
-    inside_margin = '--inside-margin' in sys.argv
     shift = '--explore-shift' in sys.argv
     recheck = '--explore-recheck' in sys.argv
     no_exit = '--explore-no-exit' in sys.argv
     lost_exit = '--explore-lost-exit' in sys.argv
     stale_map = '--explore-stale-map' in sys.argv
-    depart = '--explore-depart' in sys.argv
-    below = '--explore-below-minimum' in sys.argv
-    block_departure = '--explore-block-departure' in sys.argv
     trail = '--explore-trail' in sys.argv
     wall = '--explore-wall' in sys.argv
     blocked_trail = '--explore-block-trail' in sys.argv
@@ -135,27 +131,14 @@ def main():
     if blocked_backup:
         # A rear wall outside the LiDAR stop distance but inside the backup path.
         for i in range(22):
-            scan.ranges[i] = scan.ranges[360-i] = .23 if inside_margin else .34
+            scan.ranges[i] = scan.ranges[360-i] = .23
     processes = []
     _, nav, _ = launch_settings(HARDWARE)
     params = RewrittenYaml(source_file='config/nav2_params.yaml', param_rewrites=nav,
                            convert_types=True).perform(LaunchContext())
-    effective = yaml.safe_load(Path(params).read_bytes())
-    assert HARDWARE.robot_radius == .18
-    for key in ('global_costmap', 'local_costmap'):
-        costmap = effective[key][key]['ros__parameters']
-        assert costmap['robot_radius'] == bridge.mission.explorer.settings.minimum_clearance == .23
-        assert costmap['inflation_layer']['inflation_radius'] == .50
-        if key == 'local_costmap':
-            assert not costmap['obstacle_layer']['footprint_clearing_enabled']
-            assert costmap['obstacle_layer']['scan']['clearing']
-    assert bridge.mission.explorer.settings.travel_clearance == .30
-    controller = effective['controller_server']['ros__parameters']
+    controller = yaml.safe_load(Path(params).read_bytes())['controller_server']['ros__parameters']
     assert controller['Retrace.desired_linear_vel'] == bridge.mission.reverse_speed
     assert controller['Retrace.use_collision_detection'] and controller['Retrace.allow_reversing']
-    assert controller['Checked.use_collision_detection'] and not controller['Checked.allow_reversing']
-    assert controller['Checked.desired_linear_vel'] <= HARDWARE.desired_linear_vel
-    assert controller['Checked.lookahead_dist'] == .22
     assert controller['trail_goal.xy_goal_tolerance'] == .03
     assert controller['FollowPath']['desired_linear_vel'] == HARDWARE.desired_linear_vel
     assert not controller['FollowPath']['allow_reversing']
@@ -185,10 +168,6 @@ def main():
     if survey:
         floor.info.origin.position.x = -5.
         x = -3.9
-        if depart:
-            x = -3.8875  # 26.25 cm ahead of the mapped wall
-        if below:
-            x = -3.93  # 22 cm ahead of the mapped wall
         if trail:
             yaw = -.55
         if turn:
@@ -240,10 +219,6 @@ def main():
             if exit_sign and not goals:
                 assert moves and (x-start_x)*exit_sign >= abs(moves[-1]), (x, moves)
                 assert not bridge.mission.supervisor.survey.visited
-            if depart and not goals:
-                view = bridge.mission.explorer.latest[1]
-                assert bridge.mission.supervisor.survey.tight and view.linked_cell((gx, gy))
-                assert not view.linked_cell((x, y)) and view.minimum_clear((x, y), (x, y))
             goals.append((gx, gy))
         return navigate(gx, gy, bearing)
 
@@ -284,8 +259,7 @@ def main():
     backup_end = None
     new_paths = 0
     try:
-        # The checked legs after a retrace have a 0.20 m/s cruise ceiling.
-        while time.monotonic()-start < (85. if trail else 60.):
+        while time.monotonic()-start < 60.:
             now = time.monotonic()
             dt, last = now-last, now
             power.sample = (now, 0)
@@ -350,7 +324,6 @@ def main():
                 g.sample(k, val, now)
             stamp = sim.get_clock().now().to_msg()
             if survey and (now-last_grid > 1. or (lost_exit and v and not path_changed)
-                           or (block_departure and v and not path_changed)
                            or (blocked_trail and reverse_commands and not path_changed)):
                 last_grid = now
                 # Send a clear map with the same source time during the wait.
@@ -400,18 +373,7 @@ def main():
                     # Reveal the next frontier en route. The active goal
                     # must not be shortened, cancelled or replaced.
                     end = 64 if x < -2.9 else 88 if x < -1.7 else 160
-                    # Keep the original straight/recheck scenarios in a
-                    # pocket with no frontier to leave for until recovery.
-                    if (exit_sign or no_exit) and not goals and not (moves and abs(x-start_x) > .04):
-                        end = 160
                     floor.data = [-1 if i >= end else 0 for j in range(160) for i in range(160)]
-                    if depart or below:
-                        if block_departure and v:
-                            path_changed = True
-                        for j in range(160):
-                            floor.data[j*160+16] = 100
-                            if path_changed:
-                                floor.data[j*160+26] = 100
                     if exit_sign:
                         # A side obstacle inside the selection margin. Only
                         # one straight direction increases the separation.
@@ -438,14 +400,12 @@ def main():
             if exit_collision:
                 # The live costmap alone sees an obstacle in the first exit.
                 for beam in range(170, 191):
-                    scan.ranges[beam] = .23 if inside_margin else .32 if len(moves) < 2 else 9.
+                    scan.ranges[beam] = .23 if len(moves) < 2 else 9.
             if recovery and not explore_recovery:
                 # Clear the temporary front obstacle when backup starts,
                 # even when the only command from the behaviour server is zero.
                 blocked = x-start_x >= .18 and 'drive/behavior' not in g.last_stamp
-                # Keep the recovery test obstacle outside the padded body
-                # when the rover stops, so reversing is still possible.
-                obstacle = max(.32, .55-x)
+                obstacle = max(.21, .55-x)
                 for beam in range(170, 191):
                     scan.ranges[beam] = obstacle if blocked else 9.
             scans.publish(scan)
@@ -467,7 +427,7 @@ def main():
                 executor.spin_once(timeout_sec=.0003)
             waiting = supervisor.survey and supervisor.survey.recheck_stamp is not None
             if waiting:
-                assert (recheck or no_exit or trail or below) and not moves and len(goals) == int(trail)
+                assert (recheck or no_exit or trail) and not moves and len(goals) == int(trail)
                 assert not (g.armed or v or w or bridge.mission.nav_busy)
                 saw_wait = True
             while paths:
@@ -544,22 +504,6 @@ def main():
                         request.update(action='resume')
                 elif state == 'paused':
                     assert not g.armed and not bridge.mission.nav_busy and not v and not w, status
-                    if below:
-                        assert 'Low clearance' in status['reason'] and saw_wait and not goals and not moves
-                        assert all(not (json.loads(f)['L'] or json.loads(f)['R']) for f in frames)
-                        print('PASS 22 cm start rejected with a frontier in view')
-                        return
-                    if inside_margin and exit_collision:
-                        assert 'Low clearance' in status['reason'] and not goals and len(moves) == 2
-                        assert all(not (json.loads(f)['L'] or json.loads(f)['R']) for f in frames)
-                        print('PASS scan inside the enlarged footprint blocked both actions')
-                        return
-                    if block_departure:
-                        assert path_changed and len(goals) == 1 and not moves
-                        assert 'Low clearance' in status['reason'], status
-                        assert x-start_x < .20 and 'drive/behavior' not in seen
-                        print('PASS new map blocked the checked departure')
-                        return
                     if blocked_home:
                         assert 'Return to origin failed · Excluded approach' in status['reason'], status
                         assert reverse_commands and len(goals) in (2, 3) and goals[-1] == (0., 0.)
@@ -636,8 +580,7 @@ def main():
                         assert math.hypot(x,y) < .3 and not (v or w)
                         print('PASS curved reverse, excluded route, side frontier and return')
                         return
-                    assert not (below or no_exit or lost_exit or inside_margin or block_departure)
-                    assert not recheck or saw_wait
+                    assert not (no_exit or lost_exit) and (not recheck or saw_wait)
                     assert not (lose_link or block_front or block_rear or frozen or g.armed or v or w)
                     assert not interrupt or resumed
                     assert not drift or (shifted and new_paths)
@@ -693,11 +636,6 @@ def main():
                 takeover_x = x
                 request.update(action='manual')
             elif state == 'paused':
-                if inside_margin and blocked_backup:
-                    assert not g.armed and not bridge.mission.nav_busy and 'Nav2 aborted' in status['reason']
-                    assert all(not (json.loads(f)['L'] or json.loads(f)['R']) for f in frames)
-                    print('PASS rear scan inside the enlarged footprint prevented movement')
-                    return
                 assert returned_x is not None and not g.armed and status['step'] == 1 and not resumed, message
                 if not status['inhibit']:
                     request.update(action='resume')
@@ -712,7 +650,6 @@ def main():
             if state == 'waiting':
                 request.update(action='continue')
             if state == 'completed':
-                assert not inside_margin
                 assert not g.armed and x > goal-.3
                 if blocked_backup:
                     assert 'drive/behavior' in g.last_stamp and 'drive/behavior' not in seen, seen
@@ -759,12 +696,6 @@ def main():
                 assert names.count('route_checked') == (0 if blocked_home else 2)
         if (recheck or no_exit or shift or lost_exit) and sys.exc_info()[0] is None:
             verify_clearance_log()
-        if depart and sys.exc_info()[0] is None:
-            events = [json.loads(line) for line in (FOLDER/'events.jsonl').read_text().splitlines()]
-            assert events[0]['event'] == 'route_checked' and events[0]['tight_start']
-            assert events[0]['minimum_clearance_m'] == .23 and events[0]['clearance_m'] == .30
-            assert not moves and all(not e['dropped'] for e in events)
-            assert 'drive/nav2' in seen and 'drive/behavior' not in seen
 
 
 if __name__ == '__main__':

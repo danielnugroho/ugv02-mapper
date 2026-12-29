@@ -18,7 +18,6 @@ class Settings:
     frontier_min_length: float
     frontier_clearance: float
     frontier_min_distance: float
-    minimum_clearance: float
     travel_clearance: float
     body_margin: float
     path_deviation: float
@@ -30,16 +29,13 @@ class Settings:
     def __post_init__(self):
         for name, value in vars(self).items():
             positive(name, value)
-        if (self.travel_clearance < max(self.frontier_clearance, self.minimum_clearance)
-                or self.path_deviation >= self.travel_clearance):
+        if self.travel_clearance < self.frontier_clearance or self.path_deviation >= self.travel_clearance:
             raise ValueError('Check exploration clearance')
 
     def for_radius(self, radius):
-        """Use the physical body once. Only clear stops need the extra tracking room."""
-        minimum = max(self.minimum_clearance, round(radius + self.body_margin, 12))
-        # Avoid turning 0.23 + 0.07 into seven cells on a 5 cm grid.
-        preferred = max(self.travel_clearance, round(minimum + self.path_deviation, 12))
-        return replace(self, minimum_clearance=minimum, travel_clearance=preferred)
+        """Reserve the footprint, base tracking error and body margin once."""
+        required = radius + self.path_deviation + self.body_margin
+        return replace(self, travel_clearance=max(self.travel_clearance, required))
 
 
 SETTINGS = Settings(**BRIDGE['exploration'])
@@ -56,7 +52,6 @@ class Preview:
     pose: tuple = ()
     known: bytes = b''
     clearance: float = 0.
-    minimum: float = SETTINGS.minimum_clearance
     moves: tuple = ()  # Worker estimates for diagnostics, never motion authorisation.
 
     def grid_point(self, point):
@@ -94,20 +89,16 @@ class Preview:
             if self.line_clear(point, centre):
                 return k, centre
 
-    def minimum_clear(self, start, end):
-        """Test the actual segment, including both endpoints, at the shared radius."""
-        return self.line_clear(start, end, minimum=True)
-
-    def line_clear(self, start, end, *, start_allowance=0., minimum=False):
+    def line_clear(self, start, end, *, start_allowance=0.):
         """Check a short motion directly against the edges of non-free cells."""
-        if not self.known or (not self.reachable and not minimum):
+        if not self.known or not self.reachable:
             return False
         if self.segment_clear(start, end):
             return True  # Even the corners of every crossed cell have room.
         w, h, res = self.geometry[:3]
         x, y = self.grid_point(start)
         a, b = self.grid_point(end)
-        r = (self.minimum if minimum else self.clearance)/res
+        r = self.clearance/res
         left, right = floor(min(x, a)-r), ceil(max(x, a)+r)
         bottom, top = floor(min(y, b)-r), ceil(max(y, b)+r)
         if left < 0 or bottom < 0 or right > w or top > h:
@@ -123,7 +114,7 @@ class Preview:
                     # allowance. Never approach that cell more closely or
                     # spend the footprint and body margin.
                     gap = hypot(max(-u, 0., u-1), max(-v, 0., v-1))
-                    required = max(self.minimum/res, r-start_allowance/res, min(gap, r))
+                    required = max(r-start_allowance/res, min(gap, r))
                 if near_cell(u, v, a-x, b-y, required):
                     return False
                 index = self.known.find(0, index+1, row+right)
@@ -324,42 +315,22 @@ def detect(grid, pose, settings=SETTINGS, automatic=False):
     margin = settings.travel_clearance if automatic else settings.frontier_clearance
     radius = ceil(margin/res)
     clear = clear_cells(known, stride, radius)
-    floor_map = Preview(geometry=grid[:6], reachable=clear, known=known, clearance=margin,
-                        minimum=settings.minimum_clearance)
+    floor_map = Preview(geometry=grid[:6], reachable=clear, known=known, clearance=margin)
     seed = floor_map.linked_cell(pose, settings.path_deviation)
-    travel = clear
-    tight = None
     if not seed:
         # An unobserved patch behind the antenna can fill in from another
         # viewpoint. It still cannot be used for driving.
         blocked = any(FREE_LIMIT <= v < UNKNOWN
                       for row in range(max(0, y-radius), min(h, y+radius+1))
                       for v in data[row*w+max(0, x-radius):row*w+min(w, x+radius+1)])
-        if not automatic:
-            return Preview(edges, message='Low clearance' if blocked else 'Unmapped nearby')
-        if not blocked:
-            # Keep the mask for the moving centre check. An unseen cell
-            # outside the minimum still cannot be a departure or a goal.
-            return replace(floor_map, reachable=b'', edges=edges, message='Unmapped nearby', pose=pose)
-        tight = replace(floor_map, edges=edges, message='Low clearance', pose=pose,
-                        moves=floor_map.exits(pose, settings.path_deviation))
-        # A stopped rover can leave a tight spot on a checked plan. Do not
-        # reuse the smaller travel mask for goals, recovery or trail samples.
-        if not groups or not floor_map.minimum_clear(pose, pose):
-            return tight
-        travel = clear_cells(known, stride, ceil(settings.minimum_clearance/res))
-        departure = replace(floor_map, reachable=travel, clearance=settings.minimum_clearance)
-        seed = departure.linked_cell(pose, settings.path_deviation)
-        if not seed:
-            return tight
+        if automatic and blocked:
+            # No frontier flood is possible here. Retain the floor masks
+            # locally for checked exits only. Never advertise them as goals.
+            return replace(floor_map, edges=edges, message='Low clearance', pose=pose,
+                           moves=floor_map.exits(pose, settings.path_deviation))
+        return Preview(edges, message='Low clearance' if blocked else 'Unmapped nearby')
 
-    steps = approaches(travel, seed[0], stride)
-    if tight:
-        # Keep distances through the departure corridor, but rank only
-        # viewpoints on the original, fully clear floor.
-        for i, step in enumerate(steps):
-            if step >= 0 and not clear[i]:
-                steps[i] = -1
+    steps = approaches(clear, seed[0], stride)
     forward = cos(pose[2]), sin(pose[2])
     candidates = []
     for group in groups:
@@ -387,10 +358,7 @@ def detect(grid, pose, settings=SETTINGS, automatic=False):
                 break
     result = Preview(edges, tuple(goals))
     if automatic:
-        if tight and not goals:
-            return tight
         return replace(result, geometry=grid[:6], reachable=bytes(int(n >= 0) for n in steps),
-                       area=(w*h-data.count(UNKNOWN))*res**2, pose=pose, known=bytes(known),
-                       clearance=margin, minimum=settings.minimum_clearance,
-                       moves=tight.moves if tight else ())
+                       area=(w*h-data.count(UNKNOWN))*res**2, pose=pose,
+                       known=bytes(known), clearance=margin)
     return result

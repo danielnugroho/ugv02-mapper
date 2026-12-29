@@ -289,12 +289,6 @@ class Supervisor:
                 self.settle = now + c.SETTLE_TIME
             if now < self.settle:
                 return
-            if (self.survey and self.after in ('next', 'completed')
-                    and not self.survey.move and not self.survey.backtrack):
-                problem = self.io.check_navigation(now, settled=True)
-                if problem:
-                    self.stop('paused', problem, now)
-                    return
             if self.after in ('next','skip'):
                 if self.survey:
                     self.reset_step()
@@ -345,17 +339,12 @@ class Supervisor:
                     x, y, *bearing = self.survey.target if self.survey else self.row[1:]
                     self.nav_sent = self.io.navigate(x, y, bearing[0] if bearing else None)
             result = self.io.result if self.nav_sent else 'Nav2 goal unavailable'
-            if self.survey and not move and not trail and result in (None, 'success'):
-                reason = self.io.check_navigation(now)
-                if reason:
-                    self.stop('paused', reason, now)
-                    return
             if trail and result in (None, 'success'):
                 reason = self.survey.check_backtrack(self.io, now)
                 if reason:
                     self.stop('paused', reason, now)
                     return
-            elif self.survey and self.survey.checked_route and not move and not trail and not result:
+            elif self.survey and self.survey.avoid and not move and not trail and not result:
                 result = self.io.check_route(now)
             elif move and not result:
                 reason = self.survey.check_exit(self.io, now, self.origin)

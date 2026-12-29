@@ -18,10 +18,6 @@ HALL = ['?'*4 + '.'*33 + '?'*4]*17
 POSE = (2.05, .85, 0.)
 
 
-def departure_grid():
-    return sample(['.'*16 + '#' + '.'*47 + '?'*16]*80, .05)
-
-
 def corner_grid(mark='#', yaw=0.):
     # A single obstacle corner at (1, 1) in the grid's local coordinates.
     rows = ['.'*44]*42 + ['?'*44]*2
@@ -30,37 +26,6 @@ def corner_grid(mark='#', yaw=0.):
 
 
 class DetectionTests(unittest.TestCase):
-    def test_protected_start_never_becomes_a_preferred_stop(self):
-        for gap, usable in ((.22, False), (.2299, False), (.23, True), (.2625, True)):
-            pose = (.85+gap, 2., 0.)
-            view = detect(departure_grid(), pose, SETTINGS.for_radius(.18), True)
-            self.assertEqual(view.minimum_clear(pose, pose), usable)
-            self.assertEqual(bool(view.goals), usable)
-            self.assertIsNone(view.linked_cell(pose))
-            self.assertTrue(all(view.clear(goal) for goal in view.goals))
-            self.assertFalse(detect(departure_grid(), pose).goals)
-            if not usable:
-                self.assertFalse(view.moves)
-            self.assertEqual(view.line_clear(pose, (1.3, 2.), start_allowance=.20), usable)
-        self.assertFalse(view.minimum_clear(pose, (1.07, 2.)))
-        self.assertFalse(view.line_clear(pose, (1.10, 2.), start_allowance=.07))
-        self.assertFalse(view.straight_exit(pose, .01))
-        self.assertTrue(view.straight_exit(pose, .10))
-
-    def test_minimum_checks_unknown_interiors_and_large_bodies(self):
-        for mark in ('#', '?', '~'):
-            grid = corner_grid(mark)
-            view = detect(grid, (.2, .7, 0.), automatic=True)
-            for gap, ok in ((.2299, False), (.2301, True)):
-                x, y = .6-gap*cos(pi/4), .3+gap*sin(pi/4)
-                self.assertEqual(view.minimum_clear((x-.1, y-.1), (x+.1, y+.1)), ok)
-        limits = SETTINGS.for_radius(.26)
-        self.assertAlmostEqual(limits.minimum_clearance, .31)
-        self.assertAlmostEqual(limits.travel_clearance, .38)
-        p = (1.14, 2., 0.)
-        view = detect(departure_grid(), p, limits, True)
-        self.assertFalse(view.minimum_clear(p, p) or view.goals or view.moves)
-
     def test_clear_known_floor_in_front_of_both_boundaries_and_heading_preference(self):
         m = sample(HALL)
         p = detect(m, POSE)
@@ -128,9 +93,8 @@ class DetectionTests(unittest.TestCase):
                     self.assertEqual(view.message, 'Unmapped nearby' if mark == '?' else 'Low clearance')
 
     def test_straight_exits_restore_full_clearance_on_either_heading(self):
-        # Without a new frontier, recovery must still restore full clearance.
-        rows = ['.'*43]*41
-        rows[25] = '.'*20+'#'+'.'*22
+        rows = ['.'*42+'?']*41
+        rows[25] = '.'*20+'#'+'.'*21+'?'
         for yaw in (0., pi):
             pose = (1.025, 1., yaw)
             view = detect(sample(rows, .05), pose, automatic=True)
@@ -233,13 +197,8 @@ class DetectionTests(unittest.TestCase):
                 self.assertFalse(view.linked_cell(home, .01))
                 self.assertTrue(view.goals and detect(m, home).goals)
                 self.assertTrue(detect(m, (*point(.4, 0.), yaw), automatic=True).linked_cell(home))
-                close = (*point(0., .01), yaw)
-                updated = detect(m, close, automatic=True)
-                self.assertFalse(updated.linked_cell(close))
-                self.assertEqual(bool(updated.goals), mark != 255)
-                larger = detect(m, home, SETTINGS.for_radius(.21), automatic=True)
-                self.assertFalse(larger.linked_cell(home))
-                self.assertTrue(all(larger.clear(p) for p in larger.goals))
+                self.assertFalse(detect(m, (*point(0., .01), yaw), automatic=True).goals)
+                self.assertFalse(detect(m, home, SETTINGS.for_radius(.21), automatic=True).goals)
 
     def test_line_checks_interior_endpoints_and_map_edges(self):
         for mark in ('#', '?', '~'):
@@ -294,33 +253,6 @@ class SurveyTests(unittest.TestCase):
         self.assertIsNone(self.survey.select(self.io, 2.2))
         return self.survey.target
 
-    def test_tight_goal_requires_checked_route_and_settled_pose(self):
-        pose = (1.1125, 2., 0.)
-        view = detect(departure_grid(), pose, automatic=True)
-        self.io.explorer.latest = (2., view)
-        self.io.map_pose.return_value = pose
-        self.assertIsNone(self.survey.select(self.io, 2.1))
-        self.assertTrue(self.survey.checked_route)
-        self.assertEqual(self.survey.target, view.goals[0])
-        self.assertFalse(self.survey.move)
-        self.survey.trail.record(2.1, pose, pose, view, True)
-        self.assertFalse(self.survey.trail.samples[-1].clear)
-        self.assertEqual(self.survey.finish('Insufficient route clearance')[0], 'next')
-        self.survey.begin(2.2)
-        self.io.explorer.latest = (2.3, view)
-        self.assertIsNone(self.survey.select(self.io, 2.4))
-        self.assertTrue(self.survey.move)
-        self.assertTrue(view.linked_cell(self.survey.target))
-
-    def test_live_pose_below_minimum_overrides_clear_worker(self):
-        view = detect(departure_grid(), (1.3, 2., 0.), automatic=True)
-        self.assertTrue(view.goals)
-        self.io.map_pose.return_value = (1.07, 2., 0.)
-        self.io.explorer.latest = (2., view)
-        self.assertIsNone(self.survey.select(self.io, 2.1))
-        self.assertFalse(self.survey.target or self.survey.move)
-        self.assertEqual(self.survey.recheck_stamp, 10)
-
     def test_stale_pending_invalid_and_missing_maps_are_not_completion(self):
         for latest in (None, (.5, Preview()), (99., Preview())):
             self.io.explorer.latest = latest
@@ -333,8 +265,8 @@ class SurveyTests(unittest.TestCase):
         self.assertIsNone(self.survey.target)
 
     def shifted_corner(self):
-        rows = ['.'*43]*41
-        rows[25] = '.'*20+'#'+'.'*22
+        rows = ['.'*42+'?']*41
+        rows[25] = '.'*20+'#'+'.'*21+'?'
         view = detect(sample(rows, .05), (.925, 1., 0.), SETTINGS.for_radius(.18), True)
         self.assertEqual(view.moves, (-.10,))
         self.io.map_pose.return_value = (.945, 1., 0.)
