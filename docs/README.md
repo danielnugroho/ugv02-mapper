@@ -33,7 +33,8 @@ one part of the system.
 | [System architecture](system_documentation.md) | [Node diagram](ugv02_node_graph_v5.svg), data paths, frames, [SLAM](system_documentation.md#6-slam), Nav2 and [topics](system_documentation.md#8-ros-2-topic-reference) |
 | [Drive controller](drive_controller.md) | [Configuration](drive_controller.md#configuration-and-protection), [stop distances](drive_controller.md#stop-distances), [Explore decisions](drive_controller.md#frontier-exploration), [backtracking](drive_controller.md#backtracking), [clearance diagnostics](drive_controller.md#clearance-diagnostics), command ownership and [tests](drive_controller.md#offline-checks) |
 | [Console development](../laptop/ugv02-console/README.md) | Simulator, telemetry, timing fields, video decoding, [packaging](../laptop/ugv02-console/README.md#build-the-single-file-app) and source files |
-| [Development history](development_history.md) | Dated changes, measurements and [field results](development_history.md#2026-12-28--clearance-recovery-and-standstill) |
+| [Field results, 29 December](development_history.md#2026-12-29--chassis-power-and-navigation-field-results) | Tested build, chassis power, [navigation clearances](drive_controller.md#navigation-clearances), the 23 cm rollback and remaining uncertainties |
+| [Development history](development_history.md) | Dated changes, measurements and [earlier Explore trials](development_history.md#2026-12-28--clearance-recovery-and-standstill) |
 | [Roadmap](roadmap.md) | The shared task list, including [chassis odometry](roadmap.md#task-c--chassis-odometry), [automatic saving](roadmap.md#automatic-map-saving) and [field checks](roadmap.md#explore-validation) |
 | [Assistant instructions](../.claude/CLAUDE.md) | Maintainer workflow, deployment precautions and privacy |
 
@@ -41,7 +42,7 @@ one part of the system.
 
 - **Command timed out** in periodic bursts. Compare the [control timing log](operator_console.md#manual-control-timing)
   with the [Pi Wi-Fi scan diagnosis, fix and rollback](operations.md#pi-wi-fi-and-command-timeouts).
-- **Chassis stopped or the pose jumped.** Follow the [chassis interruption checks](operations.md#chassis-interruption).
+- **Chassis stopped or the pose jumped.** Distinguish a [suspected track stall](drive_controller.md#track-protection) from a [chassis interruption](operations.md#chassis-interruption).
 - **Video lags or scan points drift.** Check [camera timing](operator_console.md#check-camera-delay-while-parked),
   [camera server settings](operations.md#camera-server-settings) and [SLAM performance](operator_console.md#slam-performance).
 - **A saved map needs a new name or removal.** Use the [map picker](operator_console.md#rename-or-delete-a-saved-map).

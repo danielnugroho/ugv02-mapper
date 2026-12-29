@@ -86,13 +86,21 @@ suitable 5 V / 5 A USB-C supply. Monitor **Rover health** or use
 
 ### 3.2 Known power behaviours
 
-- The original chassis pack has cut out during navigation. One-sided
-  pivots and the no-Spin recovery tree reduce current demand. They cannot
-  prevent every reset. Watch the chassis and Pi power feeds separately.
-  Check [pose integrity after a chassis interruption](operations.md#chassis-interruption).
-- The Pi reports voltage warnings independently of the chassis cutoff.
-  Firmware under-voltage remains advisory in the bridge. An active
-  temperature limit or stale Pi health can inhibit driving.
+- **Chassis.** The original chassis has lost power during navigation.
+  With the stock ESP32, the Pi [limits track commands](drive_controller.md#track-protection),
+  ramps speed changes and stops both tracks on insufficient encoder
+  progress. One-sided pivots and the no-Spin tree remain in use. These
+  measures can reduce load but cannot guarantee a stop before a voltage
+  collapse. Compare the ESP32 battery reading with the continuity of
+  type-1001 packets. A power loss can interrupt feedback before the
+  bridge sees a reading below its 9.75 V cutoff. Check
+  [pose integrity after an interruption](operations.md#chassis-interruption).
+- **Pi.** Read [`get_throttled`](https://www.raspberrypi.com/documentation/computers/os.html#get_throttled)
+  separately. In the [December trials](development_history.md#2026-12-29--chassis-power-and-navigation-field-results),
+  `0x50005` indicated active undervoltage and throttling. `0x50000`
+  retained only their history since boot. Active warnings occurred even
+  with the tracks stopped. Pi undervoltage remains advisory in the bridge.
+  An active temperature limit or stale Pi health can inhibit driving.
 - Shut down the Pi before switching off the brain pack.
 
 ---

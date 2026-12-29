@@ -110,6 +110,14 @@ threshold is unmonitored, including some slow inner tracks. The check
 cannot detect spinning tracks with no chassis motion or guarantee a stop
 before an electrical shutdown. Missing feedback uses the chassis timeout.
 
+The [bridge](../ugv_bot/src/ugv_bringup/ugv_bringup/serial_bridge.py)
+checks the left track first and stops on the first qualifying side. If
+both tracks qualify on the same sample the message names the left track.
+Compare **both** counters with the commands and independent evidence of
+motion. A fresh ROS message can still contain delayed wheel feedback.
+The [29 December trial](development_history.md#2026-12-29--chassis-power-and-navigation-field-results)
+shows why the side label alone cannot diagnose a mechanical jam.
+
 **Suspected left/right track stall** commands zero on both sides. Check
 physical standstill and clear the cause before resuming. Manual drive
 requires rearming. Managed missions and Explore cancel navigation and
@@ -364,6 +372,8 @@ deadline or sensor checks. Starting and resuming always require a fresh link.
 **Low clearance at startup or between goals.** If a nearby obstacle prevents the
 detector from finding a clear starting cell, the Pi checks straight paths
 forward and back from the **current** map pose in grid steps up to 0.50 m.
+See [navigation clearances](#navigation-clearances) for the difference
+between the selection radius, the departure check and the live range stops.
 The worker's earlier estimates are recorded for comparison. A small change
 in pose can invalidate an estimate while leaving a slightly longer exit
 open. The survey chooses the shortest usable move, preferring forward for
@@ -416,8 +426,10 @@ with an empty track.
    segments in order against the latest grid with the same swept clearance
    rules as straight moves. The endpoint and another 5 cm behind it must be
    clear. Live rear range beyond the stop threshold must exceed the remaining
-   arc length plus 5 cm. A failed check stops the search. The rover cannot
-   invent an approach when first started in a tight spot.
+   arc length plus 5 cm. Even a straight 40 cm retrace therefore needs
+   **more than 45 cm of usable rear room** beyond the 15 cm rear stop
+   distance. A curve can require more. A failed check stops the search.
+   The rover cannot invent an approach when first started in a tight spot.
 2. The Pi sends the measured poses in reverse order to Nav2
    [FollowPath](https://api.nav2.org/actions/jazzy/followpath.html).
    The separate `Retrace` controller uses a 16 cm lookahead, a 3 cm goal
@@ -452,13 +464,32 @@ the exclusion. This replaces the behaviour tree's automatic replanning
 and backup retries for these legs. A forbidden route home pauses the
 run. The operator can reposition and retry from another location.
 
-**Clearance during a G goal.** The detector excludes map
-edges, obstacles, uncertain cells and unknown floor when finding connected
-viewpoints. A clipped start needs a clear link to an adjacent clear cell
-centre. Once a goal is active, ordinary Nav2 costmaps and the shared
-drive protections apply. Explore does not independently enforce a 30 cm
-corridor along the driven route or continuously verify an exit. A route
-back to the origin can become unavailable.
+### Navigation clearances
+
+UGV02 Original uses different distances for planning, selecting goals and
+recovering. Map distances refer to the rover centre (`base_link`) or the
+candidate centre position. The [directional stops](#stop-distances) use
+the live distance from each sensor.
+
+| Distance | Where it applies |
+|---|---|
+| 18 cm | Nominal circular `robot_radius` in both Nav2 costmaps, supplied by the [hardware profile](hardware_profiles.md#what-the-profile-controls). |
+| 50 cm | Nav2 [inflation radius](https://docs.nav2.org/jazzy/configuration_and_development/configuration_guide/core_servers/costmap_2d/costmap_plugins/inflation/). Costs increase near obstacles. Traversable cells can lie inside this distance. |
+| 30 cm | Explore checks connected floor for viewpoints, straight recovery destinations and clear positions recorded for later use. Automatic selection reserves at least 18 cm for the body, 5 cm of margin and 7 cm of tracking allowance. |
+| 23 cm | Lower bound at a tight departure on a checked recovery path. A cell already inside 30 cm can use up to the 7 cm allowance only if the path never moves closer to that cell. The destination must still meet 30 cm. |
+
+An ideal straight opening with each wall 30 cm from the centreline is
+60 cm wide. Explore checks connected floor and excludes the map boundary,
+occupied, uncertain and unknown cells. Grid resolution and alignment
+matter. A clipped start needs a clear link to an adjacent clear cell
+centre. There is no single doorway-width test.
+
+During an ordinary `G` goal, Nav2 plans and drives under its own collision
+checks and the shared drive protections. Explore does not enforce a
+continuous 30 cm corridor or continuously verify a way back. A route can
+bring the rover closer to a wall than the next selection allows.
+Increasing the selection radius can also remove recovery destinations.
+See the [23 cm trial and 50 cm replay](development_history.md#why-the-shared-radius-was-reverted).
 
 The defaults live in `ugv_serial_bridge.ros__parameters.exploration` in
 [rover_params.yaml](../ugv_bot/src/ugv_bringup/config/rover_params.yaml).

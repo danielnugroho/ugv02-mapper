@@ -387,12 +387,14 @@ Both modes pause for protective stops and failed returns. Resolve the cause
 and explicitly resume or retry with the original radio policy. To change it,
 abort the run and start a new one.
 
-With UGV02 Original, the Pi uses 30 cm of mapped clearance around the rover centre
-to select connected viewpoints. Until the first backtrack, Nav2 plans,
-steers, replans and recovers as for an uploaded `G`. The actual route
-can pass closer to walls.
-The ordinary drive protections remain active. The rover cannot guarantee
-a way back if an obstacle appears or the map changes.
+With UGV02 Original, Explore looks for **30 cm of mapped clearance**
+around the rover centre when selecting connected viewpoints. A centred
+rover would need about 60 cm across an ideal straight opening for that
+check. A doorway's width alone cannot tell you whether it will pass.
+Until the first backtrack, Nav2 plans and recovers as for an uploaded
+`G`. Its route can pass closer to walls. The [navigation clearances](drive_controller.md#navigation-clearances)
+and live sensor stops serve different purposes. Neither guarantees a way
+back if an obstacle appears or the map changes.
 
 At startup or between goals, **Low clearance** can trigger a straight move forward or
 backward of up to 50 cm. The Pi searches from the current pose and checks

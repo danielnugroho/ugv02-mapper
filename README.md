@@ -2,8 +2,7 @@
 
 UGV02 is a tracked rover for learning autonomous navigation and
 measuring how well a map matches the ground. It combines wheel odometry,
-an IMU and LiDAR to map indoor spaces. This is the first phase of a
-15–20 year geospatial robotics project. Outdoor RTK GNSS is a future goal.
+an IMU and LiDAR to map indoor spaces. Outdoor RTK GNSS is a future goal.
 
 The Raspberry Pi 5 runs ROS 2 Jazzy, SLAM Toolbox, Nav2 and the motor
 controller interface in Docker. The laptop console shows the camera, map

@@ -262,10 +262,11 @@ normally uses the same managed Nav2 action as a mission. With no straight
 exit it can request a [checked reverse path](drive_controller.md#backtracking)
 through `/follow_path`. Afterward the Pi checks each `/compute_path_to_pose`
 result before sending it to `/follow_path`, including the `G 0 0` return.
-Coverage and return success are
-separate results. See [selection and recovery](drive_controller.md#frontier-exploration),
+Coverage and return success are separate results. See
+[navigation clearances](drive_controller.md#navigation-clearances),
+[selection and recovery](drive_controller.md#frontier-exploration),
 [operator decisions](operator_console.md#frontier-exploration) and
-[field results](development_history.md#2026-12-28--clearance-recovery-and-standstill).
+[field results](development_history.md#2026-12-29--chassis-power-and-navigation-field-results).
 
 ## 8. ROS 2 Topic Reference
 

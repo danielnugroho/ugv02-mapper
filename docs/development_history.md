@@ -1,6 +1,6 @@
 # UGV02 Development History
 
-[Documentation index](README.md) · [Wi-Fi findings](#2026-12-26--pi-wi-fi-and-command-timeouts) · [Explore trials](#2026-12-28--clearance-recovery-and-standstill)
+[Documentation index](README.md) · [Wi-Fi findings](#2026-12-26--pi-wi-fi-and-command-timeouts) · [Explore trials](#2026-12-28--clearance-recovery-and-standstill) · [Field results](#2026-12-29--chassis-power-and-navigation-field-results)
 
 This is a chronological record. Earlier settings describe the builds tested
 at the time. For current instructions use the [operator guide](operator_console.md),
@@ -632,8 +632,8 @@ firmware and existing maps and hardware profiles.
 - Across 2,400 synthetic combinations of pose, room and attempted
   directions, all 48,000 candidate path checks agreed with `cc7c4fd`.
   The new search found 189 usable exits missed by the previous shortlist.
-  These counts describe synthetic inputs only. The [field checks](roadmap.md#explore-validation)
-  still need a physical run with the new search.
+  These counts describe synthetic inputs only. The [next trial](#2026-12-29--explore-backtracking)
+  tested the new search on the rover.
 - All 38 isolated Jazzy cases passed across the suite and reruns.
   The parallel run passed 37 cases, including all five new recovery
   and diagnostic checks. In case 32 a Nav2 lifecycle response timed out
@@ -674,3 +674,82 @@ firmware and existing maps and hardware profiles.
   curved approach cases passed, including a stop on simulated map drift.
   Case 41 required a standalone rerun after a Nav2 lifecycle response
   timed out at startup. These tests used synthetic motion only.
+
+### 2026-12-29 — Chassis power and navigation field results
+
+**Keep the restored configuration as the comparison point.** The Pi ran
+[`1eb7e33`](https://github.com/danielnugroho/ugv02-mapper/commit/1eb7e336631bb6fa221a16e708f842ed31449c79),
+whose tracked files match `a0aab8b`. It retains per-track protection
+(`cc7c4fd`), live clearance reassessment and diagnostics (`9952726`),
+and backtracking (`a0aab8b`). The earlier [pre-trial baseline](#2026-12-29--track-protection-field-trial-baseline)
+`8d0b85e` predates all three. The hardware and stock ESP32 firmware stayed
+unchanged. The rollback passed 300 offline tests and 45 isolated ROS 2
+Jazzy cases before deployment. All 49 installed files checked on the Pi
+matched the restored build.
+
+#### What happened in the field
+
+| UGV02 Original build | Runs with outbound goals | Outbound goals reached | Manual takeovers | Runs that reached home |
+|---|---:|---:|---:|---:|
+| `a0aab8b` before the radius experiment | 3 | 24/27 | 4 | 3/3 |
+| `96e98da` shared 23 cm experiment | 1 | 4/14 | 3 | 0/1, operator drove home |
+| `1eb7e33` restored, first four runs | 4 | 30/33 | 3 | 4/4 |
+| `1eb7e33` restored, final two runs | 2 | 8/8 | 0 | 2/2 |
+
+Each dispatched outbound goal counts once, including cancellations and
+retries. A takeover is a switch to Manual during an unfinished survey.
+Repeated pause messages during that switch count once. Home-only starts
+are excluded. The routes and run lengths differed, and the shared-radius
+build had just one field run. Treat the comparison as descriptive.
+
+#### Chassis brownouts and feedback
+
+In two earlier interruptions the Pi kept reporting sensors after chassis
+feedback stopped. The wheel pattern seen during those turns also occurred
+on successful runs. Neither replay showed a qualifying stall before
+feedback disappeared. Battery readings can miss a brief voltage drop.
+
+The restored build reached **38 of 41 outbound goals** and returned home
+in all six runs. We observed no chassis outage or stall stop during these
+runs. We did not measure motor current or capture fast supply transients.
+The cause of the earlier interruptions remains open, and we cannot say
+that software prevented a brownout.
+
+The [Pi supply](hardware_guide.md#32-known-power-behaviours) still showed
+intermittent undervoltage and throttling, even while parked and disarmed.
+Check active warnings separately from history flags and chassis outages.
+
+**Manual stall warnings.** The bridge reported suspected left-track
+stalls in Manual. Wheel feedback lagged changes in rear LiDAR range.
+The comparison cannot determine the physical stopping time or prove
+a jam on either side. Investigate feedback timing before changing the
+[stall thresholds](drive_controller.md#track-protection).
+
+#### Why the shared radius was reverted
+
+The experiment enlarged both Nav2 costmap radii to 23 cm and checked
+ordinary plans and travel against a 23 cm minimum. Viewpoint selection
+and recovery destinations still required 30 cm. All nine plan rejections
+paused Explore even though the current rover centre met the new minimum.
+The pause bypassed alternative selection, so retries could encounter the
+same route. A point can be farther from an occupied cell's centre than
+from its nearest corner. Equal nominal radii did not make the costmap
+and continuous path checks agree.
+
+The rollback restored the [18 cm Nav2 footprint radius and 30 cm Explore
+selection radius](drive_controller.md#navigation-clearances). On the first four
+restored runs, all six short straight moves succeeded. Replaying their
+endpoints at 50 cm rejected all six. This tests those exits only. It
+cannot predict which routes a different selection radius would have produced.
+
+All three post-rollback takeovers occurred in one run. The reverse path
+failed its swept-path check. After a Manual move the trail had been
+reset, leaving no earlier clear position to retrace.
+The third takeover followed a failed return. The retry succeeded.
+No recorded field run completed a curved retrace, so reverse tracking and
+subsequent route exclusion still need [physical validation](roadmap.md#explore-validation).
+
+The final two runs needed no takeover. New candidate viewpoints appeared
+after the first run had selected home. The next run reached two of those
+locations. A successful return establishes arrival at the origin.
+Coverage remains a separate result.
