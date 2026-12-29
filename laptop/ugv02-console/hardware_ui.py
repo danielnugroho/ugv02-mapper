@@ -280,6 +280,9 @@ class HardwarePanel(QWidget):
                 ('radio', 'Supervised radio loss'), ('nav', 'Nav2 goal timeout'),
                 ('standstill', 'Standstill threshold'), ('motor', 'Motor command limit'),
                 ('pivot_input', 'Pivot input limit'), ('battery', 'Battery empty / full'),
+                ('ratio', 'Minimum inner / outer'), ('ramp', 'Track accel / brake'),
+                ('dwell', 'Reversal dwell'), ('threshold', 'Stall command threshold'),
+                ('window', 'Stall grace / window'), ('progress', 'Minimum progress'),
                 ('video', 'Laptop video warning / stop'), ('voltage', 'Pi voltage'))):
                 h = QHBoxLayout()
                 h.addWidget(label(title,'sub'),1)
@@ -385,7 +388,12 @@ class HardwarePanel(QWidget):
                           cutoff=f'{limits.chassis_cutoff_v:g} V', rate=f'{limits.control_rate_hz:g} Hz',
                           health=f'{limits.pi_health_timeout_s:g} s', radio=f'{limits.radio_timeout_s:g} s',
                           nav=f'{limits.nav2_goal_timeout_s:g} s', standstill=f'{limits.standstill_speed:g} m/s',
-                          motor=f'±{limits.max_motor_command:g}', pivot_input=f'{limits.max_pivot_input:g} m/s',
+                          motor=f'±{limits.max_motor_command:g} m/s', pivot_input=f'{limits.max_pivot_input:g} m/s',
+                          ratio=f'{limits.min_track_ratio:.0%}',
+                          ramp=f'{limits.track_accel:g} / {limits.track_decel:g} m/s²',
+                          dwell=f'{limits.reversal_dwell_s:g} s', threshold=f'{limits.stall_min_speed:g} m/s',
+                          window=f'{limits.stall_grace_s:g} / {limits.stall_window_s:g} s',
+                          progress=f'{limits.stall_min_progress:.0%}',
                           battery=f'{limits.battery_empty_v:g} / {limits.battery_full_v:g} V')
             if not self.remote or state.get('one_sided_pivot') is True:
                 values['pivot'] = 'One side only'

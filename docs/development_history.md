@@ -535,3 +535,80 @@ no previous ROS setup).
 - The [wiring reference](wiring_reference.md) retains the installation
   verified in November (rev 2.1). The December review (rev 2.2) checked
   the IMU mounting, scanner port and network configuration.
+
+### 2026-12-29 — Track protection, offline review
+
+- Added [rolling turn limits, per-track ramps and encoder progress checks](drive_controller.md#track-protection)
+  in the Pi serial bridge. The ESP32 firmware, hardware profiles, Nav2
+  settings and command deadline are unchanged. Hardware → Protection
+  displays the startup values.
+- A simulated single zero at full commanded speed timed out with braking
+  at 0.50 m/s². At 0.65 m/s² the default profile released ownership within
+  the 500 ms deadline, including a 40 ms command delay and a simulated
+  wheel confirmation on the following tick.
+- [Shadow replay](drive_controller.md#replay-recorded-track-motion) of the
+  two interrupted Explore captures and one backup capture used UGV02
+  Original and 6,476 wheel packets. The initial 0.30 s window with 20%
+  minimum progress flagged four episodes in two goals that later succeeded.
+  A 0.35 s window with 10% minimum progress produced no alerts. Of the
+  reconstructed frames, 3,541 had at least one track at or above 0.10 m/s.
+  The independent frozen-counter checks produced 67 detections across
+  both sides, 0.501–0.601 s after reaching the command threshold.
+- Neither interruption showed a qualifying stall before feedback stopped.
+  The last modelled left/right pairs were 0.181/0.046 and 0.220/0.055 m/s.
+  The recordings contain velocity requests and historical encoder readings,
+  not the actual serial writes. Tuning and evaluation used the same
+  recordings. The results establish neither cause nor brownout prevention.
+  Field validation of turn clearance, braking, false stops and electrical
+  behaviour remains outstanding. No rover deployment or motion test.
+
+### 2026-12-29 — Isolated Jazzy integration
+
+- Added the [rootless Podman runner](../ugv_bot/jazzy_checks.py) for the
+  [Jazzy checks](drive_controller.md#managed-mission-tests). The workstation
+  build used Nav2 1.3.14 and SLAM Toolbox 2.8.5. Each case ran in a fresh
+  container with network disabled and no rover devices.
+- An early run sent a goal while the navigator was still activating.
+  The test now checks its lifecycle state. A SLAM run finished its checks
+  but hung while shutting down the filter. The test now requests an
+  interrupt and bounds the shutdown wait. A rear-obstacle case hit Nav2
+  acknowledgement timeouts under load and passed in isolation.
+- All 27 existing cases and two new stall cases passed from a single build
+  with three concurrent containers. The new tests passed type-1001
+  feedback through the real serial reader using an in-memory UART.
+  With the right encoder frozen and the left advancing, both supervised
+  and disconnected independent Explore identified the right track,
+  stopped both outputs and cancelled navigation. The 277 offline tests
+  and the three recorded telemetry replays passed again.
+- The parallel run logged occasional controller timing warnings during
+  recovery and one planner acknowledgement timeout on the return turn.
+  That turn completed and passed again alone without the timeout.
+  The checks did not measure physical stall current or brownout timing.
+  No rover deployment, firmware change or live drive took place.
+
+### 2026-12-29 — Left and simultaneous track stalls
+
+- Added [Jazzy cases 30–33](../ugv_bot/jazzy_checks.py) for a frozen left
+  encoder and for both encoders frozen. The simulator kept sending fresh
+  telemetry. In Independent Explore it closed the operator socket when
+  the bridge commanded motion, even when both tracks stayed still.
+- All eight targeted checks passed from one build. In supervised and
+  disconnected Independent Explore, each single stall identified the
+  correct track. Both simultaneous stalls reported the left track.
+  The bridge stops on the first qualifying side and checks the left
+  encoder first. All six stall cases held both motor commands at zero
+  after the stop and paused without a backup or another goal. Both
+  normal Explore runs returned to origin. No deployment took place.
+
+### 2026-12-29 — Track protection field trial baseline
+
+Before the trial, GitHub `main`, the workstation and the idle Pi all
+pointed to [`8d0b85e930f68041a46fb7d464f5f8fd330ff1bb`](https://github.com/danielnugroho/ugv02-mapper/commit/8d0b85e930f68041a46fb7d464f5f8fd330ff1bb).
+This is the tested Explore baseline with the chassis brownouts still
+unresolved. It includes the documentation update after `d53b0d1`.
+
+If the trial is rolled back, revert the trial changes on the workstation,
+verify the resulting code against that commit and follow the
+[rover update procedure](operations.md#7-updating-the-rover-software)
+to restore the matching console and Pi package. Keep the stock ESP32
+firmware and existing maps and hardware profiles.

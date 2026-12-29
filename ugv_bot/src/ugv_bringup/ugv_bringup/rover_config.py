@@ -87,6 +87,14 @@ class Protection:
     standstill_speed: float
     max_pivot_input: float
     max_motor_command: float
+    min_track_ratio: float
+    track_accel: float
+    track_decel: float
+    reversal_dwell_s: float
+    stall_min_speed: float
+    stall_grace_s: float
+    stall_window_s: float
+    stall_min_progress: float
     chassis_cutoff_v: float
     battery_empty_v: float
     battery_full_v: float
@@ -107,8 +115,14 @@ class Protection:
             positive(name, value)
         if not self.battery_empty_v <= self.chassis_cutoff_v < self.battery_full_v:
             raise ValueError('Chassis cutoff must be within the battery voltage range')
-        if self.max_motor_command > 1:
-            raise ValueError('max_motor_command cannot exceed 1')
+        if not self.standstill_speed < self.stall_min_speed <= self.max_motor_command <= .5:
+            raise ValueError('Require standstill_speed < stall_min_speed <= max_motor_command <= 0.5')
+        if self.min_track_ratio >= 1 or self.stall_min_progress >= 1:
+            raise ValueError('Track and stall ratios must be below one')
+        if self.stall_window_s * self.control_rate_hz < 2:
+            raise ValueError('Stall window must span at least two control periods')
+        if self.track_decel < self.track_accel:
+            raise ValueError('Track braking must be at least as fast as acceleration')
         if self.max_pivot_input > FIELDS['speed_pivot'][-1]:
             raise ValueError('max_pivot_input exceeds the protected pivot range')
         if self.sonar_margin >= self.sonar_max_range:

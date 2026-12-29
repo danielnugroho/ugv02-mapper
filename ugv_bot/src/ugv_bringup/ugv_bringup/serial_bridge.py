@@ -37,8 +37,8 @@ VELOCITY RATE LIMITER:
 All cmd_vel commands are rate-limited before reaching the motors. Instead
 of jumping instantly from 0 to target speed, the velocity ramps at a
 bounded rate (ACCEL_LIMIT_LINEAR / ACCEL_LIMIT_ANGULAR from constants.py).
-This reduces motor current spikes, improves SLAM scan matching, and
-prevents wheel slip. Only a protective stop bypasses the normal ramp.
+A second ramp bounds the final track speeds in track_protection.py.
+A protective stop bypasses normal braking.
 Both ROS and the console use the same safety checks and motor writer.
 
 Author: Daniel Nugroho
@@ -67,6 +67,7 @@ import time
 # DEFAULT_DIST_SCALE was previously a local constant at line 56.
 # Topic and frame constants prevent typo-induced silent failures.
 from ugv_bringup.drive_policy import Gate
+from ugv_bringup.track_protection import TrackDrive, TrackProgress
 from ugv_bringup.rover_config import BRIDGE, PROTECTION, declare_fixed
 from ugv_bringup.pi_health import PowerMonitor
 from ugv_bringup.profile_store import publish_running, SNAPSHOT
@@ -82,11 +83,7 @@ from ugv_bringup.utils.constants import (
     TOPIC_ODOM_FILTERED,            # '/odometry/filtered'
     FRAME_ODOM,                     # 'odom'
     FRAME_BASE_LINK,                # 'base_link'
-    ACCEL_LIMIT_LINEAR,
-    ACCEL_LIMIT_ANGULAR,
 )
-
-PIVOT_LINEAR_THRESHOLD = 0.05  # m/s
 
 
 def message_age(info):
@@ -238,16 +235,9 @@ class UGVSerialBridge(Node):
         # Timestamp of last EKF message (to detect stale data)
         self.ekf_last_time = time.time()
 
-        # --- VELOCITY RATE LIMITER STATE ---
-        # These track the ACTUAL velocity being sent to the motors after
-        # rate limiting. They ramp toward the target velocities at a rate
-        # bounded by ACCEL_LIMIT_LINEAR and ACCEL_LIMIT_ANGULAR.
-        #
-        # This is applied universally to ALL cmd_vel sources (teleop,
-        # mission_executor, Nav2, etc.) because it lives in serial_bridge,
-        # the single chokepoint before the ESP32.
-        self.ramped_linear = 0.0    # Current ramped linear velocity (m/s)
-        self.ramped_angular = 0.0   # Current per-side steering offset (m/s)
+        self.tracks = TrackDrive(constants.HARDWARE, PROTECTION)
+        self.progress = (TrackProgress(PROTECTION), TrackProgress(PROTECTION))
+        self.ramped_linear = self.ramped_angular = 0.
 
         # --- TIMER ---
         # 20Hz Control Loop (Reads serial + Publishes TF + Writes serial)
@@ -338,25 +328,39 @@ class UGVSerialBridge(Node):
         except json.JSONDecodeError:
             return
 
-        if data.get('T') == 1001:
-            now = time.monotonic()
-            try:
-                volts, left, right = (float(data[k]) for k in ('v', 'L', 'R'))
-                if not all(math.isfinite(x) for x in (volts, left, right)):
-                    raise ValueError
-                if 'odl' not in data or 'odr' not in data:
-                    raise ValueError
-            except (KeyError, TypeError, ValueError, OverflowError):
-                self.gate.sample('chassis', None, now)
-                self.gate.sample('moving', None, now)
-                return
-            self.gate.sample('chassis', volts / 100. if volts > 100 else volts, now)
-            self.gate.sample('moving', max(abs(left), abs(right)) >= PROTECTION.standstill_speed, now)
+        if not isinstance(data, dict) or data.get('T') != 1001:
+            return
+        now = time.monotonic()
+        try:
+            fields = [data[k] for k in ('v', 'L', 'R', 'odl', 'odr')]
+            if not all(type(x) in (float, int) and math.isfinite(x) for x in fields):
+                raise ValueError
+            volts, left, right, odl, odr = fields
+            curr_odl, curr_odr = odl * self.dist_scale, odr * self.dist_scale
+        except (KeyError, ValueError, OverflowError):
+            self.gate.sample('chassis', None, now)
+            self.gate.sample('moving', None, now)
+            return
 
-        # Extract Odom (Accumulated Distance)
-        # Note: We apply the dist_scale here.
-        curr_odl = float(data.get('odl', 0)) * self.dist_scale
-        curr_odr = float(data.get('odr', 0)) * self.dist_scale
+        g = self.gate
+        # Check expiry before a late packet can refresh a lost chassis.
+        g.check(now)
+        g.sample('chassis', volts / 100. if volts > 100 else volts, now)
+        g.sample('moving', max(abs(left), abs(right)) >= PROTECTION.standstill_speed, now)
+        if g.armed and not g.paused:
+            for side, monitor, distance in zip(('left', 'right'), self.progress, (curr_odl, curr_odr)):
+                if monitor.stalled(now, distance):
+                    reason = f'Suspected {side} track stall'
+                    if g.manual:
+                        g.lock(reason)  # Require a new arm, not an idle heartbeat.
+                    else:
+                        g.pause(reason, now)
+                        if self.mission is None:
+                            # Unmanaged publishers can send zeros and retry on
+                            # their own. Keep this bridge stopped until restart.
+                            g.stall_fault = reason
+                    self.stop_wheels()
+                    break
 
         # Calculate DT
         current_time = self.get_clock().now()
@@ -515,6 +519,7 @@ class UGVSerialBridge(Node):
 
     def stop_wheels(self):
         self.target_linear = self.target_angular = 0.
+        self.tracks.brake(time.monotonic())
         self.ramped_linear = self.ramped_angular = 0.
 
     def send_motor_command(self):
@@ -563,148 +568,39 @@ class UGVSerialBridge(Node):
             if self.mission:
                 self.mission.close()
 
+    def _correction(self, linear, angular):
+        if abs(linear) >= self.heading_min_speed and abs(angular) < BRIDGE['heading_angular_deadband']:
+            return self.compute_heading_correction(angular)
+        return 0.
+
     def _write_target(self):
-        # Final direction check, before the original rate limiter and mixer.
-        lin = self.target_linear
-        ang = self.target_angular
-
-        if not self.front_clear and lin > 0: 
-            lin = 0.0
-        if not self.rear_clear and lin < 0: 
-            lin = 0.0
-        if lin == 0.0 and (not self.front_clear or not self.rear_clear): 
-            ang = 0.0
-
-        # =====================================================================
-        # STEP 2: VELOCITY RATE LIMITER (Acceleration/Deceleration Ramps)
-        # =====================================================================
-        # Instead of jumping instantly to the target velocity, we limit how
-        # fast the velocity can change per control cycle (20 Hz = 0.05s).
-        #
-        # This is a simple linear ramp:
-        #   max_step = max_acceleration * dt
-        #   if target > current: current += min(target - current, max_step)
-        #   if target < current: current -= min(current - target, max_step)
-        #
-        # The gate clears both ramps on a protective stop. Normal key
-        # transitions and deliberate release keep the calibrated ramps.
-        # Use one configured timer period to avoid scheduling jitter.
-        dt = constants.CONTROL_PERIOD
-
-        # --- Linear velocity ramp ---
-        max_linear_step = ACCEL_LIMIT_LINEAR * dt
-        linear_diff = lin - self.ramped_linear
-        if abs(linear_diff) <= max_linear_step:
-            # Close enough to target -- snap to it (avoids asymptotic creep)
-            self.ramped_linear = lin
-        elif linear_diff > 0:
-            # Accelerating (or decelerating less negative)
-            self.ramped_linear += max_linear_step
-        else:
-            # Decelerating (or accelerating more negative)
-            self.ramped_linear -= max_linear_step
-
-        # --- Angular velocity ramp ---
-        max_angular_step = ACCEL_LIMIT_ANGULAR * dt
-        angular_diff = ang - self.ramped_angular
-        if abs(angular_diff) <= max_angular_step:
-            self.ramped_angular = ang
-        elif angular_diff > 0:
-            self.ramped_angular += max_angular_step
-        else:
-            self.ramped_angular -= max_angular_step
-
-        # Use ramped values from here on
-        lin = self.ramped_linear
-        ang = self.ramped_angular
-
-        # =====================================================================
-        # STEP 3: HEADING CORRECTION
-        # =====================================================================
-        # Only apply when the rover is actually moving
-        # (no point correcting heading while stationary -- just noise)
-
-        if abs(lin) >= self.heading_min_speed and abs(ang) < BRIDGE['heading_angular_deadband']:
-            correction = self.compute_heading_correction(ang)
-            ang += correction
-
-        # =====================================================================
-        # STEP 3.5: BROWNOUT PROTECTION (ONE-SIDED PIVOT)
-        # =====================================================================
-        # The UGV02's 3S 18650 chassis battery CANNOT supply enough current
-        # for full pivot turns (both wheels opposing). This was empirically
-        # confirmed — full pivot at ±0.3 or ±0.4 browns out the ESP32
-        # every time, regardless of battery state of charge.
-        #
-        # STRATEGY: Never let the inner wheel reverse direction.
-        #
-        # Case 1 & 2: Moving forward or backward with excessive angular.
-        #   Clamp angular so inner wheel speed = 0 (not negative).
-        #   The rover turns as sharply as it safely can while driving.
-        #
-        # Case 3: Near-stationary with angular command (pivot request).
-        #   Convert to ONE-SIDED PIVOT: inner wheel stationary, outer
-        #   wheel drives forward. This achieves in-place-ish rotation
-        #   with only ONE motor loaded — same current as normal driving.
-        #
-        #   The math: set lin = abs(ang), then differential mixing gives:
-        #     Turn left  (ang > 0): L = ang - ang = 0, R = ang + ang = 2*ang
-        #     Turn right (ang < 0): L = |ang| - ang = 2*|ang|, R = |ang| + ang = 0
-        #
-        #   The nominal centre of rotation is at the stationary wheel.
-        #
-        # This lives in serial_bridge because it's the single chokepoint
-        # before the motors. Every cmd_vel source (Nav2, teleop, mission
-        # executor) passes through here, so brownout protection is universal.
-
-        # Case 1: Forward with excessive angular — clamp ang to lin
-        if lin > 0 and abs(ang) > lin:
-            ang = math.copysign(lin, ang)
-
-        # Case 2: Reverse with excessive angular — same rule
-        elif lin < 0 and abs(ang) > abs(lin):
-            ang = math.copysign(abs(lin), ang)
-
-        # Case 3: Near-stationary pivot request — one-sided pivot
-        elif abs(lin) < PIVOT_LINEAR_THRESHOLD and abs(ang) > 0.01:
-            # Cap pivot speed to prevent excessive outer wheel speed
-            # The outer wheel command is twice the capped input.
-            cap = PROTECTION.max_pivot_input
-            ang = max(-cap, min(cap, ang))
-
-            # Inner wheel zeroes out, outer wheel drives forward
-            lin = abs(ang)
-
-            # Keep rate limiter in sync
-            self.ramped_linear = lin
-            self.ramped_angular = ang
-
-        # =====================================================================
-        # A rate-limited reversal can create a pivot even when neither
-        # requested direction was a pivot. Check the mixed direction too.
-        if ang and abs(ang) >= abs(lin) and not (self.front_clear and self.rear_clear):
-            reason = 'Front blocked' if not self.front_clear else 'Rear blocked'
-            if self.gate.manual:
-                self.gate.lock(reason)
+        now = time.monotonic()
+        g = self.gate
+        moving = g.inputs.get('moving') if g.get('moving', now) is not None else None
+        left, right = self.tracks.step(now, self.target_linear, self.target_angular,
+                                       moving, self._correction)
+        # Check the actual direction, including a previous ramp or pivot.
+        # A one-sided pivot needs both clearances even while coming to rest.
+        pivot = (left == 0.) != (right == 0.)
+        front = (pivot or left > 0 or right > 0) and not self.front_clear
+        rear = (pivot or left < 0 or right < 0) and not self.rear_clear
+        if front or rear:
+            reason = 'Front blocked' if front else 'Rear blocked'
+            if g.manual:
+                g.lock(reason)
             else:
-                self.gate.pause(reason, time.monotonic())
+                g.pause(reason, now)
             self.stop_wheels()
-            lin = ang = 0.
+            left = right = 0.
 
-        # STEP 4: DIFFERENTIAL DRIVE MIXING
-        # =====================================================================
-        left_speed = lin - ang
-        right_speed = lin + ang
-        
-        limit = PROTECTION.max_motor_command
-        left_speed = max(min(left_speed, limit), -limit)
-        right_speed = max(min(right_speed, limit), -limit)
-
-        cmd = {'T': 1, 'L': round(left_speed, 3), 'R': round(right_speed, 3)}
-        
+        self.ramped_linear = (left + right) / 2
+        self.ramped_angular = (right - left) / 2
+        cmd = {'T': 1, 'L': left, 'R': right}
         try:
-            cmd_str = json.dumps(cmd) + '\n'
-            self.ser.write(cmd_str.encode('utf-8'))
+            self.ser.write((json.dumps(cmd) + '\n').encode('utf-8'))
+            written = time.monotonic()
+            for monitor, speed in zip(self.progress, (left, right)):
+                monitor.command(written, speed)
         except (OSError, serial.SerialException) as exc:
             self.stop_wheels()
             self.gate.pause('Motor link error', time.monotonic())

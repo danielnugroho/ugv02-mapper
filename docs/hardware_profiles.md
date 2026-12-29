@@ -71,6 +71,10 @@ obstacle protection and the robot description.
 | Nav2 | `G` steering gain 2.0, cruise 0.30 m/s, minimum approach 0.15 m/s over 0.80 m, lookahead 3 s bounded to 0.25–1.50 m, goal tolerance 0.25 m. |
 | Protection | Read-only reference. The [onboard controller](drive_controller.md) retains the 500 ms command lease, sensor checks, directional stops, one-sided pivots and chassis battery cutoff. Pi voltage warnings remain advisory. Mission policies stay with each plan. Explore has a separate per-run radio choice. |
 
+Profile speeds are requests. [Track protection](drive_controller.md#track-protection)
+limits the final output to 0.25 m/s per side by default. Nominal profile
+previews do not model these limits or predict stalls.
+
 The bridge treats the manual and `T` steering input as a wheel speed offset.
 For `G` it first converts yaw rate using wheel separation and steering gain.
 See [mission speed ceilings](mission_executor_reference.md#command-reference)

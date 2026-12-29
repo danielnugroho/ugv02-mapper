@@ -36,14 +36,16 @@ Newline-terminated JSON over UART at 115200 baud.
 
 | Direction | Message | Meaning |
 |---|---|---|
-| Pi → ESP32 | `{"T":1,"L":<l>,"R":<r>}` | Left/right wheel speed command, each clamped to ±1.0 |
+| Pi → ESP32 | `{"T":1,"L":<l>,"R":<r>}` | Left/right wheel speed command, limited to ±0.25 m/s per track by default |
 | ESP32 → Pi | `{"T":1001,"L":..,"R":..,"ax":..,"ay":..,"az":..,"gx":..,"gy":..,"gz":..,"mx":..,"my":..,"mz":..,"odl":..,"odr":..,"v":..}` | Feedback: wheel speeds, chassis IMU (accel/gyro/mag raw), cumulative odometry left/right (× `dist_scale` → m), battery voltage in centivolts (`1232` = 12.32 V) |
 
 The bridge mixes wheel speeds after protection checks and ramping.
 For manual arcs the steering value is a speed offset. For Nav2 controller
 commands it [converts yaw rate](drive_controller.md#steering-on-a-nav2-goal)
 to an offset using half the wheel separation and steering gain. A pure
-rotation request becomes a one-sided pivot. A chassis reset can still
+rotation request becomes a one-sided pivot. [Track protection](drive_controller.md#track-protection)
+limits rolling turns and acceleration and monitors encoder progress.
+A chassis reset can still
 invalidate wheel odometry. See [Task C](roadmap.md#task-c--chassis-odometry).
 
 ### 2.2 Pi host
@@ -89,7 +91,7 @@ container leaves ROS idle until the launcher starts or joins a session.
 
 | Component | Responsibility |
 |---|---|
-| `serial_bridge.py`, `drive_policy.py`, `manual_input.py` | Serial feedback, validation, arbitration, motor ramp and output |
+| `serial_bridge.py`, `track_protection.py`, `drive_policy.py`, `manual_input.py` | Serial feedback, validation, arbitration, motor ramp and output |
 | `mission_relay.py`, `mission_transport.py` | Installed SSH relay and local control protocol 4 |
 | `mission_supervisor.py`, `mission_runtime.py`, `mission_motion.py` | Onboard run state, action clients, motion and recovery |
 | `frontier_observer.py`, `frontiers.py`, `exploration.py` | Fresh grid processing, ranked viewpoints, clearance moves and coverage outcome |

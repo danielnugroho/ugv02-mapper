@@ -210,7 +210,8 @@ class LocalControls(unittest.TestCase):
         from rover_config import PROTECTION
         w = self.w
         data = dict(sonar=.24, lidar_front=.18, lidar_rear=.40)
-        limits = dict(vars(PROTECTION), command_timeout_s=.35, control_rate_hz=15., chassis_cutoff_v=10.1)
+        limits = dict(vars(PROTECTION), command_timeout_s=.35, control_rate_hz=15., chassis_cutoff_v=10.1,
+                      min_track_ratio=.35, stall_window_s=.42, stall_min_progress=.15)
         state = dict(stop_distances=data, protection=limits, one_sided_pivot=True)
         w.live.accept('ros', dict(sent=time.time(), drive_state=state,
                                   front=.20, rear=.20, left=1., right=1.,
@@ -227,6 +228,9 @@ class LocalControls(unittest.TestCase):
         self.assertEqual(h.limits['command'].text(), '350 ms')
         self.assertEqual(h.limits['rate'].text(), '15 Hz')
         self.assertEqual(h.limits['pivot'].text(), 'One side only')
+        self.assertEqual(h.limits['ratio'].text(), '35%')
+        self.assertEqual(h.limits['window'].text(), '0.15 / 0.42 s')
+        self.assertEqual(h.limits['progress'].text(), '15%')
         w.live.values['drive_state'] = (time.monotonic()-2, state)
         h.sync()
         self.assertEqual(h.limits['sonar'].text(), '—')

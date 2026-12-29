@@ -62,15 +62,13 @@ seconds. These settings apply across hardware profiles.
 | `radio_timeout_s`, `nav2_goal_timeout_s` | 1, 120 | Supervised mission link and individual Nav2 goal deadlines |
 | `chassis_cutoff_v` | 9.75 V | Chassis undervoltage inhibit |
 | `battery_empty_v`, `battery_full_v` | 9.0, 12.6 V | Endpoints of the displayed battery estimate |
-| `max_pivot_input`, `max_motor_command` | 0.40, 1.0 | Pivot input cap and absolute per-wheel command limit |
-
-**One-sided pivoting remains mandatory.** The existing mixer holds the
-inside wheels stationary during a normal pivot to limit current draw.
-The pivot input cap can be reduced from 0.40. There is no option to
-enable full counter-rotation. In an offline replay of the original ramps,
-some transitions produced brief opposing wheel commands at magnitudes
-0.005 to 0.010, within the mixer's existing deadband. The replay cannot
-establish whether the wheels move at those values.
+| `max_pivot_input`, `max_motor_command` | 0.40, 0.25 m/s | Pivot input cap and final speed limit on **each** track |
+| `min_track_ratio` | 0.25 | Minimum inner/outer speed ratio for rolling turn targets |
+| `track_accel`, `track_decel` | 0.30, 0.65 m/s² | Maximum track acceleration and normal braking |
+| `reversal_dwell_s` | 0.10 | Required span of stopped readings after zero before reversing |
+| `stall_min_speed` | 0.10 m/s | Minimum absolute written speed to monitor a track |
+| `stall_grace_s`, `stall_window_s` | 0.15, 0.35 | Startup allowance after crossing the threshold and subsequent rolling observation window |
+| `stall_min_progress` | 0.10 | Minimum signed fraction of expected travel |
 
 The Pi reports `protection` and `stop_distances` on `/safety/drive_state`.
 Check **Hardware → Protection** with the drive locked after a change.
@@ -84,6 +82,41 @@ tools have their own sections. The terminal dashboard uses `ugv_dashboard`
 for warnings and the UPS bus and address. The laptop supplies its local
 copy of those two I²C settings to the read-only host monitor. Keep the
 workstation and Pi checkouts in sync if the UPS wiring changes.
+
+### Track protection
+
+[TrackDrive](../ugv_bot/src/ugv_bringup/ugv_bringup/track_protection.py)
+uses the profile ramps, then limits steering for forward and reverse
+arcs. With the defaults, an outer track target of 0.20 m/s requires at
+least 0.05 m/s on the inner side. This widens tight turns. Check corner
+clearance and path following on a supervised run before relying on Nav2.
+Explicit rotation still uses a one-sided pivot with both directions clear.
+The outer track requests twice the pivot input, subject to the final
+track limit. No command drives the tracks in opposite directions.
+
+The bridge scales both targets together to preserve curvature and limits
+the change of each track after mixing. The slower transition governs the
+pair. A pivot can take several ticks to enter or leave. Reversal first
+brakes both tracks to zero, then waits for fresh standstill feedback.
+Normal release uses `track_decel`. A protective stop bypasses both ramps.
+
+For each track the bridge integrates the **written**, rounded speed over
+time and compares it with signed travel from valid type-1001 encoder
+counters. A below-threshold command or direction change resets that side.
+From the first qualifying command, a new stall needs at least the grace
+period plus one window (0.50 s by default), plus sampling delay. A stall
+during sustained travel uses the rolling window. A track below the
+threshold is unmonitored, including some slow inner tracks. The check
+cannot detect spinning tracks with no chassis motion or guarantee a stop
+before an electrical shutdown. Missing feedback uses the chassis timeout.
+
+**Suspected left/right track stall** commands zero on both sides. Check
+physical standstill and clear the cause before resuming. Manual drive
+requires rearming. Managed missions and Explore cancel navigation and
+pause for operator action even with a skip policy. Standalone ROS latches
+the fault until the bridge restarts because a publisher can send zero and
+retry automatically. Cancel all goals and stop publishers first. For
+interrupted feedback follow the [chassis checks](operations.md#chassis-interruption).
 
 ## What the Pi checks
 
@@ -119,9 +152,8 @@ workstation and Pi checkouts in sync if the UPS wiring changes.
   a result older than two seconds still inhibits motion. Historical flags
   alone have no effect on driving.
 - **Motor output.** The bridge checks permission at 20 Hz. Normal release
-  uses the calibrated ramps. A protective stop clears the target and ramps
-  immediately on the next motor write. The serial bridge retains the
-  existing wheel mixing, heading settings and one-sided pivots.
+  uses the [track braking limit](#track-protection). A protective stop
+  clears the target and ramps immediately on the next motor write.
 
 These are software checks. A stalled Pi, broken UART or motor controller
 fault can prevent a stop. Physical stopping distance and the stock ESP32's
@@ -380,8 +412,9 @@ active. The bridge checks both server identities and publisher counts.
    of travel while braking and checks the new direction before moving.
 2. The bridge discards early requests from the other server, including a
    zero from a backup that Nav2 could not perform. Fresh requests can keep
-   the **zero target** alive during ramp-down. At 0.30 m/s and 0.50 m/s²
-   the ramp alone can take 600 ms. The 500 ms command deadline still applies.
+   the **zero target** alive during ramp-down. At 0.25 m/s and 0.65 m/s²
+   normal braking takes about eight 20 Hz ticks. Leave time for feedback
+   when tuning. The 500 ms command deadline still applies.
 3. Once the output reaches zero, the bridge waits for fresh wheel feedback
    confirming standstill. Only a new command published after that stop can
    move the rover. If a wheel reports motion again before the next
@@ -423,6 +456,27 @@ python3 -B -m unittest laptop/test_ugvsession.py
 (cd laptop/ugv02-console && QT_QPA_PLATFORM=offscreen python3 -B -m unittest -v)
 ```
 
+### Replay recorded track motion
+
+From `ugv_bot/src/ugv_bringup`, pass one or more local observer captures.
+Use `--profile path/to/export.yaml` for a known profile. The default is
+UGV02 Original. Keep the captures outside Git.
+
+```bash
+PYTHONPATH=. python3 -B test/replay_tracks.py ../../../log/*/*/*.jsonl.gz
+```
+
+The [replay](../ugv_bot/src/ugv_bringup/test/replay_tracks.py) estimates
+one motor tick per wheel packet from `nav2` and `behavior` requests.
+It checks the speed, acceleration, direction and rolling targets and
+reports low-progress episodes without stopping the replay. A separate
+pass through the same monitors freezes each side's encoder at threshold.
+The recordings lack the UART writes and manual commands. This cannot
+reproduce actual command arbitration, electrical load, the response to
+different commands or the cause of a chassis outage.
+
+### Stationary checks
+
 For a stationary installation check, start a locked manual session, verify
 one `/ugv_serial_bridge` node, one publisher for each combined clearance
 flag, live ranges and zero wheel speeds. Follow the
@@ -436,41 +490,40 @@ From `ugv_bot/src/ugv_bringup` run
 for the drive, map storage, mission and hardware profile tests.
 The workstation console tests include the live strip with a mock connection.
 
-The additional Jazzy checks run **only inside a disposable container
-with networking disabled and no rover devices**. Place this package under
-`/root/ros2_ws/src/ugv_bringup` in that container, build it and source its
-install setup. From the package source directory run these commands.
+For ROS 2 Jazzy use the workstation's **rootless Podman** from the
+repository root. Run the preparation step once to build the local
+`localhost/ugv02-jazzy-tests:1` image with the Jazzy desktop, Nav2, SLAM
+Toolbox and pyserial. Only this step downloads dependencies. It uses an
+empty build context and leaves the workstation's `ugv-dev` box alone.
 
 ```bash
-export UGV_ISOLATED_TEST=1 ROS_DOMAIN_ID=89 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
-python3 -B test/map_ros_smoke.py
-python3 -B test/map_ros_smoke.py --antenna
-python3 -B test/mission_ros_smoke.py
-python3 -B test/mission_nav2_smoke.py --handover
-python3 -B test/mission_nav2_smoke.py --recovery
-python3 -B test/mission_nav2_smoke.py --blocked-backup
-python3 -B test/mission_nav2_smoke.py
-python3 -B test/mission_nav2_smoke.py --explore
-python3 -B test/mission_nav2_smoke.py --explore-incomplete
-python3 -B test/mission_nav2_smoke.py --explore-turn
-python3 -B test/mission_nav2_smoke.py --explore-return
-python3 -B test/mission_nav2_smoke.py --explore-replan
-python3 -B test/mission_nav2_smoke.py --explore-corridor
-python3 -B test/mission_nav2_smoke.py --explore-clear-front
-python3 -B test/mission_nav2_smoke.py --explore-clear-rear --explore-independent
-python3 -B test/mission_nav2_smoke.py --explore-clear-alternate
-python3 -B test/mission_nav2_smoke.py --explore-clear-rear --explore-independent --explore-rear
-python3 -B test/mission_nav2_smoke.py --explore-recovery
-python3 -B test/mission_nav2_smoke.py --explore-front
-python3 -B test/mission_nav2_smoke.py --explore-rear
-python3 -B test/mission_nav2_smoke.py --explore-link
-python3 -B test/mission_nav2_smoke.py --explore-independent
-python3 -B test/mission_nav2_smoke.py --explore-independent --explore-incomplete
-python3 -B test/mission_nav2_smoke.py --explore-independent --explore-front
-python3 -B test/mission_nav2_smoke.py --explore-independent --explore-rear
-python3 -B test/mission_nav2_smoke.py --explore-independent --explore-recovery
-python3 -B test/mission_nav2_smoke.py --explore-takeover
+python3 -B ugv_bot/jazzy_checks.py --prepare
+python3 -B ugv_bot/jazzy_checks.py
 ```
+
+The [runner and numbered case list](../ugv_bot/jazzy_checks.py) copy
+the current package, including uncommitted changes, to a temporary
+workspace and build it once with colcon. Every test runs in its own
+disposable container with a fresh copy of that build. The build and tests
+use `--network=none`, private IPC, no rover devices and ROS domain 89
+with local discovery. Keep the tests out of the rover and the normal
+networked development box. Logs and a summary go in a new ignored
+`ugv_bot/log/jazzy-*` directory.
+
+By default the cases run sequentially. To repeat the six encoder checks
+run `python3 -B ugv_bot/jazzy_checks.py 28 29 30 31 32 33`. Cases 28–29
+freeze the right encoder, 30–31 the left and 32–33 both. Each pair runs
+supervised Explore first and disconnected Independent Explore second.
+On an idle workstation `--jobs 3` runs up to three cases concurrently. Repeat timing
+failures individually and inspect the first error. Under contention Nav2
+can time out waiting for a goal acknowledgement.
+
+If Podman reports a read-only runtime directory or `newuidmap` fails,
+check `podman info` and `podman unshare cat /proc/self/uid_map` from a
+regular workstation login as the same user. A restricted runner may
+lack a writable user runtime directory or be unable to initialise the
+rootless namespace. Use the workstation context for Podman. The tests
+do not need a privileged container, a system service or access to the Pi.
 
 The map test requires SLAM Toolbox. It simulates a room with the URDF
 laser mount, saves a graph, reloads it in both modes and checks the pose,
@@ -478,13 +531,13 @@ map and transform after motion. It also checks for fresh exploration
 grids at standstill in both mapping modes. The `--antenna` variant injects
 7–10.7 cm returns. It checks that the first blind patch is treated as
 unobserved and that observing the same floor during travel leaves a clear
-route. Use a fresh disposable workspace for
-each run. The mission test uses a test action server and the real SSH relay over pipes.
+route. The mission test uses a test action server and the real SSH relay over pipes.
 It rejects two frontier attempts in sequence, checks incomplete coverage
 and forces a failed return followed by an explicit retry. It also disconnects
 the relay during an Independent run and checks the result on reconnect.
-The Nav2 checks exercise a manual takeover, automatic recovery and a
-separate obstacle detour. `--recovery` adds a temporary obstacle to the local
+The Nav2 checks wait for the navigator to reach its active lifecycle
+state before starting a goal. They exercise manual takeover, automatic
+recovery and a separate obstacle detour. `--recovery` adds a temporary obstacle to the local
 scan and checks for a stop on both sides of the reverse manoeuvre, followed
 by progress to the original goal without operator input. `--blocked-backup`
 adds a rear wall and checks that Nav2 can replan without reversing when
@@ -497,10 +550,21 @@ recovery within the same goal, manual takeover, front and rear sensor
 stops, loss of supervision, a 152° start, a turn on the return trip, lateral slip and a diagonal
 90 cm corridor. Both the two-viewpoint run and a run with an inaccessible
 frontier end with `G 0 0` and a check of the coverage outcome.
-The Independent variants close the control socket during motion and
+The Independent variants close the control socket during a drive attempt and
 reconnect only after completion or a protective stop.
 
 The clearance variants exercise straight forward and reverse actions,
 an alternative direction and a rear protective stop. The nominal motor
 model cannot predict turning or stopping distance on a real floor. Compare
 with [the field results](development_history.md#2026-12-28--clearance-recovery-and-standstill).
+
+The encoder checks send fresh simulated type-1001 packets through the
+bridge's serial reader. Each stalled track reports zero speed and a fixed
+counter. A free track follows its command. Independent Explore disconnects
+on a nonzero drive command, before detection, even if neither track moves.
+Each run must identify a stalled track, command zero on both sides,
+cancel navigation and pause without a backup or a second goal. With both
+tracks stalled the bridge reports the first side that qualifies. It checks
+the left side first if both qualify on the same packet. These tests cannot
+measure chassis current or show whether a real power dip would precede
+detection.

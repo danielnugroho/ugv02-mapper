@@ -9,7 +9,6 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
-import zlib
 
 ROOT = Path(os.environ.get('UGV02_REPO_PATH', Path(__file__).resolve().parents[2]))
 PKG = ROOT/'ugv_bot'/'src'/'ugv_bringup'
@@ -58,6 +57,8 @@ def motor(mod, mode):
     b.heading_correction_enabled = False
     b.heading_min_speed = .05
     b.ramped_linear = b.ramped_angular = 0.
+    b.tracks = mod.TrackDrive(mod.constants.HARDWARE, mod.PROTECTION)
+    b.progress = (mod.TrackProgress(mod.PROTECTION), mod.TrackProgress(mod.PROTECTION))
     b.gate = mod.Gate(mod.constants, mode)
     b.manual = None
     b.pub_f = b.pub_r = b.pub_state = NS(publish=lambda _: None)
@@ -136,22 +137,37 @@ class StockParity(unittest.TestCase):
                         self.tick(intent)
                 self.assertEqual((self.gui.ramped_linear, self.gui.ramped_angular), (0., 0.))
         self.assertEqual(self.gui.frames, self.stock.frames)
-        # Frozen from e8a84c7 before moving the controller onto the Pi.
-        self.assertEqual(zlib.crc32(b''.join(self.gui.frames)), 0x98bb7ef3)
+        self.assert_protected_frames()
+
+    def assert_protected_frames(self):
+        limits = self.mod.PROTECTION
+        previous = (0., 0.)
+        for frame in self.gui.frames:
+            data = json.loads(frame)
+            current = data['L'], data['R']
+            self.assertGreaterEqual(current[0] * current[1], 0.)
+            for old, speed in zip(previous, current):
+                self.assertLessEqual(abs(speed), limits.max_motor_command)
+                self.assertGreaterEqual(old * speed, 0.)
+                self.assertLessEqual(abs(speed) - abs(old), limits.track_accel / limits.control_rate_hz + .001)
+            previous = current
+        self.assertTrue(any(json.loads(frame)['L'] > 0 for frame in self.gui.frames))
 
     def test_one_sided_pivots_with_configured_caps(self):
         from dataclasses import replace
         for limit, expected in ((.5, .30), (.25, .25)):
             settings = replace(self.mod.PROTECTION, max_pivot_input=.15, max_motor_command=limit)
             with patch.object(self.mod, 'PROTECTION', settings):
+                self.gui = motor(self.mod, 'manual')
+                self.stock = motor(self.mod, 'ros')
+                self.tick('ARM')
                 for key, left, right in [('Q', 0., expected), ('E', expected, 0.)]:
                     commands = []
                     for _ in range(35):
                         self.tick(key)
                         frame = json.loads(self.gui.frames[-1])
                         commands.append((frame['L'], frame['R']))
-                    # The stock pivot ramp cycles. Check the entire held
-                    # input and its peak, independent of which tick ends it.
+                    self.assertEqual(commands[-1], (left, right))
                     for wheels, peak in zip(zip(*commands), (left, right)):
                         self.assertGreaterEqual(min(wheels), 0.)
                         self.assertEqual(max(wheels), peak)
@@ -169,7 +185,9 @@ class StockParity(unittest.TestCase):
             bridge.gate.front_ok = bridge.gate.rear_ok = True
             for command in ((.22, .03), (0., 0.), (-.15, -.01), (0., 0.)):
                 bridge.gate.check = lambda now: command
-                for _ in range(16):
+                for _ in range(25):
+                    self.now += .05
+                    bridge.gate.inputs['moving'] = (self.now, False)
                     bridge.send_motor_command()
         self.assertEqual(ordinary.frames, explore.frames)
         self.assertTrue(any(json.loads(frame)['L'] < 0 for frame in explore.frames))
@@ -184,7 +202,7 @@ class StockParity(unittest.TestCase):
             g = b.gate = self.mod.Gate(self.mod.constants, 'ros',
                                        wheel_base=.175, nav2_steering_gain=2.)
             for sign in (1, -1):
-                for _ in range(12):
+                for _ in range(22):
                     self.now += .05
                     for name, value in self.gui.gate.inputs.items():
                         g.sample(name, value[1], self.now)
@@ -199,7 +217,105 @@ class StockParity(unittest.TestCase):
     def test_quick_turns_and_short_neutral_gaps(self):
         for key in 'WWWWWWWWWWWWA DDAAWWWS QQEEEEDW ASDS EQQ W ' * 3:
             self.tick('IDLE' if key == ' ' else key)
-        self.assertEqual(zlib.crc32(b''.join(self.gui.frames)), 0x0c6eba3f)
+        self.assert_protected_frames()
+
+    def telemetry(self, b, **fields):
+        # Exercise bridge validation and stall handling, stopping before ROS odometry.
+        class Clock:
+            def __sub__(self, other):
+                return NS(nanoseconds=50000000)
+        b.get_clock = lambda: NS(now=Clock)
+        b.last_time = b.prev_odl = None
+        b.dist_scale = .01003
+        packet = dict(T=1001, v=1200, L=0., R=0., odl=100, odr=100)
+        b.process_telemetry(json.dumps({**packet, **fields}))
+
+    def test_stall_brakes_both_tracks_and_held_key_cannot_rearm(self):
+        b = self.gui
+        for tick in range(35):
+            self.tick('W', check=False)
+            self.telemetry(b, odl=100 + tick, L=.2)
+            if not b.gate.armed:
+                break
+        self.assertEqual(b.gate.reason, 'Suspected right track stall')
+        self.assertFalse(b.gate.armed)
+        b.send_motor_command()
+        self.assertEqual(json.loads(b.frames[-1]), dict(T=1, L=0., R=0.))
+        for _ in range(10):
+            self.tick('W', check=False)
+            self.assertFalse(b.gate.armed)
+        self.tick('ARM', check=False)
+        self.assertTrue(b.gate.armed)
+
+    def test_stall_in_ros_requires_operator_and_managed_navigation_pauses(self):
+        for managed in (False, True):
+            b = motor(self.mod, 'ros')
+            g = b.gate
+            if managed:
+                b.mission = NS(supervisor=NS(nav_sent=False), update=lambda now: None,
+                               explorer=None, slam={}, can_save_map=lambda now: False)
+            for tick in range(40):
+                self.now += .05
+                for name, (stamp, value) in self.gui.gate.inputs.items():
+                    if name not in ('chassis', 'moving'):
+                        g.sample(name, value, self.now)
+                self.telemetry(b, odr=100 + tick)
+                g.ros_command('drive/nav2', .2, 0., int(self.now*1e9), self.now, 0., managed_nav2=managed)
+                b.send_motor_command()
+                if g.paused:
+                    break
+            self.assertEqual(g.reason, 'Suspected left track stall')
+            self.assertTrue(g.paused)
+            self.assertEqual(json.loads(b.frames[-1]), dict(T=1, L=0., R=0.))
+            self.now += .05
+            self.telemetry(b)
+            g.ros_command('drive/nav2', 0., 0., int(self.now*1e9), self.now, 0., managed_nav2=managed)
+            self.assertTrue(g.paused)
+
+    def test_invalid_encoder_and_missing_feedback_brake_without_a_stall(self):
+        self.tick('W')
+        b = self.gui
+        stamp = b.gate.inputs['chassis']
+        self.telemetry(b, T=1002)
+        self.assertEqual(b.gate.inputs['chassis'], stamp)
+        self.telemetry(b, odl=float('nan'))
+        self.assertEqual(b.gate.reason, 'Waiting for chassis')
+        self.assertIsNone(b.gate.get('moving', self.now))
+        b.send_motor_command()
+        self.assertEqual(json.loads(b.frames[-1]), dict(T=1, L=0., R=0.))
+
+    def test_one_delayed_zero_releases_nav2_before_command_expiry(self):
+        b = self.stock
+        g = b.gate
+        for tick in range(42):
+            self.now += .05
+            for name, (_, value) in self.gui.gate.inputs.items():
+                g.sample(name, bool(b.ramped_linear) if name == 'moving' else value, self.now)
+            if tick <= 30:
+                speed = .30 if tick < 30 else 0.
+                g.ros_command('drive/nav2', speed, 0., int((self.now-.04)*1e9), self.now, .04)
+            b.send_motor_command()
+            if tick == 29:
+                self.assertEqual(b.ramped_linear, self.mod.PROTECTION.max_motor_command)
+            self.assertFalse(g.paused, g.reason)
+        self.assertEqual(b.ramped_linear, 0.)
+        self.assertIsNone(g.owner)
+
+    def test_chassis_silence_stops_even_with_a_live_operator(self):
+        b = self.gui
+        g = b.gate
+        self.tick('W')
+        for _ in range(11):
+            self.now += .05
+            for name, (_, value) in list(g.inputs.items()):
+                if name not in ('chassis', 'moving'):
+                    g.sample(name, value, self.now)
+            g.receive([g.status(self.now)['ticket'], 'W'], self.now)
+            b.send_motor_command()
+        self.assertEqual(g.reason, 'Waiting for chassis')
+        self.assertEqual(json.loads(b.frames[-1]), dict(T=1, L=0., R=0.))
+        self.telemetry(b)
+        self.assertTrue(g.paused)
 
     def test_lock_and_timeout_during_ramp(self):
         for stop in ('STOP', 'BRAKE', None):

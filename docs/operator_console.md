@@ -206,6 +206,7 @@ Read the message under the stick first. **Session → Connection log** records t
 | **Stale video** | The current frame is at least 1,000 ms old. Release the control. The console hides the picture and pauses manual drive. Wait for fresh video and **Drive armed**, then give a new input. |
 | **Check clocks** | The sender timestamp is over 50 ms in the future. Manual motion pauses. Check `chronyc tracking` on the Pi and laptop. |
 | **Waiting for standstill** or a named sensor | Let the wheels stop. If the message persists, inspect **Sensors** and check that the named feed is updating. |
+| **Suspected left track stall** or **Suspected right track stall** | A driven track made too little encoder progress. Verify standstill and isolate motor power before clearing obstructions. Check feedback before rearming or explicitly resuming a managed run. See [track protection](drive_controller.md#track-protection). |
 | **Front blocked** or **Rear blocked** | The drive is locked. Check the obstruction and clearance readings. Rear blockage prevents reverse and both pivots. Rearm only when you have a clear direction. |
 | **Other velocity source** | In manual mode, quit terminal teleop and cancel any mission or Nav2 goal. Even an idle velocity publisher can cause a conflict. For a managed mission, see [Nav2 recovery](#nav2-recovery). |
 | **Low voltage** or **Throttled** in Rover health | Pi supply and clock warnings are advisory. They do not pause motion or require rearming. Check the Pi supply if they recur. |

@@ -24,7 +24,14 @@ def main():
         try:
             exercise('--antenna' in sys.argv)
         finally:
-            scan_filter.terminate()
+            # Give rclpy the same shutdown signal as the SLAM process. Do
+            # not let Popen.__exit__ wait forever or hide a failed shutdown.
+            scan_filter.send_signal(signal.SIGINT)
+            try:
+                scan_filter.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                scan_filter.kill()
+                raise
 
 
 def exercise(antenna):

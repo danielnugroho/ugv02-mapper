@@ -25,6 +25,8 @@ def main():
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.node import Node
     from geometry_msgs.msg import TransformStamped
+    from lifecycle_msgs.msg import State
+    from lifecycle_msgs.srv import GetState
     from nav_msgs.msg import Odometry, OccupancyGrid, Path as NavPath
     from launch import LaunchContext
     from nav2_common.launch import RewrittenYaml
@@ -44,6 +46,11 @@ def main():
     radio = 'independent' if '--explore-independent' in sys.argv else 'supervised'
     block_front = '--explore-front' in sys.argv
     block_rear = '--explore-rear' in sys.argv
+    frozen = ''
+    if '--explore-stall-left' in sys.argv or '--explore-stall-both' in sys.argv:
+        frozen += 'L'
+    if '--explore-stall' in sys.argv or '--explore-stall-both' in sys.argv:
+        frozen += 'R'
     exit_collision = '--explore-clear-alternate' in sys.argv
     exit_sign = (1 if '--explore-clear-front' in sys.argv else
                  -1 if '--explore-clear-rear' in sys.argv or exit_collision else 0)
@@ -64,13 +71,29 @@ def main():
     power = NS(sample=(0., None), stop=threading.Event())
     with patch.object(serial_bridge, 'PowerMonitor', return_value=power):
         bridge = serial_bridge.UGVSerialBridge()
+    if frozen:
+        # Keep sending valid type-1001 packets even if neither track moves.
+        # Only the unfrozen encoders follow their commanded speeds.
+        left = right = left_distance = right_distance = 0.
+        uart.in_waiting = 1
+
+        def feedback():
+            return json.dumps(dict(T=1001, L=left, R=right, v=1200,
+                                   odl=round(left_distance / bridge.dist_scale),
+                                   odr=round(right_distance / bridge.dist_scale))).encode()
+
+        uart.readline = feedback
     sim = Node('synthetic_floor')
     executor = SingleThreadedExecutor()
     executor.add_node(sim)
     executor.add_node(bridge)
+    navigator = sim.create_client(GetState, '/bt_navigator/get_state')
+    lifecycle = None
+    active = False
     transform = TransformBroadcaster(sim)
     odom = sim.create_publisher(Odometry, '/odometry/filtered', 1)
-    wheel_odom = sim.create_publisher(Odometry, '/odom', 1)
+    if not frozen:
+        wheel_odom = sim.create_publisher(Odometry, '/odom', 1)
     scans = sim.create_publisher(LaserScan, '/scan', 1)
     grid = sim.create_publisher(OccupancyGrid, '/map', QoSProfile(
         depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -180,7 +203,15 @@ def main():
             cmd = json.loads(frames[-1]) if frames else dict(L=0., R=0.)
             # Decode the actual wheel commands using the odometry geometry.
             # Dividing the differential by two would hide a yaw-unit error.
-            v, w = (cmd['R']+cmd['L'])/2, (cmd['R']-cmd['L'])/bridge.wheel_base
+            left, right = cmd['L'], cmd['R']
+            if frozen:
+                if 'L' in frozen:
+                    left = 0.
+                if 'R' in frozen:
+                    right = 0.
+                left_distance += left * dt
+                right_distance += right * dt
+            v, w = (right+left)/2, (right-left)/bridge.wheel_base
             if survey and v < 0:
                 if backup_start is None:
                     backup_start = (x, y)
@@ -211,7 +242,10 @@ def main():
             # before injecting the obstacle, even if the first status lags.
             obstruct_rear = (block_rear and backup_start is not None
                              and (not exit_sign or radio != 'independent' or bool(lost)))
-            for k, val in dict(chassis=12., moving=bool(v or w), laser_front=True,
+            if not frozen:
+                g.sample('chassis', 12., now)
+                g.sample('moving', bool(v or w), now)
+            for k, val in dict(laser_front=True,
                                laser_rear=not obstruct_rear,
                                sonar_front=not (block_front and x-start_x >= .25), front=3., rear=3.,
                                left_sonar=3., right_sonar=3.).items():
@@ -249,7 +283,8 @@ def main():
             m.twist.twist.linear.x, m.twist.twist.angular.z = v, w
             odom.publish(m)
             # The Jazzy controller reads /odom for velocity-scaled lookahead.
-            wheel_odom.publish(m)
+            if not frozen:
+                wheel_odom.publish(m)
             scan.header.stamp = stamp
             if exit_collision:
                 # The live costmap alone sees an obstacle in the first exit.
@@ -288,6 +323,14 @@ def main():
             except BlockingIOError:
                 continue
             assert not status['error'], status
+            # Discovery can precede activation by several seconds. Keep
+            # publishing TF, scans and operator heartbeats while waiting.
+            if not active and navigator.service_is_ready():
+                if lifecycle is None:
+                    lifecycle = navigator.call_async(GetState.Request())
+                elif lifecycle.done():
+                    active = lifecycle.result().current_state.id == State.PRIMARY_STATE_ACTIVE
+                    lifecycle = None
             state = status['state']
             message = (state, status['step'], status['inhibit'], status['reason'])
             if previous != message or int(now-start) != int(now-start-.11):
@@ -298,7 +341,7 @@ def main():
             if status['switching']:
                 assert not g.armed and not g.ramp_direction
             elif survey and status['mode'] == 'mission':
-                if (state == 'idle' and not requested_explore and not status['inhibit'] and now-start > 5
+                if (state == 'idle' and not requested_explore and not status['inhibit'] and active
                         and bridge.mission.client.server_is_ready()):
                     assert status['can_explore']
                     requested_explore = True
@@ -307,8 +350,14 @@ def main():
                     assert status['survey']['radio'] == radio
                     # In the recovery case the tracks slip before any travel.
                     # Disconnect before the first backup, while driving forward.
-                    if radio == 'independent' and not lost and v:
+                    # With both tracks stuck, only the motor commands reveal
+                    # the start of the attempt. Disconnect before detection.
+                    driving = (cmd['L'] or cmd['R']) if frozen else v
+                    if radio == 'independent' and not lost and driving:
                         assert state == 'running'
+                        if frozen:
+                            assert supervisor.state == 'running'
+                            print('Disconnecting operator before stall detection', cmd)
                         if exit_sign:
                             assert moves and not goals
                         else:
@@ -329,6 +378,29 @@ def main():
                         request.update(action='resume')
                 elif state == 'paused':
                     assert not g.armed and not bridge.mission.nav_busy and not v and not w, status
+                    if frozen:
+                        assert radio != 'independent' or lost
+                        assert len(goals) == 1 and not moves and backup_start is None
+                        for side, distance in [('L', left_distance), ('R', right_distance)]:
+                            if side in frozen:
+                                assert distance == 0., (side, distance)
+                            else:
+                                assert distance > bridge.dist_scale, (side, distance)
+                        writes = [json.loads(f) for f in frames]
+                        limit = serial_bridge.PROTECTION.stall_min_speed
+                        assert any(all(f[s] >= limit for s in frozen) for f in writes)
+                        # The bridge reports the first qualifying track. Both
+                        # tracks must stay at zero from the first stop onward.
+                        names = {'L': 'left', 'R': 'right'}
+                        reasons = {f'Suspected {names[s]} track stall' for s in frozen}
+                        assert status['reason'] in reasons, status
+                        zero = dict(T=1, L=0., R=0.)
+                        first_drive = next(i for i, f in enumerate(writes) if f != zero)
+                        stop = writes.index(zero, first_drive)
+                        assert all(f == zero for f in writes[stop:])
+                        print('PASS', radio, 'frozen', frozen, status['reason'],
+                              'both tracks stopped and Nav2 cancelled.')
+                        return
                     assert ((block_front and 'Front blocked' in status['reason']) or
                             (block_rear and backup_start and 'Rear blocked' in status['reason']) or
                             (lose_link and 'Supervision lost' in status['reason'])), status
@@ -336,7 +408,7 @@ def main():
                     print('PASS', radio, 'exploration stopped:', status['reason'])
                     return
                 if state == 'completed':
-                    assert not (lose_link or block_front or block_rear or g.armed or v or w)
+                    assert not (lose_link or block_front or block_rear or frozen or g.armed or v or w)
                     assert not interrupt or resumed
                     assert not drift or (shifted and new_paths)
                     assert goals[-1] == (0., 0.) and math.hypot(x, y) < .3, (goals, x, y)
@@ -400,7 +472,7 @@ def main():
                 requested_stage = True
                 request.update(action='stage', plan=dict(radio='supervised', failure='pause',
                                                        steps=[['G',goal,0.],['D',.25],['W',0.]]))
-            if state == 'ready' and not status['inhibit'] and now-start > 5.:
+            if state == 'ready' and not status['inhibit'] and active:
                 request.update(action='start')
             if state == 'waiting':
                 request.update(action='continue')

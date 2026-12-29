@@ -90,7 +90,15 @@ ugv_serial_bridge:
       control_rate_hz: 20.0
       standstill_speed: 0.01       # absolute L/R telemetry threshold
       max_pivot_input: 0.40       # one-sided pivot stays mandatory
-      max_motor_command: 1.0      # absolute ESP32 command ceiling per wheel
+      max_motor_command: 0.25     # final track speed ceiling (m/s)
+      min_track_ratio: 0.25       # inner / outer target for rolling turns
+      track_accel: 0.30           # per-track acceleration (m/s²)
+      track_decel: 0.65           # normal braking (m/s²), faults bypass ramps
+      reversal_dwell_s: 0.10      # stopped feedback after zero before reversing
+      stall_min_speed: 0.10       # monitor each written track command (m/s)
+      stall_grace_s: 0.15         # after crossing the command threshold
+      stall_window_s: 0.35        # rolling encoder observation window
+      stall_min_progress: 0.10    # signed distance / expected distance
       chassis_cutoff_v: 9.75
       battery_empty_v: 9.0        # 3S estimate, shared by both dashboards
       battery_full_v: 12.6

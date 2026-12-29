@@ -52,6 +52,7 @@ class Gate:
         self.until = 0.
         self.inputs = {}
         self.conflict_until = 0.
+        self.stall_fault = ''
         self.front_ok = self.rear_ok = False
         self.front_blocked = self.rear_blocked = False
         self.ramp_direction = ''
@@ -115,6 +116,8 @@ class Gate:
         self.rear_ok = bool(lr and not self.rear_blocked and (r or 0) > 0)
 
     def fault(self, now):
+        if self.stall_fault:
+            return self.stall_fault
         if now < self.conflict_until:
             return 'Other velocity source'
         for key in ('chassis','laser_front','laser_rear','sonar_front','front','rear','left_sonar','right_sonar'):
