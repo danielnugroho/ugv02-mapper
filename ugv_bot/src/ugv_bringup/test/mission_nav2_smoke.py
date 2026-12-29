@@ -32,6 +32,8 @@ def main():
     from nav2_common.launch import RewrittenYaml
     from sensor_msgs.msg import LaserScan
     from tf2_ros import TransformBroadcaster
+    from ugv_bringup.clearance_log import FOLDER
+    from ugv_bringup.frontiers import SETTINGS
     from ugv_bringup.mission_transport import SOCKET, VERSION
     from ugv_bringup.profile_store import launch_settings
     from ugv_bringup.utils.constants import HARDWARE
@@ -52,6 +54,11 @@ def main():
     if '--explore-stall' in sys.argv or '--explore-stall-both' in sys.argv:
         frozen += 'R'
     exit_collision = '--explore-clear-alternate' in sys.argv
+    shift = '--explore-shift' in sys.argv
+    recheck = '--explore-recheck' in sys.argv
+    no_exit = '--explore-no-exit' in sys.argv
+    lost_exit = '--explore-lost-exit' in sys.argv
+    stale_map = '--explore-stale-map' in sys.argv
     exit_sign = (1 if '--explore-clear-front' in sys.argv else
                  -1 if '--explore-clear-rear' in sys.argv or exit_collision else 0)
     interrupt = '--explore-takeover' in sys.argv
@@ -161,11 +168,25 @@ def main():
     start_x = x
     goals = []
     moves = []
+    saw_wait = path_changed = False
+    if shift:
+        # The worker starts 2 cm ahead of the fresh TF used for dispatch.
+        update = bridge.mission.explorer.update
+
+        def shifted_update(mode, pose, now):
+            if mode == 'survey' and pose and not moves and not goals:
+                pose = (pose[0]+.02, *pose[1:])
+            update(mode, pose, now)
+
+        bridge.mission.explorer.update = shifted_update
     navigate = bridge.mission.navigate
     reposition = bridge.mission.reposition
 
     def record_move(distance):
         assert not goals
+        assert not no_exit and (not recheck or saw_wait)
+        if shift:
+            assert math.isclose(distance, .15, abs_tol=.001)
         if exit_collision and not moves:
             assert distance > 0
         else:
@@ -182,6 +203,30 @@ def main():
                 assert not bridge.mission.supervisor.survey.visited
             goals.append((gx, gy))
         return navigate(gx, gy, bearing)
+
+    def verify_clearance_log():
+        events = [json.loads(line) for line in (FOLDER/'events.jsonl').read_text().splitlines()]
+        first, second = events[:2]
+        assert all(e['inputs']['front'] == 3. and not e['dropped'] for e in events)
+        assert first['current'] and first['grid']['rows'] and first['checks']
+        if stale_map:
+            assert [e['event'] for e in events] == ['waiting', 'timeout', 'stop']
+            assert second['previous_stamp_ns'] == first['grid_stamp_ns']
+            assert second['time_ns'] - first['time_ns'] >= (SETTINGS.map_timeout_s-.1)*1e9
+        elif recheck or no_exit:
+            assert first['event'] == 'waiting' and second['reassessment']
+            assert second['event'] == ('exhausted' if no_exit else 'selected')
+            assert second['grid_stamp_ns'] > first['grid_stamp_ns']
+        if shift:
+            assert math.isclose(first['worker_moves'][0], .10, abs_tol=.001)
+            assert first['checks'][2][1] == 'destination'
+            assert first['event'] == 'selected' and first['move_m'] == moves[0]
+        if lost_exit:
+            assert first['event'] == 'selected' and second['event'] == 'cancel'
+            assert second['result'] == 'destination' and second['remaining_m'] > 0.
+        assert events[-1]['event'] == 'stop'
+        assert events[-1]['after'] == ('paused' if no_exit or lost_exit else 'next')
+        print('PASS clearance diagnostics', [e['event'] for e in events])
 
     bridge.mission.navigate = record_goal
     bridge.mission.reposition = record_move
@@ -251,9 +296,11 @@ def main():
                                left_sonar=3., right_sonar=3.).items():
                 g.sample(k, val, now)
             stamp = sim.get_clock().now().to_msg()
-            if survey and now-last_grid > 1.:
+            if survey and (now-last_grid > 1. or (lost_exit and v and not path_changed)):
                 last_grid = now
-                floor.header.stamp = stamp
+                # Send a clear map with the same source time during the wait.
+                if not (stale_map and saw_wait):
+                    floor.header.stamp = stamp
                 if incomplete:
                     # A frontier beyond a gap narrower than the rover.
                     floor.data = [100 if i == 126 and j != 80 else -1 if i >= 145 else 0
@@ -275,6 +322,13 @@ def main():
                         # one straight direction increases the separation.
                         column = 21 if exit_collision else 20 if exit_sign > 0 else 23
                         floor.data[85*160+column] = 100
+                    if lost_exit and v:
+                        path_changed = True
+                    wall = (no_exit or recheck) and not saw_wait
+                    if wall or (no_exit and not stale_map) or path_changed:
+                        # Alongside a continuous wall neither endpoint clears it.
+                        for i in range(end):
+                            floor.data[85*160+i] = 100
                 grid.publish(floor)
             m = Odometry()
             m.header.stamp, m.header.frame_id, m.child_frame_id = stamp, 'odom', 'base_link'
@@ -308,6 +362,11 @@ def main():
             transform.sendTransform([a, b])
             for _ in range(16):
                 executor.spin_once(timeout_sec=.0003)
+            waiting = supervisor.survey and supervisor.survey.recheck_stamp is not None
+            if waiting:
+                assert (recheck or no_exit) and not moves and not goals
+                assert not (g.armed or v or w or bridge.mission.nav_busy)
+                saw_wait = True
             while paths:
                 if shifted and supervisor.survey and supervisor.started == shifted:
                     new_paths += 1
@@ -353,12 +412,14 @@ def main():
                     # With both tracks stuck, only the motor commands reveal
                     # the start of the attempt. Disconnect before detection.
                     driving = (cmd['L'] or cmd['R']) if frozen else v
-                    if radio == 'independent' and not lost and driving:
+                    if radio == 'independent' and not lost and (waiting if recheck else driving):
                         assert state == 'running'
                         if frozen:
                             assert supervisor.state == 'running'
                             print('Disconnecting operator before stall detection', cmd)
-                        if exit_sign:
+                        if recheck:
+                            assert not moves and not goals and not g.armed
+                        elif exit_sign:
                             assert moves and not goals
                         else:
                             assert len(goals) == 1 and backup_start is None
@@ -367,7 +428,7 @@ def main():
                         peer = None
                         continue
                     if radio == 'independent' and state in ('completed', 'paused'):
-                        assert lost, 'Test must disconnect during the first goal'
+                        assert lost, 'Test must disconnect during Explore'
                 if interrupt and state == 'running' and x-start_x > .20 and takeover_x is None:
                     takeover_x = x
                     request.update(action='manual')
@@ -378,6 +439,21 @@ def main():
                         request.update(action='resume')
                 elif state == 'paused':
                     assert not g.armed and not bridge.mission.nav_busy and not v and not w, status
+                    if no_exit or lost_exit:
+                        assert not goals
+                        writes = [json.loads(f) for f in frames]
+                        moving = [bool(f['L'] or f['R']) for f in writes]
+                        if no_exit:
+                            assert saw_wait and not moves and not any(moving)
+                            expected = 'Timed out waiting' if stale_map else 'No safe straight move'
+                            assert expected in status['reason'], status
+                        else:
+                            assert path_changed and not saw_wait and len(moves) == 1
+                            assert 'lost its clear path' in status['reason'], status
+                            stop = moving.index(False, moving.index(True))
+                            assert not any(moving[stop:])
+                        print('PASS', status['reason'])
+                        return
                     if frozen:
                         assert radio != 'independent' or lost
                         assert len(goals) == 1 and not moves and backup_start is None
@@ -408,6 +484,7 @@ def main():
                     print('PASS', radio, 'exploration stopped:', status['reason'])
                     return
                 if state == 'completed':
+                    assert not (no_exit or lost_exit) and (not recheck or saw_wait)
                     assert not (lose_link or block_front or block_rear or frozen or g.armed or v or w)
                     assert not interrupt or resumed
                     assert not drift or (shifted and new_paths)
@@ -507,6 +584,8 @@ def main():
         bridge.destroy_node()
         sim.destroy_node()
         rclpy.try_shutdown()
+        if (recheck or no_exit or shift or lost_exit) and sys.exc_info()[0] is None:
+            verify_clearance_log()
 
 
 if __name__ == '__main__':

@@ -3,7 +3,7 @@
 [Documentation index](README.md) · [Task C](#task-c--chassis-odometry) · [Map saving](#automatic-map-saving) · [Validation](#explore-validation) · [Hardware](#hardware-and-deployment-backlog)
 
 Keep open project tasks here. Move completed work and measured results
-to the [development history](development_history.md). The latest
+to the [development history](development_history.md). The December 28
 [Explore trials](development_history.md#2026-12-28--clearance-recovery-and-standstill)
 verified the route and return behaviour. Complete coverage and physical
 radio loss remain to be tested.
@@ -31,6 +31,10 @@ disconnection. Keep the existing standstill, ownership and integrity checks.
 
 ## Explore validation
 
+- Compare supervised recovery runs with the [track protection trial](development_history.md#2026-12-29--explore-clearance-reassessment).
+  Use the [clearance diagnostics](drive_controller.md#clearance-diagnostics)
+  to count successful rechecks, rejected moves, cancellations and manual
+  takeovers separately. Keep the map crops private.
 - Verify both radio policies in another layout with the original settings.
   Capture the actual console policy, stop reasons and coverage message.
   Validate physical link loss and reconnection only with a local operator

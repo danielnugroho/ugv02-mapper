@@ -392,10 +392,13 @@ The ordinary drive protections remain active. The rover cannot guarantee
 a way back if an obstacle appears or the map changes.
 
 At startup or between goals, **Low clearance** can trigger a straight move forward or
-backward of up to 50 cm. The Pi checks the mapped path and live ranges,
-then asks Nav2 to move to a position with full clearance. It checks a
-fresh map afterward. Each direction can be tried once before the next
-normal goal or an explicit resume. The map preview can also show **Low
+backward of up to 50 cm. The Pi searches from the current pose and checks
+the mapped path and live ranges before asking Nav2 for the shortest safe
+move. If there is no usable exit and a direction is still untried, the Pi
+can wait at rest once for a newer map and pose. **Explore is still running
+and may move automatically during this recovery.** It checks a fresh map
+after each move. Each direction can be tried once before the next normal
+goal or an explicit resume. The map preview can also show **Low
 clearance** during a running goal. That preview alone does not interrupt Nav2.
 
 During a normal change of direction the rover waits for fresh feedback
@@ -407,6 +410,7 @@ temporarily unavailable. The **Session → Connection log** records the pause.
 | What the strip reports | What happens next |
 |---|---|
 | **Low clearance · Moving forward** or **Moving back** | Keep both directions clear. The rover is repositioning and can continue automatically. |
+| **Low clearance · Stopped, rechecking on the next map** | Keep clear. The Pi waits up to 8 seconds by default. If it finds a usable path, it can continue automatically. |
 | **Waiting for a fresh map** | The rover waits at rest for the next SLAM grid and pose. It can move again automatically. |
 | **Navigating to frontier** | Nav2 drives to the selected viewpoint. A new suggestion on the map does not replace an active goal. |
 | **Trying another viewpoint** | A previous goal failed. The Pi can try another destination and reconsider a failed one after a successful visit reveals new space. |
@@ -415,6 +419,7 @@ temporarily unavailable. The **Session → Connection log** records the pause.
 | **Coverage incomplete · Returned to origin** | Frontiers remained but the Pi ran out of eligible viewpoints. Check the map for missing areas. You can reposition manually and start a new run. |
 | **Return to origin failed** | The run pauses. Inspect the route, then use **Retry return**, **Take manual control** or **Abort**. |
 | **No safe straight move available**, **Unmapped nearby** or a missing map or pose | Explore pauses. Check the live scan and map. If needed, observe the floor from another position under manual control. |
+| **Clearance move lost its clear path** | The Pi cancelled the move. Check the surroundings and standstill before taking over or resuming. The [clearance diagnostics](drive_controller.md#clearance-diagnostics) record the failed check. |
 | **Supervision lost** or a protective stop | Confirm standstill and resolve the cause. Only the operator may resume. |
 
 **Why did it go straight home?** A visible boundary can have no reachable

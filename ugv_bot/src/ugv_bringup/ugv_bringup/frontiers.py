@@ -50,7 +50,7 @@ class Preview:
     pose: tuple = ()
     known: bytes = b''
     clearance: float = 0.
-    moves: tuple = ()  # Signed distances, only for a low-clearance start.
+    moves: tuple = ()  # Worker estimates for diagnostics, never motion authorisation.
 
     def grid_point(self, point):
         _, _, res, ox, oy, yaw = self.geometry
@@ -118,19 +118,30 @@ class Preview:
                 index = self.known.find(0, index+1, row+right)
         return True
 
-    def straight_exit(self, pose, distance, allowance=SETTINGS.path_deviation):
-        """Validate the swept body and a destination with full selection clearance."""
+    def check_straight(self, pose, distance, allowance=SETTINGS.path_deviation):
+        """Apply the same destination and swept-body tests at selection and in motion."""
         end = pose[0]+distance*cos(pose[2]), pose[1]+distance*sin(pose[2])
-        if self.linked_cell(end, allowance) and self.line_clear(pose, end, start_allowance=allowance):
-            return end
+        if not self.linked_cell(end, allowance):
+            return None, 'destination'
+        if not self.line_clear(pose, end, start_allowance=allowance):
+            return None, 'swept_path'
+        return end, ''
+
+    def straight_exit(self, pose, distance, allowance=SETTINGS.path_deviation):
+        return self.check_straight(pose, distance, allowance)[0]
+
+    def distances(self):
+        """Shortest first, including the exact limit for fractional grid steps."""
+        resolution = self.geometry[2]
+        for step in range(1, ceil(MAX_REPOSITION/resolution)+1):
+            yield min(step*resolution, MAX_REPOSITION)
 
     def exits(self, pose, allowance):
         """Find the nearest clear floor along each track direction, in grid increments."""
-        resolution = self.geometry[2]
         options = []
         for sign in (1, -1):
-            for step in range(1, ceil(MAX_REPOSITION/resolution)+1):
-                distance = sign*min(step*resolution, MAX_REPOSITION)
+            for length in self.distances():
+                distance = sign*length
                 if self.straight_exit(pose, distance, allowance):
                     options.append(distance)
                     break

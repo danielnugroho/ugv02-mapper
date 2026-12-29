@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from ugv_bringup.drive_policy import Gate
-from ugv_bringup.frontiers import Preview, detect
+from ugv_bringup.frontiers import SETTINGS, Preview, detect
 from ugv_bringup.manual_input import ManualInput
 from ugv_bringup.utils import constants as c
 from ugv_bringup.mission_supervisor import Supervisor, validate
@@ -65,6 +65,7 @@ def plan(steps, radio='supervised', failure='pause'):
 class Sequencing(unittest.TestCase):
     def setUp(self):
         self.io = FakeIO()
+        self.io.record_clearance = Mock()
         self.s = Supervisor(self.io)
         self.now = 10.
         self.connected = True
@@ -160,7 +161,7 @@ class Sequencing(unittest.TestCase):
     def start_explore(self, view, radio='supervised'):
         self.io.pose = (1.05, 1.05, 0.)
         self.io.map_pose = lambda **kw: self.io.pose
-        self.io.explorer = SimpleNamespace(latest=None, current=True)
+        self.io.explorer = SimpleNamespace(latest=None, current=True, stamp=1)
         self.io.navigate = Mock(wraps=self.io.navigate)
         self.tick()
         self.s.request('explore', self.now, radio=radio)
@@ -180,12 +181,16 @@ class Sequencing(unittest.TestCase):
         self.tick()
         self.tick()
 
-    def start_tight(self, room=(1., 1.), radio='supervised'):
+    def tight_view(self):
         data = bytearray(44*42)
         data[26*44+20] = 100
         grid = (44, 42, .05, 0., 0., 0., data)
         view = detect(grid, (1.05, 1.05, 0.), automatic=True)
         self.assertTrue(view.moves[0] > 0 > view.moves[1])
+        return view
+
+    def start_tight(self, room=(1., 1.), radio='supervised'):
+        view = self.tight_view()
         self.io.gate = Mock()
         self.io.gate.straight_room.return_value = room
         self.start_explore(view, radio)
@@ -259,18 +264,113 @@ class Sequencing(unittest.TestCase):
                 self.assertIn(reason, self.s.reason)
                 self.io.navigate.assert_not_called()
 
-    def test_both_directions_blocked_stays_paused_with_no_goal(self):
+    def wait_for_clearance(self):
         self.start_explore(Preview(goals=((2., 1.),)))
         self.finish_goal('success')
         self.io.gate = Mock()
         self.io.gate.straight_room.return_value = (0., 0.)
-        self.io.explorer.latest = self.now, Preview(message='Low clearance', moves=(.2, -.2))
+        view = self.tight_view()
+        self.io.explorer.latest = self.now, view
         self.tick()
+        self.assertEqual(self.s.state, 'running')
+        self.assertIn('rechecking', self.s.survey.detail)
+        self.assertFalse(self.io.nav_busy or self.s.nav_sent or hasattr(self.io, 'move'))
+        self.assertEqual(self.io.target, (0., 0.))
+        self.assertEqual(self.io.record_clearance.call_args.args[0], 'waiting')
+        return view
+
+    def test_both_directions_blocked_stays_paused_with_no_goal(self):
+        view = self.wait_for_clearance()
+        self.io.explorer.stamp += 1
+        self.io.explorer.latest = self.now+.1, view
+        self.tick()
+        self.tick()
+        self.io.gate.straight_room.return_value = (1., 1.)
+        self.io.explorer.stamp += 1
+        self.io.explorer.latest = self.now+.1, view
         self.tick()
         self.assertEqual(self.s.state, 'paused')
         self.assertIn('No safe straight move', self.s.reason)
         self.assertFalse(hasattr(self.io, 'move'))
         self.assertIsNone(self.s.survey.coverage)
+        self.assertEqual(self.io.record_clearance.call_args.args[0], 'exhausted')
+
+    def test_retry_requires_new_grid_stamp_current_analysis_and_fresh_pose(self):
+        view = self.wait_for_clearance()
+        since = self.now
+        self.io.gate.straight_room.return_value = (1., 1.)
+        self.io.explorer.latest = self.now+.1, view
+        self.tick()  # Same source stamp received a second time.
+        self.io.explorer.stamp += 1
+        self.io.explorer.latest = since, view
+        self.tick()  # Already captured by the time we stopped.
+        self.io.explorer.latest = self.now+.1, view
+        self.io.explorer.current = False
+        self.tick()
+        self.io.explorer.current = True
+        self.io.map_pose = Mock(return_value=None)
+        self.tick()
+        self.io.map_pose.assert_called_with(since=since)
+        self.assertFalse(self.io.nav_busy or hasattr(self.io, 'move'))
+        self.io.map_pose.return_value = self.io.pose
+        self.tick()
+        self.assertEqual(self.io.move, view.moves[0])
+        self.assertEqual(self.s.survey.visited, [(2., 1.)])
+        self.assertTrue(self.io.record_clearance.call_args.kwargs['reassessment'])
+
+    def test_recheck_does_not_replenish_direction_or_wait_allowance(self):
+        view = self.start_tight()
+        self.finish_goal('Nav2 collision ahead')
+        self.io.gate.straight_room.return_value = (1., 0.)
+        self.io.explorer.latest = self.now+.1, view
+        self.tick()
+        self.assertEqual(self.io.record_clearance.call_args.args[0], 'waiting')
+        self.io.explorer.stamp += 1
+        self.io.gate.straight_room.return_value = (1., 1.)
+        self.fresh_map(view)
+        self.assertEqual(self.io.move, view.moves[1])
+        self.finish_goal('success')
+        self.io.explorer.latest = self.now+.1, view
+        self.tick()
+        self.tick()
+        self.assertEqual(self.s.state, 'paused')
+        self.assertEqual(self.s.survey.tried, {False, True})
+        self.assertEqual([c.args[0] for c in self.io.record_clearance.call_args_list],
+                         ['selected', 'waiting', 'selected', 'exhausted'])
+
+    def test_recheck_expires_even_if_a_late_map_clears_the_start(self):
+        self.wait_for_clearance()
+        self.io.explorer.stamp += 1
+        self.io.explorer.latest = self.now+SETTINGS.map_timeout_s, Preview()
+        self.tick(SETTINGS.map_timeout_s+.01)
+        self.tick()
+        self.assertEqual(self.s.state, 'paused')
+        self.assertIn('Timed out', self.s.reason)
+        self.assertIsNone(self.s.survey.coverage)
+        self.assertFalse(self.io.nav_busy or hasattr(self.io, 'move'))
+
+    def test_recheck_preserves_protective_stops_and_operator_control(self):
+        for action in ('pause', 'abort', 'lost', 'moving', 'stall'):
+            with self.subTest(action=action):
+                self.setUp()
+                view = self.wait_for_clearance()
+                if action == 'moving':
+                    self.io.stationary = False
+                elif action == 'lost':
+                    self.s.lost(self.now)
+                elif action == 'stall':
+                    self.io.problem = 'Suspected left track stall'
+                else:
+                    self.s.request(action, self.now)
+                self.io.gate.straight_room.return_value = (1., 1.)
+                self.io.explorer.stamp += 1
+                self.io.explorer.latest = self.now+.1, view
+                self.tick()
+                self.io.stationary, self.io.problem = True, ''
+                self.tick()
+                self.assertEqual(self.s.state, 'aborted' if action == 'abort' else 'paused')
+                self.assertFalse(self.io.nav_busy or hasattr(self.io, 'move'))
+                self.io.navigate.assert_called_once()
 
     def test_independent_explore_continues_after_timeout_and_disconnect(self):
         view = Preview(edges=((0., 1.),), goals=((2., 3.), (4., 5.)))

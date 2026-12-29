@@ -362,24 +362,40 @@ deadline or sensor checks. Starting and resuming always require a fresh link.
    `G 0 0`. A failed return stays paused for retry, manual takeover or abort.
 
 **Low clearance at startup or between goals.** If a nearby obstacle prevents the
-detector from finding a clear starting cell, it checks straight paths
-forward and back in map resolution steps, up to 0.50 m. It chooses the
-shortest usable move, preferring forward for a tie. The destination must
+detector from finding a clear starting cell, the Pi checks straight paths
+forward and back from the **current** map pose in grid steps up to 0.50 m.
+The worker's earlier estimates are recorded for comparison. A small change
+in pose can invalidate an estimate while leaving a slightly longer exit
+open. The survey chooses the shortest usable move, preferring forward for
+a tie. It stops the search and pauses if a check takes the search past
+a quarter of a control period (12.5 ms at 20 Hz). The destination must
 meet the full clearance requirement. At departure, a cell already inside
 the selection margin can use up to the tracking allowance. The path must
 keep at least the body radius plus body margin and cannot approach that
 cell any more closely. The live ranges must also leave room for the move
-beyond their respective stop distances.
+beyond their respective stop distances. Equality leaves insufficient room.
+
+If no move qualifies and a direction is still untried, Explore stays
+disarmed and checks once more. The same wait applies if the current pose
+already has full clearance but the worker reported a tight start. The
+new grid must have a later source timestamp, and both grid and pose must
+be fresh since the wait began. A repeated grid cannot extend the
+`map_timeout_s` deadline. A clear survey resumes normal selection.
+Another blocked survey, timeout or loss of standstill pauses the run.
+There is no second wait until normal selection or explicit resume.
 
 The Pi sends a single Nav2 `DriveOnHeading` or `BackUp` action at the
 profile's slow drive speed, capped by its speed for that direction.
 Nav2 checks the local costmap. The Pi rechecks the remaining straight
-path against the map and keeps the drive protections active. After a
+path against the map and keeps the drive protections active. A lost path,
+stale map, missing pose or projected endpoint more than `path_deviation`
+from the chosen destination cancels the action and pauses the run. After a
 successful move, a rejected goal or a predicted collision it waits for
 standstill and a fresh survey. Each direction gets at most one attempt
 before a normal selection or explicit resume. A clearance move earns no
-viewpoint credit. If no move qualifies, Explore pauses with coverage
-undecided. A protective stop always requires operator recovery.
+viewpoint credit. If both attempts are spent and clearance is still low,
+Explore pauses with coverage undecided. A protective stop always requires
+operator recovery.
 
 **Clearance during a G goal.** The detector excludes map
 edges, obstacles, uncertain cells and unknown floor when finding connected
@@ -398,8 +414,40 @@ The defaults live in `ugv_serial_bridge.ros__parameters.exploration` in
 | `frontier_min_distance` | 0.60 m | Minimum distance from the rover and separation from other, reached or failed viewpoints |
 | `frontier_clearance`, `travel_clearance` | 0.30 m each | Radial clearance for manual suggestions and automatic selection |
 | `body_margin`, `path_deviation` | 0.05 m, 0.07 m | Automatic selection reserves at least the body radius plus both allowances. The latter also bounds the link from a clipped start. |
-| `map_timeout_s` | 8 s | Maximum grid age and wait for a fresh survey |
+| `map_timeout_s` | 8 s | Maximum grid age and wait per fresh survey, including the one stationary recheck |
 | `min_gain_m2` | 0.10 m² | Minimum increase in known area across a successful visit before retrying failed viewpoints |
+
+### Clearance diagnostics
+
+The [Pi recorder](../ugv_bot/src/ugv_bringup/ugv_bringup/clearance_log.py)
+writes one JSON line per clearance decision or transition in the
+`ugv_brain` container. It creates the file on the first event. Copy the
+current file from the workstation repository root after a run. The files
+contain local map and pose data. Keep them private and outside version control.
+
+```bash
+mkdir -p log
+ssh ugv02.local 'docker exec ugv_brain cat /root/.ros/log/ugv02-clearance/events.jsonl' > "log/clearance-$(date +%Y%m%d-%H%M%S).jsonl"
+```
+
+- Match `time_ns` to Pi telemetry. Compare `worker_pose` and `worker_moves`
+  with the live `pose`, the grid stamp and age, input values and ages, stop
+  distances and remaining directional room. Distances are in metres.
+- Read `checks` in order. Each pair gives the signed distance (positive
+  forward) and the result. `range`, `already_tried`, `destination`,
+  `swept_path` and `budget` explain why a candidate could not be used.
+  `waiting` marks a stationary recheck. Look for `selected`, `reassessed`,
+  `exhausted`, `timeout` or an interruption, then any `cancel` and `stop`.
+  A lost path records the projected endpoint and deviation when available.
+- When a valid grid and pose are available, `grid` includes up to 81 × 81
+  nearby cells in ROS row order with unknown cells marked −1. `geometry`
+  gives width, height, resolution, origin x, y and yaw. `offset` gives
+  the first column and row of the crop within that grid.
+
+The writer runs off the control thread. Four events can queue. A full
+queue or failed write increments the drop counter and produces a bridge
+warning. Files rotate at 2 MiB with two backups (`.1` and `.2`).
+Copy needed files before recreating the container.
 
 ### Nav2 recovery handover
 
@@ -554,7 +602,11 @@ The Independent variants close the control socket during a drive attempt and
 reconnect only after completion or a protective stop.
 
 The clearance variants exercise straight forward and reverse actions,
-an alternative direction and a rear protective stop. The nominal motor
+an alternative direction and a rear protective stop. Repeat the five
+diagnostic cases with `python3 -B ugv_bot/jazzy_checks.py 34 35 36 37 38`.
+They cover a 2 cm pose change, a usable exit on the next grid while
+disconnected in Independent mode, a persistent wall, loss of the path
+during motion and a repeated source timestamp. The nominal motor
 model cannot predict turning or stopping distance on a real floor. Compare
 with [the field results](development_history.md#2026-12-28--clearance-recovery-and-standstill).
 

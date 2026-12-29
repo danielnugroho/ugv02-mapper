@@ -612,3 +612,31 @@ verify the resulting code against that commit and follow the
 [rover update procedure](operations.md#7-updating-the-rover-software)
 to restore the matching console and Pi package. Keep the stock ESP32
 firmware and existing maps and hardware profiles.
+
+### 2026-12-29 — Explore clearance reassessment
+
+- The [track protection build](https://github.com/danielnugroho/ugv02-mapper/commit/cc7c4fd16cf537c23d53f37e1240af3e173962ce)
+  is the rollback point for this Explore change. Four recorded launches
+  on UGV02 Original had no observed chassis outage or stall trip. Four
+  manual takeovers followed an unsuccessful search for a straight move.
+  A fifth followed loss of the checked path during a backup. The captures
+  did not include the grid or individual rejection reasons.
+- Explore now searches from the current pose and can recheck once at
+  standstill on a newer grid and pose. The [clearance diagnostics](drive_controller.md#clearance-diagnostics)
+  preserve the candidate decisions and nearby cells. Motor limits, stall
+  detection, range stops, map margins, Nav2 collision checks and the
+  one-attempt limit per direction are unchanged.
+- All 288 offline tests passed. The motor replay of seven recordings
+  found no stall episodes. The simulated left and right encoder freezes
+  each triggered detection in every replay.
+- Across 2,400 synthetic combinations of pose, room and attempted
+  directions, all 48,000 candidate path checks agreed with `cc7c4fd`.
+  The new search found 189 usable exits missed by the previous shortlist.
+  These counts describe synthetic inputs only. The [field checks](roadmap.md#explore-validation)
+  still need a physical run with the new search.
+- All 38 isolated Jazzy cases passed across the suite and reruns.
+  The parallel run passed 37 cases, including all five new recovery
+  and diagnostic checks. In case 32 a Nav2 lifecycle response timed out
+  before any drive request. The isolated rerun verified cancellation
+  and zero commands to both stalled tracks. Case 15 also passed alone
+  without the parallel run's Nav2 goal acknowledgement warning.

@@ -17,6 +17,7 @@ from rclpy.time import Time
 from rclpy.qos import qos_profile_action_status_default
 from tf2_ros import Buffer, TransformListener, TransformException
 
+from .clearance_log import ClearanceLog
 from .drive_policy import NAV2_SERVERS, SENSORS
 from .frontier_observer import FrontierObserver
 from .frontiers import MAX_REPOSITION
@@ -45,6 +46,8 @@ class MissionRuntime:
         self.explorer = None
         if self.slam['mode'] in ('new', 'continue'):
             self.explorer = FrontierObserver(node)
+            self.clearance_log = ClearanceLog()
+            self.log_drops = 0
             self.behaviors = {name: ActionClient(node, kind, name)
                               for name, kind in (('backup', BackUp), ('drive_on_heading', DriveOnHeading))}
         self.foreign = set()
@@ -321,9 +324,29 @@ class MissionRuntime:
             except Exception as exc:
                 self.uncertain(exc)
 
+    def record_clearance(self, event, now, pose, **fields):
+        observer, gate = self.explorer, self.gate
+        latest = observer.latest
+        view = latest[1] if latest else None
+        data = observer.source[2].data if view and observer.source else None
+        names = ('front', 'rear', 'left_sonar', 'right_sonar', 'laser_front', 'laser_rear',
+                 'sonar_front', 'moving', 'chassis', 'power')
+        survey = self.supervisor.survey
+        self.clearance_log.record(dict(
+            time_ns=time.time_ns(), event=event, epoch=self.supervisor.epoch,
+            radio=survey.radio, legs=len(survey.visited), pose=pose, odom_pose=self.pose,
+            tried=['forward' if f else 'reverse' for f in sorted(survey.tried)],
+            worker_pose=view.pose if view else None, worker_moves=view.moves if view else None,
+            clearance_m=view.clearance if view else None, grid_stamp_ns=observer.stamp,
+            grid_age_s=now-latest[0] if latest else None, current=observer.current,
+            inputs={key: gate.get(key, now) for key in names}, stops=vars(gate.stops),
+            input_age_s={k: now-gate.inputs[k][0] for k in names if k in gate.inputs},
+            dropped=self.clearance_log.dropped, **fields), view, data)
+
     def update(self, now):
         s = self.supervisor
         epoch = s.epoch
+        rechecking = s.survey and s.survey.recheck_stamp is not None
         if self.gate.manual and (self.foreign or self.motion_actions):
             self.gate.conflict(now)
         self.transport.poll(now)
@@ -332,9 +355,17 @@ class MissionRuntime:
             pose = self.map_pose() if mode else None
             self.explorer.update(mode, pose, now)
         s.tick(now)
-        if s.epoch != epoch and s.state == 'stopping' and s.after == 'paused':
-            name = 'Explore' if s.survey else 'Mission'
-            self.node.get_logger().info(f'{name} pause requested · {s.reason}')
+        if s.epoch != epoch and s.state == 'stopping':
+            if s.survey and (s.survey.move or rechecking):
+                self.record_clearance('stop', now, self.map_pose(), move_m=s.survey.move,
+                                      after=s.after, result=s.reason,
+                                      nav_result=self.result if s.survey.move else None)
+            if s.after == 'paused':
+                name = 'Explore' if s.survey else 'Mission'
+                self.node.get_logger().info(f'{name} pause requested · {s.reason}')
+        if self.explorer and self.clearance_log.dropped != self.log_drops:
+            self.log_drops = self.clearance_log.dropped
+            self.node.get_logger().warning(f'Clearance diagnostics dropped {self.log_drops} events')
         self.transport.report(now)
 
     def close(self):
@@ -342,4 +373,5 @@ class MissionRuntime:
         self.cancel()
         if self.explorer:
             self.explorer.close()
+            self.clearance_log.close()
         self.transport.close()

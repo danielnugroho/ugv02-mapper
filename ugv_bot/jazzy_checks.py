@@ -69,6 +69,11 @@ test/mission_nav2_smoke.py --explore-stall-left
 test/mission_nav2_smoke.py --explore-independent --explore-stall-left
 test/mission_nav2_smoke.py --explore-stall-both
 test/mission_nav2_smoke.py --explore-independent --explore-stall-both
+test/mission_nav2_smoke.py --explore-clear-front --explore-shift
+test/mission_nav2_smoke.py --explore-clear-front --explore-recheck --explore-independent
+test/mission_nav2_smoke.py --explore-no-exit
+test/mission_nav2_smoke.py --explore-clear-front --explore-lost-exit
+test/mission_nav2_smoke.py --explore-no-exit --explore-stale-map
 """.strip().splitlines()
 
 

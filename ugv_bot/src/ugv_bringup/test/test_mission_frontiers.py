@@ -3,7 +3,7 @@ from dataclasses import replace
 from math import cos, pi, radians, sin
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from ugv_bringup.exploration import Survey
 from ugv_bringup.frontiers import MAX_REPOSITION, SETTINGS, Preview, detect
@@ -239,9 +239,10 @@ class DetectionTests(unittest.TestCase):
 class SurveyTests(unittest.TestCase):
     def setUp(self):
         self.survey = Survey()
-        self.io = SimpleNamespace(explorer=SimpleNamespace(latest=None, current=True),
+        self.io = SimpleNamespace(explorer=SimpleNamespace(latest=None, current=True, stamp=10),
                                   map_pose=Mock(return_value=POSE), nav_busy=False,
-                                  still=Mock(return_value=True))
+                                  still=Mock(return_value=True), record_clearance=Mock(),
+                                  gate=SimpleNamespace(straight_room=Mock(return_value=(.35, .35))))
         self.survey.begin(1.)
         self.a, self.b = (1., 2.), (3., 4.)
 
@@ -262,6 +263,56 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(self.survey.select(self.io, 2.1), 'Check pose')
         self.assertIsNone(self.survey.coverage)
         self.assertIsNone(self.survey.target)
+
+    def shifted_corner(self):
+        rows = ['.'*42+'?']*41
+        rows[25] = '.'*20+'#'+'.'*21+'?'
+        view = detect(sample(rows, .05), (.925, 1., 0.), SETTINGS.for_radius(.18), True)
+        self.assertEqual(view.moves, (-.10,))
+        self.io.map_pose.return_value = (.945, 1., 0.)
+        self.io.explorer.latest = 2., view
+        return view
+
+    def test_search_past_worker_estimate_from_live_pose(self):
+        self.shifted_corner()
+        self.assertIsNone(self.survey.select(self.io, 2.1))
+        self.assertAlmostEqual(self.survey.move, -.15)
+        self.assertAlmostEqual(self.survey.target[0], .795)
+        checks = self.io.record_clearance.call_args.kwargs['checks']
+        self.assertEqual(checks[3], (-.1, 'destination'))
+        self.assertEqual(checks[-1][1], 'selected')
+        self.assertEqual(self.survey.tried, {False})
+
+    def test_empty_worker_estimates_do_not_hide_a_valid_move(self):
+        self.io.explorer.latest = 2., replace(self.shifted_corner(), moves=())
+        self.assertIsNone(self.survey.select(self.io, 2.1))
+        self.assertAlmostEqual(self.survey.move, -.15)
+
+    def test_distance_equal_to_available_room_fails_and_budget_fails_closed(self):
+        view = self.shifted_corner()
+        self.io.gate.straight_room.return_value = (.35, 3*.05)
+        self.assertIsNone(self.survey.select(self.io, 2.1))
+        self.assertIsNone(self.survey.target)
+        self.assertEqual(self.io.record_clearance.call_args.kwargs['checks'][5][1], 'range')
+        self.io.explorer.stamp += 1
+        self.io.explorer.latest = 2.2, view
+        self.io.gate.straight_room.return_value = (.35, .35)
+        with patch('ugv_bringup.exploration.time.monotonic', side_effect=[0., 1.]):
+            self.assertIn('timed out', self.survey.select(self.io, 2.3))
+        self.assertFalse(self.survey.tried)
+        self.assertIsNone(self.survey.target)
+
+    def test_already_clear_live_pose_waits_for_normal_selection(self):
+        self.shifted_corner()
+        self.io.map_pose.return_value = (.75, 1., 0.)
+        self.assertIsNone(self.survey.select(self.io, 2.1))
+        self.assertEqual(self.io.record_clearance.call_args.kwargs['result'], 'start_now_clear')
+        self.assertIsNone(self.survey.target)
+        self.io.explorer.stamp += 1
+        self.io.explorer.latest = 2.2, Preview(goals=(self.a,))
+        self.assertIsNone(self.survey.select(self.io, 2.3))
+        self.assertEqual(self.survey.target, self.a)
+        self.assertFalse(self.survey.move or self.survey.tried or self.survey.recheck_used)
 
     def test_wait_for_matching_input_pose_and_standstill(self):
         self.io.explorer.latest = 2., Preview()

@@ -95,6 +95,7 @@ container leaves ROS idle until the launcher starts or joins a session.
 | `mission_relay.py`, `mission_transport.py` | Installed SSH relay and local control protocol 4 |
 | `mission_supervisor.py`, `mission_runtime.py`, `mission_motion.py` | Onboard run state, action clients, motion and recovery |
 | `frontier_observer.py`, `frontiers.py`, `exploration.py` | Fresh grid processing, ranked viewpoints, clearance moves and coverage outcome |
+| `clearance_log.py` | [Private clearance decisions and local map crops](drive_controller.md#clearance-diagnostics) in the Pi container, written off the control thread |
 | `map_store.py`, `profile_store.py` | Private persistent map snapshots and hardware selection under the host source mount |
 | `config/rover_params.yaml`, `ugv_bringup/ugv02_original.yaml` | [Protection and device settings](drive_controller.md#configuration-and-protection) and [profile defaults](hardware_profiles.md) |
 | `config/nav2_params.yaml`, `config/ugv02_nav_to_pose.xml` | Nav2 defaults and the recovery tree loaded from the source mount |

@@ -44,6 +44,11 @@ class FrontierObserver:
     def current(self):
         return self.latest is not None and self.source is self.grid
 
+    @property
+    def stamp(self):
+        """Original ROS stamp of the analysed grid, independent of delivery time."""
+        return self.source[0] if self.source else None
+
     def update(self, mode, pose, now):
         if mode != self.mode:
             self.mode = mode
